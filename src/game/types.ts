@@ -1,0 +1,358 @@
+import * as THREE from 'three';
+import { ProjectedSpeechBubble } from './dialogue';
+import type { RadioStationId } from './radio';
+
+export type LocomotionState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'jump'
+  | 'fall'
+  | 'wade'
+  | 'treadWater'
+  | 'swim'
+  | 'swimSprint'
+  | 'drive'
+  | 'fly'
+  | 'crouch'
+  | 'ragdoll'
+  | 'getUp';
+
+export type VehicleType =
+  | 'sports'
+  | 'muscle'
+  | 'sedan'
+  | 'taxi'
+  | 'suv'
+  | 'police'
+  | 'sportbike'
+  | 'chopper';
+
+export type AircraftType = 'cessna' | 'boeing' | 'jet' | 'biplane';
+
+export interface AircraftSpec {
+  type: AircraftType;
+  label: string;
+  category: 'prop' | 'jet';
+  length: number;
+  wingspan: number;
+  height: number;
+  wheelHeight: number;
+  takeoffSpeed: number; // m/s
+  cruiseSpeed: number; // m/s
+  maxSpeed: number; // m/s
+  accel: number;
+  decel: number;
+  turnRate: number;
+  pitchRate: number;
+  rollRate: number;
+  cameraDistance: number;
+}
+
+export interface VehicleSpec {
+  type: VehicleType;
+  label: string;
+  length: number;
+  width: number;
+  height: number;
+  maxSpeed: number; // m/s
+  accel: number;
+  brakeDecel: number;
+  turnRate: number;
+  grip: number;
+  driftGrip: number;
+  mass: number;
+  wheelRadius: number;
+  wheelBase: number;
+  trackWidth: number;
+}
+
+export interface BuildingCollider {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  height: number;
+}
+
+export interface RampCollider {
+  x: number;
+  z: number;
+  width: number;
+  length: number;
+  height: number;
+  dirX: number; // unit vector pointing up the ramp
+  dirZ: number;
+}
+
+export interface RoadSegment {
+  axis: 'x' | 'z';
+  coord: number; // x if axis==='z', z if axis==='x'
+  min: number;
+  max: number;
+  width: number;
+}
+
+export interface MinimapBlip {
+  x: number;
+  z: number;
+  kind: 'car' | 'police' | 'ped' | 'ramp' | 'interior' | 'gym' | 'plane' | 'airport' | 'crew';
+  heading?: number;
+  color?: string;
+}
+
+export interface GymStation {
+  id: string;
+  label: string;
+  kind: 'curls' | 'bag' | 'situps';
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+export interface InteriorZone {
+  id: string;
+  name: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  ceilingY: number;
+  doorX: number;
+  doorZ: number;
+}
+
+export type WeatherType = 'clear' | 'overcast' | 'foggy' | 'rain' | 'storm';
+
+export type QualityPreset = 'auto' | 'low' | 'medium' | 'high';
+export type ResolvedQualityTier = 'low' | 'medium' | 'high';
+
+export type WeaponId =
+  | 'fists'
+  | 'bat'
+  | 'pistol'
+  | 'smg'
+  | 'shotgun'
+  | 'rifle';
+
+export type WeaponCategory =
+  | 'melee'
+  | 'handgun'
+  | 'smg'
+  | 'shotgun'
+  | 'rifle';
+
+export interface WeaponHudSlot {
+  id: WeaponId;
+  name: string;
+  shortName: string;
+  category: WeaponCategory;
+  clipAmmo: number;
+  maxClip: number;
+  reserveAmmo: number;
+  infiniteAmmo: boolean;
+  damageStat: number;
+  fireRateStat: number;
+  rangeStat: number;
+}
+
+export type CharacterId = 'marc' | 'miggy' | 'zach';
+
+export interface CharacterHudProfile {
+  id: CharacterId;
+  name: string;
+  title: string;
+  perk: string;
+  accentColor: string;
+  shirtHex: string;
+  hairHex: string;
+  skinHex: string;
+  powerStat: number;
+  toughnessStat: number;
+  speedStat: number;
+  maxHealth: number;
+  district: string;
+}
+
+export type CameraFilter = 'normal' | 'coastal' | 'sunset' | 'noir' | 'vivid';
+
+export type SocialAppId = 'baygram' | 'chirpbay' | 'palmatok';
+
+export type PhoneAppId =
+  | 'home'
+  | 'camera'
+  | 'gallery'
+  | 'baygram'
+  | 'chirpbay'
+  | 'palmatok'
+  | 'contacts';
+
+export type ProceduralVideoScene =
+  | 'stunt_harbor'
+  | 'pier_sunset'
+  | 'downtown_cruise'
+  | 'robbery_cctv';
+
+export interface CapturedPhoto {
+  id: string;
+  dataUrl: string;
+  timestamp: string;
+  district: string;
+  filter: CameraFilter;
+  caption: string;
+  isRobberyEvidence?: boolean;
+}
+
+export interface CapturedVideo {
+  id: string;
+  videoUrl: string;
+  posterDataUrl: string;
+  durationSec: number;
+  timestamp: string;
+  district: string;
+  filter: CameraFilter;
+  caption: string;
+  isRobberyEvidence?: boolean;
+}
+
+export interface SocialComment {
+  id: string;
+  author: string;
+  handle: string;
+  text: string;
+  time: string;
+}
+
+export interface SocialPost {
+  id: string;
+  app: SocialAppId;
+  authorName: string;
+  handle: string;
+  avatarColor: string;
+  district: string;
+  time: string;
+  caption: string;
+  mediaType?: 'photo' | 'video';
+  photoDataUrl?: string;
+  videoUrl?: string;
+  posterDataUrl?: string;
+  videoScene?: ProceduralVideoScene;
+  videoDurationSec?: number;
+  accentGradient?: string;
+  tag?: string;
+  likes: number;
+  likedByPlayer: boolean;
+  comments: SocialComment[];
+}
+
+export interface RobberyEventFeedItem {
+  id: string;
+  storeName: string;
+  robberName: string;
+  phase: 'started' | 'stopped' | 'escaped';
+  time: string;
+}
+
+export interface HudSnapshot {
+  health: number;
+  maxHealth: number;
+  stamina: number;
+  cash: number;
+  wantedLevel: number;
+  wantedFlashing: boolean;
+  locomotion: LocomotionState;
+  inVehicle: boolean;
+  inAircraft: boolean;
+  aircraftAirborne: boolean;
+  altitudeMeters: number;
+  vehicleName: string;
+  speedKmh: number;
+  gear: number;
+  isDrifting: boolean;
+  actionPrompt: string | null;
+  actionDanger: boolean;
+  canTalkNpc: boolean;
+  talkChoiceTarget: { name: string; isPolice: boolean; isCrew: boolean } | null;
+  speechBubbles: ProjectedSpeechBubble[];
+  activeSubtitle: { speakerName: string; text: string; tone: string } | null;
+  wasted: boolean;
+  district: string;
+  playerX: number;
+  playerZ: number;
+  playerHeading: number;
+  blips: MinimapBlip[];
+  toastMessage: string | null;
+  timeString: string;
+  timePhase: string;
+  isNight: boolean;
+  weather: WeatherType;
+  weatherLabel: string;
+  equippedWeapon: WeaponId;
+  weapons: WeaponHudSlot[];
+  weaponWheelOpen: boolean;
+  isAiming: boolean;
+  reloading: boolean;
+  hitMarkerActive: boolean;
+  activeCharacter: CharacterId;
+  activeCharacterName: string;
+  characters: CharacterHudProfile[];
+  characterWheelOpen: boolean;
+  phoneOpen: boolean;
+  activeRobberyStore: string | null;
+  nearbyRobberyActive: boolean;
+  latestRobberyEvent: RobberyEventFeedItem | null;
+  fitnessLevel: number;
+  punchPowerMultiplier: number;
+  nearGymStation: string | null;
+  isExercising: boolean;
+  radioStation: RadioStationId;
+  radioBannerVisible: boolean;
+  crouched: boolean;
+  firstPerson: boolean;
+  introActive: boolean;
+  introFadeOpacity: number;
+  introCanSkip: boolean;
+}
+
+export type GroundSurface =
+  | 'asphalt'
+  | 'concrete'
+  | 'sand'
+  | 'grass'
+  | 'dirt'
+  | 'wood'
+  | 'tile'
+  | 'water';
+
+export interface WorldQuery {
+  waterLevel: number;
+  beachLineX: number;
+  getGroundHeight: (x: number, z: number) => number;
+  getWaterDepth: (x: number, z: number) => number;
+  getGroundSurface: (x: number, z: number) => GroundSurface;
+  buildings: BuildingCollider[];
+  ramps: RampCollider[];
+  interiors: InteriorZone[];
+  gymStations: GymStation[];
+  roadCoordsX: number[];
+  roadCoordsZ: number[];
+  airportBounds: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  };
+  worldMin: number;
+  worldMax: number;
+  worldMinX: number;
+  worldMaxX: number;
+  worldMinZ: number;
+  worldMaxZ: number;
+}
+
+export interface ParticleSystem {
+  spawnSplash: (pos: THREE.Vector3, intensity: number) => void;
+  spawnSmoke: (pos: THREE.Vector3, vel: THREE.Vector3, color?: number) => void;
+  spawnSpark: (pos: THREE.Vector3, vel: THREE.Vector3) => void;
+  spawnBlood: (pos: THREE.Vector3, dir: THREE.Vector3, intensity?: number) => void;
+}

@@ -1,0 +1,701 @@
+import * as THREE from 'three';
+import { ProceduralTexturePack } from './textures';
+import { BuildingCollider, GymStation, InteriorZone } from './types';
+
+const SHARED_UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+
+const SHARED_TRIM_DARK_MAT = new THREE.MeshStandardMaterial({
+  color: 0x1e293b,
+  roughness: 0.45,
+  metalness: 0.55,
+});
+
+const SHARED_WOOD_COUNTER_MAT = new THREE.MeshStandardMaterial({
+  color: 0x7c3f1d,
+  roughness: 0.58,
+  metalness: 0.05,
+});
+
+const SHARED_STEEL_MAT = new THREE.MeshStandardMaterial({
+  color: 0xcbd5e1,
+  roughness: 0.22,
+  metalness: 0.88,
+});
+
+const SHARED_WINDOW_GLASS_HIGH = new THREE.MeshPhysicalMaterial({
+  color: 0x93c5fd,
+  roughness: 0.08,
+  metalness: 0.12,
+  transparent: true,
+  opacity: 0.32,
+});
+
+const SHARED_WINDOW_GLASS_LOW = new THREE.MeshStandardMaterial({
+  color: 0x93c5fd,
+  roughness: 0.14,
+  metalness: 0.18,
+  transparent: true,
+  opacity: 0.34,
+});
+
+export interface InteriorLightEntry {
+  light: THREE.PointLight;
+  x: number;
+  z: number;
+}
+
+export interface InteriorBuildContext {
+  group: THREE.Group;
+  buildings: BuildingCollider[];
+  interiors: InteriorZone[];
+  gymStations: GymStation[];
+  disposables: { dispose: () => void }[];
+  textures: ProceduralTexturePack;
+  roofMat: THREE.Material;
+  interiorLights?: InteriorLightEntry[];
+  shadowMeshes?: THREE.Mesh[];
+  lowShader?: boolean;
+  castShadows?: boolean;
+}
+
+export interface EnterableSpec {
+  id: 'cafe' | 'bank' | 'showroom' | 'mart' | 'gym';
+  name: string;
+  bx: number;
+  bz: number;
+  bw: number;
+  bd: number;
+  groundH: number;
+  totalH: number;
+  doorSide: 'N' | 'S' | 'W';
+  doorWidth: number;
+  doorHeight: number;
+  outerWallMat: THREE.Material;
+  upperTowerMat: THREE.Material;
+  isSoftwareGl: boolean;
+}
+
+export function buildEnterableBuilding(
+  ctx: InteriorBuildContext,
+  spec: EnterableSpec,
+): InteriorZone {
+  const {
+    id,
+    name,
+    bx,
+    bz,
+    bw,
+    bd,
+    groundH,
+    totalH,
+    doorSide,
+    doorWidth,
+    doorHeight,
+    outerWallMat,
+    upperTowerMat,
+    isSoftwareGl,
+  } = spec;
+
+  const baseY = 0.14;
+  const wallT = 0.55;
+  const { group, buildings, interiors, gymStations, disposables, textures, roofMat } = ctx;
+  const useLowShader = ctx.lowShader ?? isSoftwareGl;
+  const allowShadows = ctx.castShadows ?? !isSoftwareGl;
+
+  const addBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    castShadow = true,
+    receiveShadow = true,
+  ): THREE.Mesh => {
+    const m = new THREE.Mesh(SHARED_UNIT_BOX, mat);
+    m.scale.set(w, h, d);
+    m.position.set(x, y, z);
+    m.castShadow = castShadow && allowShadows;
+    m.receiveShadow = receiveShadow;
+    if (castShadow && ctx.shadowMeshes) {
+      ctx.shadowMeshes.push(m);
+    }
+    group.add(m);
+    return m;
+  };
+
+  const addWallCollider = (
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    height = baseY + totalH,
+  ) => {
+    buildings.push({ minX, maxX, minZ, maxZ, height });
+  };
+
+  // Shared interior materials (varied roughness/metalness)
+  const innerWallMat = new THREE.MeshStandardMaterial({
+    color:
+      id === 'cafe'
+        ? 0xfef3c7
+        : id === 'bank'
+          ? 0xe2e8f0
+          : id === 'showroom'
+            ? 0x334155
+            : id === 'gym'
+              ? 0x1e293b
+              : 0xf1f5f9,
+    roughness: 0.85,
+    metalness: 0.04,
+  });
+  const trimDarkMat = SHARED_TRIM_DARK_MAT;
+  const woodCounterMat = SHARED_WOOD_COUNTER_MAT;
+  const steelMat = SHARED_STEEL_MAT;
+  const windowGlassMat = useLowShader ? SHARED_WINDOW_GLASS_LOW : SHARED_WINDOW_GLASS_HIGH;
+  const warmCeilingMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive:
+      id === 'bank'
+        ? 0xe0f2fe
+        : id === 'showroom' || id === 'gym'
+          ? 0xf0f9ff
+          : 0xfef3c7,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+  });
+  disposables.push(innerWallMat, warmCeilingMat);
+
+  // 1. Interior Floor & Ground Ceiling Slab
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: id === 'cafe' ? textures.floorWood : textures.floorTile,
+    color:
+      id === 'bank'
+        ? 0xf8fafc
+        : id === 'mart'
+          ? 0xe2e8f0
+          : id === 'gym'
+            ? 0x334155
+            : 0xffffff,
+    roughness: id === 'bank' || id === 'showroom' ? 0.24 : id === 'gym' ? 0.72 : 0.52,
+    metalness: id === 'bank' ? 0.12 : 0.04,
+  });
+  disposables.push(floorMat);
+  addBox(bw - 0.2, 0.04, bd - 0.2, bx, baseY + 0.02, bz, floorMat, false, true);
+  addBox(bw - 0.1, 0.22, bd - 0.1, bx, baseY + groundH - 0.11, bz, innerWallMat, true, true);
+
+  // 2. Upper Stories (above ground floor ceiling) + Rooftop Penthouse
+  const upperH = Math.max(2, totalH - groundH);
+  const upperMesh = new THREE.Mesh(SHARED_UNIT_BOX, [
+    upperTowerMat,
+    upperTowerMat,
+    roofMat,
+    innerWallMat,
+    upperTowerMat,
+    upperTowerMat,
+  ]);
+  upperMesh.scale.set(bw, upperH, bd);
+  upperMesh.position.set(bx, baseY + groundH + upperH * 0.5, bz);
+  upperMesh.castShadow = allowShadows;
+  upperMesh.receiveShadow = true;
+  if (ctx.shadowMeshes) ctx.shadowMeshes.push(upperMesh);
+  group.add(upperMesh);
+
+  const pent = new THREE.Mesh(SHARED_UNIT_BOX, roofMat);
+  pent.scale.set(bw * 0.42, 1.6, bd * 0.42);
+  pent.position.set(bx, baseY + totalH + 0.8, bz);
+  pent.castShadow = allowShadows;
+  if (ctx.shadowMeshes) ctx.shadowMeshes.push(pent);
+  group.add(pent);
+
+  // 3. Exterior Ground-Floor Shell (3 solid walls + 1 storefront wall with open doorway + display windows)
+  const buildSolidWallNS = (zPos: number, isOuterNorth: boolean) => {
+    addBox(bw, groundH, wallT, bx, baseY + groundH * 0.5, zPos, outerWallMat);
+    const innerZ = zPos + (isOuterNorth ? -wallT * 0.42 : wallT * 0.42);
+    addBox(bw - wallT * 1.4, groundH - 0.3, 0.08, bx, baseY + groundH * 0.5, innerZ, innerWallMat, false, true);
+    addWallCollider(bx - bw * 0.5, bx + bw * 0.5, zPos - wallT * 0.5, zPos + wallT * 0.5);
+  };
+
+  const buildSolidWallEW = (xPos: number, isOuterEast: boolean) => {
+    addBox(wallT, groundH, bd, xPos, baseY + groundH * 0.5, bz, outerWallMat);
+    const innerX = xPos + (isOuterEast ? -wallT * 0.42 : wallT * 0.42);
+    addBox(0.08, groundH - 0.3, bd - wallT * 1.4, innerX, baseY + groundH * 0.5, bz, innerWallMat, false, true);
+    addWallCollider(xPos - wallT * 0.5, xPos + wallT * 0.5, bz - bd * 0.5, bz + bd * 0.5);
+  };
+
+  let doorX = bx;
+  let doorZ = bz;
+
+  if (doorSide === 'N' || doorSide === 'S') {
+    const isNorth = doorSide === 'N';
+    const frontZ = bz + (isNorth ? bd * 0.5 - wallT * 0.5 : -bd * 0.5 + wallT * 0.5);
+    const backZ = bz + (isNorth ? -bd * 0.5 + wallT * 0.5 : bd * 0.5 - wallT * 0.5);
+    doorZ = frontZ;
+
+    // Back wall + East/West walls
+    buildSolidWallNS(backZ, !isNorth);
+    buildSolidWallEW(bx - bw * 0.5 + wallT * 0.5, false);
+    buildSolidWallEW(bx + bw * 0.5 - wallT * 0.5, true);
+
+    // Front storefront split left & right of open doorway
+    const wingW = (bw - doorWidth) * 0.5;
+    const leftCx = bx - doorWidth * 0.5 - wingW * 0.5;
+    const rightCx = bx + doorWidth * 0.5 + wingW * 0.5;
+    const sillH = 0.85;
+    const winH = doorHeight - sillH;
+    const topH = groundH - doorHeight;
+
+    for (const wx of [leftCx, rightCx]) {
+      // Lower waist wall + window glass + corner pillar + header
+      addBox(wingW, sillH, wallT, wx, baseY + sillH * 0.5, frontZ, outerWallMat);
+      addBox(wingW - 0.8, winH, 0.1, wx, baseY + sillH + winH * 0.5, frontZ, windowGlassMat, false, false);
+      addBox(wingW, topH, wallT, wx, baseY + doorHeight + topH * 0.5, frontZ, outerWallMat);
+      addWallCollider(wx - wingW * 0.5, wx + wingW * 0.5, frontZ - wallT * 0.5, frontZ + wallT * 0.5);
+    }
+    // Outer corners & doorway pillars
+    addBox(0.6, groundH, wallT + 0.08, bx - bw * 0.5 + 0.3, baseY + groundH * 0.5, frontZ, trimDarkMat);
+    addBox(0.6, groundH, wallT + 0.08, bx + bw * 0.5 - 0.3, baseY + groundH * 0.5, frontZ, trimDarkMat);
+    addBox(0.24, doorHeight, wallT + 0.12, bx - doorWidth * 0.5, baseY + doorHeight * 0.5, frontZ, trimDarkMat);
+    addBox(0.24, doorHeight, wallT + 0.12, bx + doorWidth * 0.5, baseY + doorHeight * 0.5, frontZ, trimDarkMat);
+    // Doorway transom above entrance
+    addBox(doorWidth, topH, wallT, bx, baseY + doorHeight + topH * 0.5, frontZ, outerWallMat);
+  } else {
+    // West ('W') storefront facing -X
+    const frontX = bx - bw * 0.5 + wallT * 0.5;
+    const backX = bx + bw * 0.5 - wallT * 0.5;
+    doorX = frontX;
+
+    buildSolidWallEW(backX, true);
+    buildSolidWallNS(bz + bd * 0.5 - wallT * 0.5, true);
+    buildSolidWallNS(bz - bd * 0.5 + wallT * 0.5, false);
+
+    const wingD = (bd - doorWidth) * 0.5;
+    const northCz = bz + doorWidth * 0.5 + wingD * 0.5;
+    const southCz = bz - doorWidth * 0.5 - wingD * 0.5;
+    const sillH = 0.85;
+    const winH = doorHeight - sillH;
+    const topH = groundH - doorHeight;
+
+    for (const wz of [northCz, southCz]) {
+      addBox(wallT, sillH, wingD, frontX, baseY + sillH * 0.5, wz, outerWallMat);
+      addBox(0.1, winH, wingD - 0.8, frontX, baseY + sillH + winH * 0.5, wz, windowGlassMat, false, false);
+      addBox(wallT, topH, wingD, frontX, baseY + doorHeight + topH * 0.5, wz, outerWallMat);
+      addWallCollider(frontX - wallT * 0.5, frontX + wallT * 0.5, wz - wingD * 0.5, wz + wingD * 0.5);
+    }
+    addBox(wallT + 0.08, groundH, 0.6, frontX, baseY + groundH * 0.5, bz + bd * 0.5 - 0.3, trimDarkMat);
+    addBox(wallT + 0.08, groundH, 0.6, frontX, baseY + groundH * 0.5, bz - bd * 0.5 + 0.3, trimDarkMat);
+    addBox(wallT + 0.12, doorHeight, 0.24, frontX, baseY + doorHeight * 0.5, bz + doorWidth * 0.5, trimDarkMat);
+    addBox(wallT + 0.12, doorHeight, 0.24, frontX, baseY + doorHeight * 0.5, bz - doorWidth * 0.5, trimDarkMat);
+    addBox(wallT, topH, doorWidth, frontX, baseY + doorHeight + topH * 0.5, bz, outerWallMat);
+  }
+
+  // 4. Exterior Glowing Marquee Sign & Interior Ceiling Lights
+  const signColor =
+    id === 'cafe'
+      ? 0x2dd4bf
+      : id === 'bank'
+        ? 0xfacc15
+        : id === 'showroom'
+          ? 0x38bdf8
+          : id === 'gym'
+            ? 0xf97316
+            : 0x4ade80;
+  const signMat = new THREE.MeshStandardMaterial({
+    color: signColor,
+    emissive: signColor,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+  disposables.push(signMat);
+
+  if (doorSide === 'N' || doorSide === 'S') {
+    const outZ = bz + (doorSide === 'N' ? bd * 0.5 + 0.35 : -bd * 0.5 - 0.35);
+    addBox(doorWidth + 1.8, 0.55, 0.28, bx, baseY + doorHeight + 0.45, outZ, trimDarkMat);
+    addBox(doorWidth + 1.4, 0.28, 0.32, bx, baseY + doorHeight + 0.45, outZ, signMat, false, false);
+  } else {
+    const outX = bx - bw * 0.5 - 0.35;
+    addBox(0.28, 0.55, doorWidth + 1.8, outX, baseY + doorHeight + 0.45, bz, trimDarkMat);
+    addBox(0.32, 0.28, doorWidth + 1.4, outX, baseY + doorHeight + 0.45, bz, signMat, false, false);
+  }
+
+  // Ceiling light strips
+  for (const ox of [-bw * 0.22, bw * 0.22]) {
+    addBox(1.8, 0.08, bd * 0.52, bx + ox, baseY + groundH - 0.24, bz, warmCeilingMat, false, false);
+  }
+
+  // Bounded interior PointLight (disabled castShadow for speed on all GPUs)
+  const lightColor =
+    id === 'cafe'
+      ? 0xffedd5
+      : id === 'bank'
+        ? 0xe0f2fe
+        : id === 'showroom' || id === 'gym'
+          ? 0xf8fafc
+          : 0xfef9c3;
+  const roomLight = new THREE.PointLight(
+    lightColor,
+    isSoftwareGl ? 1.8 : 2.6,
+    24,
+    1.5,
+  );
+  roomLight.position.set(bx, baseY + groundH - 0.65, bz);
+  group.add(roomLight);
+  if (ctx.interiorLights) {
+    ctx.interiorLights.push({ light: roomLight, x: bx, z: bz });
+  }
+
+  // 5. Location-Specific Multi-Part Interior Furniture & Props
+  if (id === 'cafe') {
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: 0x0d9488,
+      roughness: 0.5,
+      metalness: 0.15,
+    });
+    const cushionMat = new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      roughness: 0.72,
+    });
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: 0x15803d,
+      roughness: 0.75,
+    });
+    disposables.push(accentMat, cushionMat, leafMat);
+
+    // Back espresso bar counter + espresso machine + glowing menu board
+    const barZ = bz - 6.5;
+    addBox(9.5, 1.05, 1.2, bx, baseY + 0.53, barZ, woodCounterMat);
+    addBox(9.7, 0.08, 1.35, bx, baseY + 1.09, barZ, steelMat);
+    addWallCollider(bx - 4.8, bx + 4.8, barZ - 0.7, barZ + 0.7, baseY + 1.3);
+
+    // Espresso machine & pastry display
+    addBox(1.4, 0.65, 0.7, bx - 2.2, baseY + 1.42, barZ, steelMat);
+    addBox(1.8, 0.55, 0.85, bx + 1.8, baseY + 1.38, barZ, windowGlassMat, false, false);
+    addBox(5.2, 1.4, 0.12, bx, baseY + 2.6, bz - bd * 0.5 + 0.65, trimDarkMat);
+    addBox(4.8, 1.1, 0.14, bx, baseY + 2.6, bz - bd * 0.5 + 0.66, signMat, false, false);
+
+    // 4 Barstools in front of counter
+    for (let s = -1.5; s <= 1.5; s += 1) {
+      const sx = bx + s * 2.1;
+      const sz = barZ + 1.25;
+      addBox(0.14, 0.72, 0.14, sx, baseY + 0.36, sz, steelMat);
+      addBox(0.5, 0.1, 0.5, sx, baseY + 0.74, sz, cushionMat);
+    }
+
+    // 4 Cafe bistro tables & booths
+    for (const tx of [bx - 7.0, bx + 7.0]) {
+      for (const tz of [bz - 1.0, bz + 4.2]) {
+        addBox(0.14, 0.76, 0.14, tx, baseY + 0.38, tz, trimDarkMat);
+        addBox(1.45, 0.08, 1.45, tx, baseY + 0.78, tz, woodCounterMat);
+        addWallCollider(tx - 0.8, tx + 0.8, tz - 0.8, tz + 0.8, baseY + 1.1);
+        for (const cz of [-1.1, 1.1]) {
+          addBox(0.65, 0.46, 0.55, tx, baseY + 0.23, tz + cz, accentMat);
+        }
+      }
+    }
+
+    // Corner potted palms
+    for (const [px, pz] of [
+      [bx - bw * 0.5 + 1.4, bz + bd * 0.5 - 1.4],
+      [bx + bw * 0.5 - 1.4, bz + bd * 0.5 - 1.4],
+    ]) {
+      addBox(0.65, 0.7, 0.65, px, baseY + 0.35, pz, woodCounterMat);
+      addBox(0.95, 1.1, 0.95, px, baseY + 1.25, pz, leafMat);
+    }
+  } else if (id === 'bank') {
+    const marbleMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.2,
+      metalness: 0.15,
+    });
+    const velvetMat = new THREE.MeshStandardMaterial({
+      color: 0x991b1b,
+      roughness: 0.78,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      roughness: 0.24,
+      metalness: 0.88,
+    });
+    disposables.push(marbleMat, velvetMat, goldMat);
+
+    // East teller counter & bulletproof glass partition
+    const deskX = bx + 4.2;
+    addBox(1.3, 1.12, 13.5, deskX, baseY + 0.56, bz, marbleMat);
+    addBox(1.45, 0.08, 13.7, deskX, baseY + 1.15, bz, woodCounterMat);
+    addBox(0.08, 1.25, 12.8, deskX - 0.45, baseY + 1.8, bz, windowGlassMat, false, false);
+    addWallCollider(deskX - 0.75, deskX + 0.75, bz - 6.8, bz + 6.8, baseY + 1.4);
+
+    // Bank Vault Door on South wall
+    const vaultGeo = new THREE.CylinderGeometry(1.75, 1.75, 0.45, 20);
+    vaultGeo.rotateX(Math.PI * 0.5);
+    disposables.push(vaultGeo);
+    const vaultDoor = new THREE.Mesh(vaultGeo, steelMat);
+    vaultDoor.position.set(bx - 1.0, baseY + 1.85, bz - bd * 0.5 + 0.68);
+    group.add(vaultDoor);
+    addBox(0.85, 0.85, 0.15, bx - 1.0, baseY + 1.85, bz - bd * 0.5 + 0.94, goldMat);
+
+    // Velvet rope stanchions in lobby center
+    for (let rz = bz - 4.0; rz <= bz + 4.0; rz += 2.6) {
+      addBox(0.12, 0.95, 0.12, bx + 0.5, baseY + 0.48, rz, goldMat);
+    }
+    addBox(0.06, 0.06, 8.0, bx + 0.5, baseY + 0.88, bz, velvetMat);
+
+    // Leather waiting sofas along North wall
+    addBox(4.2, 0.55, 1.3, bx - 1.5, baseY + 0.28, bz + bd * 0.5 - 1.6, trimDarkMat);
+    addBox(4.2, 0.6, 0.35, bx - 1.5, baseY + 0.72, bz + bd * 0.5 - 1.1, trimDarkMat);
+    addWallCollider(bx - 3.6, bx + 0.6, bz + bd * 0.5 - 2.3, bz + bd * 0.5 - 0.9, baseY + 1.1);
+  } else if (id === 'showroom') {
+    const redMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.35,
+      metalness: 0.4,
+    });
+    const heroPaintMat = useLowShader
+      ? new THREE.MeshStandardMaterial({
+          color: 0x06b6d4,
+          metalness: 0.65,
+          roughness: 0.25,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x06b6d4,
+          metalness: 0.75,
+          roughness: 0.2,
+          clearcoat: 1.0,
+        });
+    const tireMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.88,
+    });
+    disposables.push(redMat, heroPaintMat, tireMat);
+
+    // Display turntable podium in center
+    const podiumGeo = new THREE.CylinderGeometry(3.5, 3.8, 0.22, 24);
+    disposables.push(podiumGeo);
+    const podium = new THREE.Mesh(podiumGeo, trimDarkMat);
+    podium.position.set(bx - 1.5, baseY + 0.12, bz + 1.5);
+    podium.receiveShadow = true;
+    group.add(podium);
+
+    // Elevated Showcase Display Coupe on Podium (3+ parts)
+    const dispGroup = new THREE.Group();
+    dispGroup.position.set(bx - 1.5, baseY + 0.24, bz + 1.5);
+    dispGroup.rotation.y = 0.45;
+    group.add(dispGroup);
+
+    const chassisGeo = new THREE.BoxGeometry(1.9, 0.52, 4.3);
+    const cabinGeo = new THREE.BoxGeometry(1.55, 0.5, 2.0);
+    const dispWheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 14);
+    dispWheelGeo.rotateZ(Math.PI * 0.5);
+    disposables.push(chassisGeo, cabinGeo, dispWheelGeo);
+
+    const chassis = new THREE.Mesh(chassisGeo, heroPaintMat);
+    chassis.position.y = 0.55;
+    const cabin = new THREE.Mesh(cabinGeo, windowGlassMat);
+    cabin.position.set(0, 1.04, -0.2);
+    dispGroup.add(chassis, cabin);
+    for (const [wx, wz] of [
+      [-0.86, 1.3],
+      [0.86, 1.3],
+      [-0.86, -1.3],
+      [0.86, -1.3],
+    ]) {
+      const wMesh = new THREE.Mesh(dispWheelGeo, tireMat);
+      wMesh.position.set(wx, 0.35, wz);
+      dispGroup.add(wMesh);
+    }
+    addWallCollider(bx - 3.9, bx + 0.9, bz - 0.9, bz + 3.9, baseY + 1.5);
+
+    // Parts & service counter along North back wall
+    addBox(8.5, 1.05, 1.3, bx + 1.0, baseY + 0.53, bz + 8.0, steelMat);
+    addWallCollider(bx - 3.3, bx + 5.3, bz + 7.3, bz + 8.7, baseY + 1.2);
+
+    // Mechanic tool chest + tire rack on East wall
+    addBox(1.1, 1.35, 2.4, bx + bw * 0.5 - 1.4, baseY + 0.68, bz + 3.5, redMat);
+    addBox(1.0, 1.8, 3.2, bx + bw * 0.5 - 1.3, baseY + 0.9, bz - 2.0, trimDarkMat);
+    addWallCollider(bx + bw * 0.5 - 2.0, bx + bw * 0.5 - 0.6, bz - 3.6, bz + 4.8, baseY + 1.6);
+  } else if (id === 'mart') {
+    const shelfColors = [0xef4444, 0xf59e0b, 0x3b82f6, 0x10b981];
+    const shelfMats = shelfColors.map((c) => {
+      const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 });
+      disposables.push(m);
+      return m;
+    });
+    const coolerGlow = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.85,
+      roughness: 0.2,
+    });
+    disposables.push(coolerGlow);
+
+    // Checkout counter on West side
+    addBox(1.3, 1.02, 5.2, bx - 6.5, baseY + 0.51, bz - 3.5, woodCounterMat);
+    addBox(0.5, 0.35, 0.5, bx - 6.5, baseY + 1.18, bz - 2.0, trimDarkMat);
+    addWallCollider(bx - 7.2, bx - 5.8, bz - 6.2, bz - 0.8, baseY + 1.2);
+
+    // 3 Stocked merchandise shelf aisles
+    for (let ai = 0; ai < 3; ai++) {
+      const ax = bx - 1.5 + ai * 3.6;
+      addBox(0.95, 1.7, 7.6, ax, baseY + 0.85, bz + 0.5, steelMat);
+      for (let b = 0; b < 4; b++) {
+        addBox(1.06, 0.38, 1.4, ax, baseY + 1.25, bz - 2.4 + b * 1.9, shelfMats[(ai + b) % shelfMats.length]);
+      }
+      addWallCollider(ax - 0.55, ax + 0.55, bz - 3.3, bz + 4.3, baseY + 1.6);
+    }
+
+    // Illuminated beverage cooler wall along North wall
+    addBox(12.0, 2.4, 1.1, bx + 1.5, baseY + 1.2, bz + bd * 0.5 - 1.1, trimDarkMat);
+    addBox(11.4, 1.85, 0.12, bx + 1.5, baseY + 1.25, bz + bd * 0.5 - 1.68, coolerGlow, false, false);
+    addWallCollider(bx - 4.5, bx + 7.5, bz + bd * 0.5 - 1.7, bz + bd * 0.5 - 0.5, baseY + 2.2);
+  } else if (id === 'gym') {
+    const padRedMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.62,
+      metalness: 0.08,
+    });
+    const matBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x0284c7,
+      roughness: 0.78,
+      metalness: 0.04,
+    });
+    const ironPlateMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.42,
+      metalness: 0.72,
+    });
+    const mirrorMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      roughness: 0.08,
+      metalness: 0.92,
+    });
+    const neonCyanMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.35,
+      roughness: 0.2,
+    });
+    disposables.push(padRedMat, matBlueMat, ironPlateMat, mirrorMat, neonCyanMat);
+
+    // Back Wall Gym Mirrors + Neon Energy Strip + "IRON GYM" Banner
+    addBox(16.0, 2.5, 0.08, bx, baseY + 1.75, bz - bd * 0.5 + 0.65, mirrorMat, false, false);
+    addBox(16.4, 0.12, 0.12, bx, baseY + 3.15, bz - bd * 0.5 + 0.68, signMat, false, false);
+    addBox(8.0, 0.12, 0.12, bx, baseY + 3.45, bz - bd * 0.5 + 0.68, neonCyanMat, false, false);
+
+    // 1. Barbell Squat / Bench Press Rack (Back West)
+    const rackX = bx - 6.2;
+    const rackZ = bz - 6.4;
+    addBox(0.14, 2.4, 0.14, rackX - 1.0, baseY + 1.2, rackZ - 0.8, steelMat);
+    addBox(0.14, 2.4, 0.14, rackX + 1.0, baseY + 1.2, rackZ - 0.8, steelMat);
+    addBox(2.2, 0.14, 0.14, rackX, baseY + 2.35, rackZ - 0.8, steelMat);
+    // Weight bench + barbell
+    addBox(0.55, 0.48, 1.85, rackX, baseY + 0.24, rackZ + 0.2, padRedMat);
+    const barGeo = new THREE.CylinderGeometry(0.032, 0.032, 2.8, 10);
+    barGeo.rotateZ(Math.PI * 0.5);
+    const plateGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.1, 14);
+    plateGeo.rotateZ(Math.PI * 0.5);
+    disposables.push(barGeo, plateGeo);
+    const barMesh = new THREE.Mesh(barGeo, steelMat);
+    barMesh.position.set(rackX, baseY + 1.22, rackZ - 0.45);
+    group.add(barMesh);
+    for (const px of [-1.15, -1.02, 1.02, 1.15]) {
+      const pMesh = new THREE.Mesh(plateGeo, ironPlateMat);
+      pMesh.position.set(rackX + px, baseY + 1.22, rackZ - 0.45);
+      group.add(pMesh);
+    }
+    addWallCollider(rackX - 1.4, rackX + 1.4, rackZ - 1.1, rackZ + 1.2, baseY + 2.0);
+
+    // 2. Dumbbell Rack & Mirror Curl Station (East Wall)
+    const rackEastX = bx + 9.4;
+    const rackEastZ = bz - 1.4;
+    addBox(0.9, 0.95, 5.2, rackEastX, baseY + 0.48, rackEastZ, trimDarkMat);
+    addBox(0.95, 2.4, 5.4, bx + bw * 0.5 - 0.65, baseY + 1.7, rackEastZ, mirrorMat, false, false);
+    const dbGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.34, 8);
+    dbGeo.rotateZ(Math.PI * 0.5);
+    disposables.push(dbGeo);
+    for (let d = -2.0; d <= 2.0; d += 0.8) {
+      const db = new THREE.Mesh(dbGeo, ironPlateMat);
+      db.position.set(rackEastX - 0.15, baseY + 1.02, rackEastZ + d);
+      group.add(db);
+    }
+    addWallCollider(rackEastX - 0.55, rackEastX + 0.55, rackEastZ - 2.7, rackEastZ + 2.7, baseY + 1.2);
+    gymStations.push({
+      id: 'gym-curls',
+      label: 'Dumbbell Curls Rack',
+      kind: 'curls',
+      x: rackEastX - 1.8,
+      z: rackEastZ,
+      yaw: Math.PI * 0.5,
+    });
+
+    // 3. Heavy Hanging Punching Bag Frame (Center-West)
+    const bagX = bx - 6.8;
+    const bagZ = bz + 0.8;
+    addBox(0.16, 2.75, 0.16, bagX - 1.1, baseY + 1.38, bagZ, trimDarkMat);
+    addBox(1.5, 0.14, 0.16, bagX - 0.42, baseY + 2.7, bagZ, trimDarkMat);
+    const bagChainGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.55, 8);
+    const heavyBagGeo = new THREE.CylinderGeometry(0.24, 0.24, 1.32, 12);
+    disposables.push(bagChainGeo, heavyBagGeo);
+    const chainMesh = new THREE.Mesh(bagChainGeo, steelMat);
+    chainMesh.position.set(bagX + 0.15, baseY + 2.38, bagZ);
+    const heavyBag = new THREE.Mesh(heavyBagGeo, padRedMat);
+    heavyBag.position.set(bagX + 0.15, baseY + 1.48, bagZ);
+    heavyBag.castShadow = allowShadows;
+    if (ctx.shadowMeshes) ctx.shadowMeshes.push(heavyBag);
+    group.add(chainMesh, heavyBag);
+    addWallCollider(bagX - 1.3, bagX + 0.5, bagZ - 0.45, bagZ + 0.45, baseY + 2.6);
+    gymStations.push({
+      id: 'gym-bag',
+      label: 'Heavy Punching Bag',
+      kind: 'bag',
+      x: bagX + 1.45,
+      z: bagZ,
+      yaw: -Math.PI * 0.5,
+    });
+
+    // 4. Ab Crunch Mats & Sit-Up Benches (Center Floor)
+    const matX = bx + 2.6;
+    const matZ = bz - 4.2;
+    addBox(1.4, 0.08, 2.4, matX, baseY + 0.04, matZ, matBlueMat, false, true);
+    addBox(1.4, 0.08, 2.4, matX + 2.2, baseY + 0.04, matZ, matBlueMat, false, true);
+    gymStations.push({
+      id: 'gym-situps',
+      label: 'Ab Crunch Mat',
+      kind: 'situps',
+      x: matX,
+      z: matZ,
+      yaw: 0,
+    });
+
+    // 5. Two Cardio Treadmills (Front-West Corner)
+    for (let ti = 0; ti < 2; ti++) {
+      const tx = bx - 7.8 + ti * 2.1;
+      const tz = bz + 6.4;
+      addBox(1.1, 0.22, 2.3, tx, baseY + 0.11, tz, trimDarkMat);
+      addBox(1.1, 1.25, 0.22, tx, baseY + 0.72, tz - 1.0, steelMat);
+      addBox(0.9, 0.34, 0.12, tx, baseY + 1.32, tz - 0.9, neonCyanMat, false, false);
+      addWallCollider(tx - 0.65, tx + 0.65, tz - 1.2, tz + 1.2, baseY + 1.5);
+    }
+
+    // 6. Protein Bar & Check-In Reception Counter (Front-East)
+    const recX = bx + 6.8;
+    const recZ = bz + 6.2;
+    addBox(4.4, 1.04, 1.15, recX, baseY + 0.52, recZ, woodCounterMat);
+    addBox(4.6, 0.08, 1.3, recX, baseY + 1.07, recZ, steelMat);
+    addWallCollider(recX - 2.3, recX + 2.3, recZ - 0.7, recZ + 0.7, baseY + 1.25);
+  }
+
+  const zone: InteriorZone = {
+    id,
+    name,
+    minX: bx - bw * 0.5 + 0.3,
+    maxX: bx + bw * 0.5 - 0.3,
+    minZ: bz - bd * 0.5 + 0.3,
+    maxZ: bz + bd * 0.5 - 0.3,
+    ceilingY: baseY + groundH - 0.15,
+    doorX,
+    doorZ,
+  };
+  interiors.push(zone);
+  return zone;
+}

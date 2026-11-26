@@ -1,0 +1,8628 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { AircraftControlInput, Airplane } from './aircraft';
+import { SoundEngine } from './audio';
+import {
+  CHARACTER_ORDER,
+  CHARACTER_SPECS,
+  toCharacterHudProfiles,
+} from './characters';
+import {
+  ActiveNpcSpeech,
+  getNpcSpeakerName,
+  NpcDialogueCategory,
+  NpcGender,
+  NpcVoiceTone,
+  pickNpcConversationScript,
+  pickNpcDialogue,
+  pickProtagonistLine,
+  ProjectedSpeechBubble,
+  PROTAGONIST_GANGSTER_LINES,
+} from './dialogue';
+import { HumanoidAppearance, HumanoidRig } from './humanoid';
+import { AtmosphereOutput, AtmosphereSystem } from './environment';
+import { PooledParticles } from './particles';
+import {
+  RadioStationId,
+  stepRadioStation,
+} from './radio';
+import { createProceduralTextures, ProceduralTexturePack } from './textures';
+import {
+  AircraftType,
+  CameraFilter,
+  CharacterHudProfile,
+  CharacterId,
+  GymStation,
+  HudSnapshot,
+  LocomotionState,
+  MinimapBlip,
+  QualityPreset,
+  ResolvedQualityTier,
+  RobberyEventFeedItem,
+  VehicleType,
+  WeaponHudSlot,
+  WeaponId,
+} from './types';
+import { Vehicle, VehicleControlInput } from './vehicles';
+import {
+  TracerPool,
+  WEAPON_ORDER,
+  WEAPON_SPECS,
+  WeaponRigAttachment,
+} from './weapons';
+import { buildSanPalmaWorld, WorldBuildResult } from './world';
+
+interface Pedestrian {
+  id: number;
+  rig: HumanoidRig;
+  gender: NpcGender;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  targetYaw: number;
+  speed: number;
+  state: LocomotionState;
+  panicTimer: number;
+  wanderTimer: number;
+  getUpTimer: number;
+  alive: boolean;
+  hitCooldown: number;
+  talkCooldown: number;
+  talkPauseTimer: number;
+  convoPartnerId: number | null;
+  isActivelySpeakingUntil: number;
+  stationary?: boolean;
+  lastSpokeText?: string;
+  isPolice?: boolean;
+  hp: number;
+  maxHp: number;
+  weaponAttachment?: WeaponRigAttachment | null;
+  equippedGun?: WeaponId;
+  fireCooldown?: number;
+  respawnTimer?: number;
+  isRobber?: boolean;
+  robberPhase?:
+    | 'approaching'
+    | 'browsing'
+    | 'leaving'
+    | 'threatening'
+    | 'grabbing'
+    | 'fleeing';
+  robberTargetZoneId?: string;
+  robberCashierId?: number;
+  robberPhaseTimer?: number;
+  robberWayStep?: number;
+  robberMaskMesh?: THREE.Group;
+  robberBagMesh?: THREE.Mesh;
+  robberRewarded?: boolean;
+  robberReported?: boolean;
+  robberPhotographed?: boolean;
+  heartShotTimer?: number;
+  bloodDripTimer?: number;
+  deadRagdollFrozen?: boolean;
+  hasUmbrella?: boolean;
+  loudNoiseCooldown?: number;
+  startleTimer?: number;
+  angryAtPlayerTimer?: number;
+  talkEmotion?: 'calm' | 'angry';
+}
+
+interface NpcConversation {
+  pedAId: number;
+  pedBId: number;
+  lines: string[];
+  tone: NpcVoiceTone;
+  kind: 'chat' | 'rain' | 'argue';
+  turnIndex: number;
+  nextTurnAt: number;
+}
+
+interface ProtagonistState {
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  grounded: boolean;
+  locomotion: LocomotionState;
+  health: number;
+  stamina: number;
+  equippedWeapon: WeaponId;
+  vehicle: Vehicle | null;
+  aircraft: Airplane | null;
+  camYaw: number;
+  camPitch: number;
+}
+
+const PED_PALETTE: HumanoidAppearance[] = [
+  { skinColor: 0xe0ac69, shirtColor: 0xef4444, pantsColor: 0x1e293b, shoeColor: 0xf8fafc, hairColor: 0x1e1b18, gender: 'male', hairStyle: 'short' },
+  { skinColor: 0xf1c27d, shirtColor: 0xf43f5e, pantsColor: 0x1e293b, shoeColor: 0xf8fafc, hairColor: 0x3b2314, gender: 'female', hairStyle: 'long' },
+  { skinColor: 0xc68642, shirtColor: 0x38bdf8, pantsColor: 0x334155, shoeColor: 0x0f172a, hairColor: 0x0f0f0f, gender: 'male', hairStyle: 'short', hasSunglasses: true },
+  { skinColor: 0x8d5524, shirtColor: 0xfacc15, pantsColor: 0x0f172a, shoeColor: 0xfafaf9, hairColor: 0x171717, gender: 'female', hairStyle: 'ponytail' },
+  { skinColor: 0xf1c27d, shirtColor: 0xfacc15, pantsColor: 0x1e3a8a, shoeColor: 0xe2e8f0, hairColor: 0x78350f, gender: 'male', hairStyle: 'short' },
+  { skinColor: 0xffdbac, shirtColor: 0xec4899, pantsColor: 0x334155, shoeColor: 0xf8fafc, hairColor: 0xd97706, gender: 'female', hairStyle: 'bob' },
+  { skinColor: 0x8d5524, shirtColor: 0x10b981, pantsColor: 0x111827, shoeColor: 0xfafaf9, hairColor: 0x171717, gender: 'male', hairStyle: 'short' },
+  { skinColor: 0xe0ac69, shirtColor: 0x06b6d4, pantsColor: 0x1e293b, shoeColor: 0xf1f5f9, hairColor: 0x1c1917, gender: 'female', hairStyle: 'long', hasSunglasses: true },
+  { skinColor: 0xc68642, shirtColor: 0xf8fafc, pantsColor: 0x0f172a, shoeColor: 0xef4444, hairColor: 0x27272a, gender: 'male', hairStyle: 'short' },
+  { skinColor: 0xc68642, shirtColor: 0xa855f7, pantsColor: 0x1e293b, shoeColor: 0xf8fafc, hairColor: 0x18181b, gender: 'female', hairStyle: 'ponytail' },
+];
+
+const CAR_COLORS = [
+  0xdc2626, // Racing Red
+  0x0284c7, // Ocean Blue
+  0xf59e0b, // Sunset Amber
+  0x10b981, // Emerald
+  0xe2e8f0, // Pearl White
+  0x1e293b, // Obsidian
+  0x7c3aed, // Midnight Violet
+  0xf97316, // Tangerine
+];
+
+export function detectRecommendedQualityTier(): ResolvedQualityTier {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return 'high';
+  }
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : undefined;
+  const cores =
+    typeof navigator.hardwareConcurrency === 'number'
+      ? navigator.hardwareConcurrency
+      : undefined;
+  const isMobile =
+    window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+
+  if (
+    (mem !== undefined && mem <= 4) ||
+    (cores !== undefined && cores <= 4) ||
+    (mem !== undefined && mem < 8 && isMobile)
+  ) {
+    return 'low';
+  }
+  if (
+    (mem !== undefined && mem < 8) ||
+    (cores !== undefined && cores <= 6) ||
+    isMobile
+  ) {
+    return 'medium';
+  }
+  return 'high';
+}
+
+export function resolveQualityPreset(preset: QualityPreset): ResolvedQualityTier {
+  return preset === 'auto' ? detectRecommendedQualityTier() : preset;
+}
+
+export class SanPalmaEngine {
+  private container: HTMLElement;
+  private onHudUpdate: (hud: HudSnapshot) => void;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private playerHeadlight: THREE.SpotLight;
+  private textures: ProceduralTexturePack;
+  private world: WorldBuildResult;
+  private atmosphere: AtmosphereSystem;
+  private particles: PooledParticles;
+  public readonly audio = new SoundEngine();
+
+  private isSoftwareGl: boolean;
+  private qualityPreset: QualityPreset = 'auto';
+  private qualityTier: ResolvedQualityTier = 'high';
+  private hudEmitInterval = 0.05;
+  private frameCounter = 0;
+  private roadGripMultiplier = 1;
+  private vehicleLightFactor = 0;
+  private lastAtmo: AtmosphereOutput | null = null;
+  private frameId = 0;
+  private disposed = false;
+  private timer = new THREE.Timer();
+  private elapsed = 0;
+
+  // Opening Intro Cutscene (Marc, Miggy & Zach ambush shootout -> getaway car escape)
+  private introActive = true;
+  private introElapsed = 0;
+  private introFadeOpacity = 0;
+  private introPostFadeTimer = 0;
+  private introPostFadeDuration = 0.65;
+  private introPostFadePeak = 1;
+  private introCar: Vehicle | null = null;
+  private introAttackers: {
+    id: number;
+    rig: HumanoidRig;
+    weapon: WeaponRigAttachment;
+    pos: THREE.Vector3;
+    yaw: number;
+    hp: number;
+    alive: boolean;
+    clutchTimer: number;
+    shootCooldown: number;
+    targetX: number;
+    targetZ: number;
+    deadFrozen: boolean;
+  }[] = [];
+  private introMiggyWeapon: WeaponRigAttachment | null = null;
+  private introZachWeapon: WeaponRigAttachment | null = null;
+  private introShouted = false;
+  private introMiggySpoke = false;
+  private introZachSpoke = false;
+  private introGetInShouted = false;
+  private introMarcSeated = false;
+  private introMiggySeated = false;
+  private introZachSeated = false;
+  private introShotMarc = 0;
+  private introShotMiggy = 0;
+  private introShotZach = 0;
+  private introDisposables: { dispose: () => void }[] = [];
+
+  // Player state & Protagonist Crew (Marc, Miggy, Zach)
+  private characterRigs: Record<CharacterId, HumanoidRig>;
+  private protagonistStates!: Record<CharacterId, ProtagonistState>;
+  private protagonistTalkUntil: Record<CharacterId, number> = {
+    marc: 0,
+    miggy: 0,
+    zach: 0,
+  };
+  private activeCharacter: CharacterId = 'marc';
+  private playerRig: HumanoidRig;
+  private playerPos = new THREE.Vector3(-42, 0, 26);
+  private playerVel = new THREE.Vector3();
+  private playerYaw = Math.PI * 0.5;
+  private playerGrounded = true;
+  private playerLocomotion: LocomotionState = 'idle';
+  private crouched = false;
+  private firstPerson = false;
+  private playerVehicle: Vehicle | null = null;
+  private playerAircraft: Airplane | null = null;
+  private vehicleTransition: {
+    phase: 'entering' | 'exiting';
+    vehicle: Vehicle;
+    timer: number;
+    duration: number;
+    startPos: THREE.Vector3;
+    startYaw: number;
+    doorOpenedPlayed: boolean;
+    doorClosedPlayed: boolean;
+    seatedInCabin: boolean;
+  } | null = null;
+  private bailDoorTimers = new Map<Vehicle, number>();
+  private playerGetUpTimer = 0;
+  private footstepTimer = 0.82;
+  private swimStrokeTimer = 0;
+
+  // Player stats & Gym Muscle Fitness
+  private health = CHARACTER_SPECS.marc.maxHealth;
+  private maxHealth = CHARACTER_SPECS.marc.maxHealth;
+  private stamina = 100;
+  private characterFitness: Record<CharacterId, number> = {
+    marc: 10,
+    miggy: 28,
+    zach: 18,
+  };
+  private exerciseTimer = 0;
+  private exerciseKind: 'curls' | 'bag' | 'situps' | null = null;
+  private exerciseRepTimer = 0;
+  private cash = 500;
+  private wantedLevel = 0;
+  private wantedCooldown = 0;
+  private wasted = false;
+  private wastedTimer = 0;
+  private toastMessage: string | null = null;
+  private toastTimer = 0;
+  private radioBannerTimer = 0;
+  private lastActiveRadioStation: RadioStationId = 'synthwave';
+  private menuHolding = false;
+
+  // World entities
+  private vehicles: Vehicle[] = [];
+  private airplanes: Airplane[] = [];
+  private pedestrians: Pedestrian[] = [];
+  private nextVehicleId = 1;
+  private nextAircraftId = 1;
+  private activeSpeeches: ActiveNpcSpeech[] = [];
+  private activeConversations: NpcConversation[] = [];
+  private lastConvoScriptIdx = -1;
+  private pairCheckTimer = 1.4;
+  private ambientChatTimer = 3.5;
+  private policeChatTimer = 4.5;
+  private vehicleNoiseScanTimer = 0.2;
+  private talkChoicePedId: number | null = null;
+  private talkChoiceCrewId: CharacterId | null = null;
+  private talkChoiceTimeout = 0;
+  private pendingNpcReply: {
+    pedId?: number;
+    crewId?: CharacterId;
+    mode: 'good' | 'shit';
+    triggerAt: number;
+    maxWaitAt: number;
+  } | null = null;
+
+  // Camera state
+  private camYaw = Math.PI * 0.5;
+  private camPitch = 0.28;
+  private camPos = new THREE.Vector3(-50, 4, 26);
+  private camTarget = new THREE.Vector3(-42, 1.5, 26);
+  private mouseDragActive = false;
+  private lastMouseLookTime = -10;
+
+  // Input
+  private keys: Record<string, boolean> = {};
+  private virtualMoveX = 0; // -1 left .. +1 right
+  private virtualMoveY = 0; // -1 back .. +1 forward
+  private virtualSprint = false;
+  private virtualThrottle = 0;
+  private virtualSteer = 0;
+  private virtualHandbrake = false;
+  private virtualFlightPitch = 0;
+  private punchCooldown = 0;
+  private punchHitDelay = -1;
+  private activeCamPointerId: number | null = null;
+  private hudEmitTimer = 0;
+  private blipsCache: MinimapBlip[] = [];
+  private speechBubblesCache: ProjectedSpeechBubble[] = [];
+
+  // Weapons & Weapon Wheel
+  private weaponAttachment: WeaponRigAttachment;
+  private tracers: TracerPool;
+  private equippedWeapon: WeaponId = 'fists';
+  private weaponAmmo: Record<WeaponId, { clip: number; reserve: number }> = {
+    fists: { clip: 0, reserve: 0 },
+    bat: { clip: 0, reserve: 0 },
+    pistol: { clip: WEAPON_SPECS.pistol.clipSize, reserve: WEAPON_SPECS.pistol.startReserve },
+    smg: { clip: WEAPON_SPECS.smg.clipSize, reserve: WEAPON_SPECS.smg.startReserve },
+    shotgun: { clip: WEAPON_SPECS.shotgun.clipSize, reserve: WEAPON_SPECS.shotgun.startReserve },
+    rifle: { clip: WEAPON_SPECS.rifle.clipSize, reserve: WEAPON_SPECS.rifle.startReserve },
+  };
+  private weaponWheelOpen = false;
+  private wheelKeyDownAt = 0;
+  private wheelHoveredWeapon: WeaponId | null = null;
+  private reloadTimer = 0;
+  private aimHoldTimer = 0;
+  private rightMouseAim = false;
+  private virtualAim = false;
+  private leftMouseDown = false;
+  private virtualFire = false;
+  private meleeIsBat = false;
+  private hitMarkerTimer = 0;
+  private weaponSlotsCache: WeaponHudSlot[] = [];
+
+  // Character Wheel, Police Shooters, Robbers & Phone
+  private characterWheelOpen = false;
+  private charWheelKeyDownAt = 0;
+  private wheelHoveredCharacter: CharacterId | null = null;
+  private characterProfilesCache: CharacterHudProfile[] = toCharacterHudProfiles();
+  private policeCarWeapons = new Map<number, WeaponRigAttachment>();
+  private policeCarFireTimers = new Map<number, number>();
+  private nextPoliceId = 500;
+  private phoneOpen = false;
+  private robberSpawnTimer = 18;
+  private nextRobberId = 700;
+  private latestRobberyEvent: RobberyEventFeedItem | null = null;
+  private robberySeq = 1;
+  private robberDisposables: { dispose: () => void }[] = [];
+  private videoRecordCanvas: HTMLCanvasElement | null = null;
+  private videoRecordCtx: CanvasRenderingContext2D | null = null;
+  private videoRecordFilter: CameraFilter = 'normal';
+  private mediaRecorder: MediaRecorder | null = null;
+  private recordedChunks: BlobPart[] = [];
+  private recordStartedAt = 0;
+  private recordPosterDataUrl = '';
+  private recordSawRobbery = false;
+
+  // Reusable scratch vectors
+  private _v1 = new THREE.Vector3();
+  private _v2 = new THREE.Vector3();
+  private _v3 = new THREE.Vector3();
+  private _projVec = new THREE.Vector3();
+  private _rayOrigin = new THREE.Vector3();
+  private _rayDir = new THREE.Vector3();
+  private _muzzlePos = new THREE.Vector3();
+  private _hitPos = new THREE.Vector3();
+  private _q1 = new THREE.Quaternion();
+
+  constructor(
+    container: HTMLElement,
+    onHudUpdate: (hud: HudSnapshot) => void,
+    options?: {
+      startInMenu?: boolean;
+      initialVolume?: number;
+      initialQualityPreset?: QualityPreset;
+    },
+  ) {
+    this.container = container;
+    this.onHudUpdate = onHudUpdate;
+    this.menuHolding = Boolean(options?.startInMenu);
+    if (typeof options?.initialVolume === 'number') {
+      this.audio.setMasterVolume(options.initialVolume);
+    }
+    this.qualityPreset = options?.initialQualityPreset ?? 'auto';
+
+    // 1. Software WebGL detection
+    this.isSoftwareGl = (() => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    this.qualityTier = this.isSoftwareGl
+      ? 'low'
+      : resolveQualityPreset(this.qualityPreset);
+    const initialTier = this.qualityTier;
+    const lowShader = this.isLowShaderMode();
+    const castShadows = this.shouldCastShadows();
+
+    // 2. Renderer setup
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl && initialTier === 'high',
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = castShadows;
+    this.renderer.shadowMap.type =
+      initialTier === 'medium' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
+    container.appendChild(this.renderer.domElement);
+
+    // 3. Scene, Camera, Atmosphere & Studio PMREM Reflections
+    this.scene = new THREE.Scene();
+    const skyColor = new THREE.Color(0x9ec5e6);
+    this.scene.background = skyColor;
+    this.scene.fog = new THREE.FogExp2(0x9ec5e6, 0.0024);
+
+    this.camera = new THREE.PerspectiveCamera(
+      62,
+      width / height,
+      0.2,
+      initialTier === 'low' ? 680 : initialTier === 'medium' ? 920 : 1350,
+    );
+
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmremGenerator.fromScene(
+      new RoomEnvironment(),
+      0.04,
+    ).texture;
+    pmremGenerator.dispose();
+
+    // 4. Warm Sun + Cool Sky Hemisphere Lighting
+    const hemi = new THREE.HemisphereLight(0xbae6fd, 0x57534e, 0.72);
+    this.hemiLight = hemi;
+    this.scene.add(hemi);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff3d6, 1.85);
+    this.sunLight.position.set(60, 95, 45);
+    this.sunLight.castShadow = castShadows;
+    const initShadowMap = initialTier === 'medium' ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.set(initShadowMap, initShadowMap);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 220;
+    const d = initialTier === 'medium' ? 38 : 55;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.02;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
+    rimLight.position.set(-70, 40, -60);
+    this.rimLight = rimLight;
+    this.scene.add(rimLight);
+
+    this.playerHeadlight = new THREE.SpotLight(
+      0xfffbeb,
+      0,
+      58,
+      Math.PI * 0.25,
+      0.55,
+      1.35,
+    );
+    this.playerHeadlight.castShadow = false;
+    this.scene.add(this.playerHeadlight);
+    this.scene.add(this.playerHeadlight.target);
+
+    // 5. Textures, World, Atmosphere & Particles
+    this.textures = createProceduralTextures(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      initialTier === 'low',
+    );
+    this.world = buildSanPalmaWorld(
+      this.textures,
+      this.isSoftwareGl,
+      lowShader,
+      castShadows,
+    );
+    this.scene.add(this.world.group);
+
+    this.atmosphere = new AtmosphereSystem(this.textures.lightGlow);
+    this.scene.add(this.atmosphere.skyGroup);
+    this.scene.add(this.atmosphere.rainLines);
+
+    this.particles = new PooledParticles(140);
+    this.scene.add(this.particles.group);
+
+    // 6. Playable Protagonists Crew (Marc, Miggy, Zach)
+    this.characterRigs = {
+      marc: new HumanoidRig(
+        CHARACTER_SPECS.marc.appearance,
+        this.textures.contactShadow,
+        castShadows,
+      ),
+      miggy: new HumanoidRig(
+        CHARACTER_SPECS.miggy.appearance,
+        this.textures.contactShadow,
+        castShadows,
+      ),
+      zach: new HumanoidRig(
+        CHARACTER_SPECS.zach.appearance,
+        this.textures.contactShadow,
+        castShadows,
+      ),
+    };
+    for (const id of CHARACTER_ORDER) {
+      this.characterRigs[id].setFitnessLevel(this.characterFitness[id]);
+      this.scene.add(this.characterRigs[id].ragdollGroup);
+    }
+    this.protagonistStates = this.createInitialProtagonistStates();
+    this.playerRig = this.characterRigs[this.activeCharacter];
+    this.playerPos.copy(this.protagonistStates[this.activeCharacter].pos);
+    this.playerYaw = this.protagonistStates[this.activeCharacter].yaw;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.scene.add(this.playerRig.root);
+
+    this.weaponAttachment = new WeaponRigAttachment();
+    this.playerRig.weaponMount.add(this.weaponAttachment.root);
+    this.weaponAttachment.setEquipped(this.equippedWeapon);
+
+    this.tracers = new TracerPool(36);
+    this.scene.add(this.tracers.group);
+
+    // 7. Spawn Parked Hero Vehicles + AI Traffic + Pedestrians
+    this.spawnInitialWorldPopulation();
+
+    // 7b. Stage Opening Intro Cutscene (Crouching behind SUV -> Shootout -> Escape)
+    this.startIntroCutscene();
+    this.applyQualitySettings(true);
+    this.updateInteriorLightsVisibility(this.camTarget.x, this.camTarget.z);
+
+    // Pre-warm shaders on higher-tier GPUs
+    if (!this.isSoftwareGl && initialTier !== 'low') {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // 8. Bind Events & Start Loop (or hold static frame while in Main Menu / Loading)
+    this.timer.connect(document);
+    this.bindEvents();
+    this.emitHud();
+    if (this.menuHolding) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.startLoop();
+    }
+  }
+
+  private getTargetPixelRatio(): number {
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    if (this.isSoftwareGl || this.qualityTier === 'low') return 1;
+    if (this.qualityTier === 'medium') return Math.min(dpr, 1.25);
+    return Math.min(dpr, 1.75);
+  }
+
+  private isLowShaderMode(): boolean {
+    return this.isSoftwareGl || this.qualityTier !== 'high';
+  }
+
+  private shouldCastShadows(): boolean {
+    return !this.isSoftwareGl && this.qualityTier !== 'low';
+  }
+
+  private spawnVehicle(
+    type: VehicleType,
+    color: number,
+    x: number,
+    z: number,
+    yaw: number,
+    aiMode: 'parked' | 'traffic' | 'police',
+    axis: 'x' | 'z' = 'z',
+    dir: 1 | -1 = 1,
+  ): Vehicle {
+    const v = new Vehicle(
+      this.nextVehicleId++,
+      type,
+      color,
+      this.textures.contactShadow,
+      this.isSoftwareGl,
+      this.isLowShaderMode(),
+      this.shouldCastShadows(),
+    );
+    v.pos.set(x, this.world.query.getGroundHeight(x, z), z);
+    v.yaw = yaw;
+    v.aiMode = aiMode;
+    v.aiAxis = axis;
+    v.aiDir = dir;
+    v.aiTargetSpeed =
+      type === 'sports' || type === 'sportbike' ? 16 : type === 'police' ? 22 : 12;
+    v.root.position.copy(v.pos);
+    v.root.rotation.y = yaw;
+
+    if (aiMode === 'traffic' || aiMode === 'police') {
+      const appearance: HumanoidAppearance =
+        type === 'police' || aiMode === 'police'
+          ? {
+              skinColor: v.id % 2 === 0 ? 0xf1c27d : 0xe0ac69,
+              shirtColor: 0x1e3a8a,
+              pantsColor: 0x0f172a,
+              shoeColor: 0x111827,
+              hairColor: 0x1c1917,
+              gender: v.id % 3 === 0 ? 'female' : 'male',
+              hairStyle: v.id % 3 === 0 ? 'ponytail' : 'short',
+              hasSunglasses: true,
+              isPolice: true,
+            }
+          : PED_PALETTE[v.id % PED_PALETTE.length];
+
+      const driverRig = new HumanoidRig(
+        appearance,
+        this.textures.contactShadow,
+        false,
+      );
+      v.driver = type === 'police' || aiMode === 'police' ? 'police' : 'npc';
+      v.npcDriverRig = driverRig;
+      v.driverSeat.add(driverRig.root);
+      driverRig.root.position.set(0, -0.32, 0);
+      driverRig.root.rotation.set(0, 0, 0);
+      driverRig.updateAnimation(
+        'drive',
+        0.5,
+        v.isMotorcycle ? 10 : 0,
+        0,
+        0,
+        0,
+        false,
+        false,
+        false,
+        null,
+        this.getVehicleDriveStyle(v),
+      );
+      this.scene.add(driverRig.ragdollGroup);
+
+      // Police cruisers also carry an armed passenger officer who aims a gun at the player!
+      if (type === 'police') {
+        const passengerRig = new HumanoidRig(
+          {
+            skinColor: v.id % 2 === 0 ? 0xe0ac69 : 0xc68642,
+            shirtColor: 0x1e3a8a,
+            pantsColor: 0x0f172a,
+            shoeColor: 0x111827,
+            hairColor: 0x1c1917,
+            gender: v.id % 4 === 0 ? 'female' : 'male',
+            hairStyle: v.id % 4 === 0 ? 'ponytail' : 'short',
+            hasSunglasses: false,
+            isPolice: true,
+          },
+          this.textures.contactShadow,
+          false,
+        );
+        const gunAttach = new WeaponRigAttachment();
+        gunAttach.setEquipped('pistol');
+        passengerRig.weaponMount.add(gunAttach.root);
+        passengerRig.setWeaponPose('oneHand', false, 0, false, 0);
+
+        v.npcPassengerRig = passengerRig;
+        v.passengerSeat.add(passengerRig.root);
+        passengerRig.root.position.set(0, -0.32, 0);
+        passengerRig.root.rotation.set(0, 0, 0);
+        passengerRig.updateAnimation('drive', 0.016, 0, 0, 0, 0);
+        this.scene.add(passengerRig.ragdollGroup);
+        this.policeCarWeapons.set(v.id, gunAttach);
+        this.policeCarFireTimers.set(v.id, 0.7 + Math.random() * 0.6);
+      }
+    }
+
+    this.scene.add(v.root);
+    this.vehicles.push(v);
+    return v;
+  }
+
+  private spawnAircraft(
+    type: AircraftType,
+    primaryColor: number,
+    accentColor: number,
+    x: number,
+    z: number,
+    yaw: number,
+  ): Airplane {
+    const plane = new Airplane(
+      this.nextAircraftId++,
+      type,
+      primaryColor,
+      accentColor,
+      this.textures.contactShadow,
+      this.isSoftwareGl,
+      this.isLowShaderMode(),
+      this.shouldCastShadows(),
+    );
+    const groundY = this.world.query.getGroundHeight(x, z);
+    plane.pos.set(x, groundY, z);
+    plane.yaw = yaw;
+    plane.root.position.copy(plane.pos);
+    plane.root.rotation.y = yaw;
+    this.scene.add(plane.root);
+    this.airplanes.push(plane);
+    return plane;
+  }
+
+  private spawnWalkingPoliceOfficer(x: number, z: number, yaw: number): Pedestrian {
+    const id = this.nextPoliceId++;
+    const isFemale = id % 4 === 0;
+    const appearance: HumanoidAppearance = {
+      skinColor: id % 3 === 0 ? 0xe0ac69 : id % 2 === 0 ? 0xf1c27d : 0xc68642,
+      shirtColor: 0x1e3a8a,
+      pantsColor: 0x0f172a,
+      shoeColor: 0x111827,
+      hairColor: 0x1c1917,
+      gender: isFemale ? 'female' : 'male',
+      hairStyle: isFemale ? 'ponytail' : 'short',
+      hasSunglasses: id % 2 === 0,
+      isPolice: true,
+    };
+    const rig = new HumanoidRig(
+      appearance,
+      this.textures.contactShadow,
+      this.shouldCastShadows(),
+    );
+    const py = this.world.query.getGroundHeight(x, z);
+    rig.root.position.set(x, py, z);
+    rig.root.rotation.y = yaw;
+
+    const gunAttach = new WeaponRigAttachment();
+    const gunId: WeaponId = this.wantedLevel >= 3 ? 'rifle' : 'pistol';
+    gunAttach.setEquipped(gunId);
+    rig.weaponMount.add(gunAttach.root);
+    rig.setWeaponPose(
+      WEAPON_SPECS[gunId].holdMode,
+      false,
+      0,
+      false,
+      0,
+    );
+
+    this.scene.add(rig.root);
+    this.scene.add(rig.ragdollGroup);
+
+    const officer: Pedestrian = {
+      id,
+      rig,
+      gender: rig.gender,
+      pos: new THREE.Vector3(x, py, z),
+      vel: new THREE.Vector3(),
+      yaw,
+      targetYaw: yaw,
+      speed: 1.75,
+      state: 'walk',
+      panicTimer: 0,
+      wanderTimer: 2.5 + Math.random() * 3,
+      getUpTimer: 0,
+      alive: true,
+      hitCooldown: 0,
+      talkCooldown: 1 + Math.random() * 2,
+      talkPauseTimer: 0,
+      convoPartnerId: null,
+      isActivelySpeakingUntil: 0,
+      stationary: false,
+      isPolice: true,
+      hp: 100,
+      maxHp: 100,
+      weaponAttachment: gunAttach,
+      equippedGun: gunId,
+      fireCooldown: 0.4 + Math.random() * 0.5,
+      respawnTimer: 0,
+    };
+    this.pedestrians.push(officer);
+    return officer;
+  }
+
+  private spawnInitialWorldPopulation(): void {
+    // Parked sports, muscle cars & motorcycles near player spawn & landmarks
+    this.spawnVehicle('sports', 0xef4444, -34, 24, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('sportbike', 0xdc2626, -28, 29, Math.PI * 0.35, 'parked');
+    this.spawnVehicle('chopper', 0x18181b, -38, 21, Math.PI * 0.65, 'parked');
+    this.spawnVehicle('muscle', 0xf59e0b, -34, 34, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('suv', 0x0f172a, -22, 24, -Math.PI * 0.5, 'parked');
+    this.spawnVehicle('sports', 0x06b6d4, -54, 48, 0, 'parked');
+    this.spawnVehicle('sportbike', 0x2563eb, -72, 38, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('taxi', 0xfacc15, -54, -46, Math.PI, 'parked');
+    this.spawnVehicle('sedan', 0xe2e8f0, 30, -12, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('chopper', 0x991b1b, 46, -22, -Math.PI * 0.4, 'parked');
+    this.spawnVehicle('muscle', 0x7c3aed, 54, 42, 0, 'parked');
+    this.spawnVehicle('police', 0x0f172a, 6, 48, Math.PI, 'parked');
+    // Airport Terminal Taxi, Sports Car & Motorcycle awaiting pickup
+    this.spawnVehicle('taxi', 0xfacc15, 244, 67, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('sports', 0x10b981, 268, 67, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('sportbike', 0xf97316, 255, 67, Math.PI * 0.5, 'parked');
+    // Eastside Industrial (near Miggy) & Uptown Skyline (near Zach) parked rides
+    this.spawnVehicle('muscle', 0xf97316, 124, 24, 0, 'parked');
+    this.spawnVehicle('chopper', 0x0f172a, 118, 18, Math.PI * 0.25, 'parked');
+    this.spawnVehicle('sports', 0x7c3aed, 82, -184, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('sportbike', 0x10b981, 76, -184, Math.PI * 0.5, 'parked');
+
+    // Parked & Runway-Ready Aircraft Fleet at San Palma Int'l Airport (SPX)
+    // 1. Cessna 172 Skyhawk inside Hangar 1 (facing South out onto the Apron)
+    this.spawnAircraft('cessna', 0xf8fafc, 0x0284c7, 344, 90, 0);
+    // 2. Eagle Stunt Biplane inside Hangar 2 (facing South)
+    this.spawnAircraft('biplane', 0xdc2626, 0xfacc15, 382, 90, 0);
+    // 3. Boeing 737-800 Airliner parked at Terminal Gate 1
+    this.spawnAircraft('boeing', 0xf8fafc, 0x0369a1, 240, 128, Math.PI * 0.15);
+    // 4. Learjet 45 Executive parked at VIP Terminal Gate 2
+    this.spawnAircraft('jet', 0xf1f5f9, 0x0f172a, 278, 124, Math.PI * 0.25);
+    // 5. Boeing 737-800 lined up on Main Runway 09 Threshold (facing East for immediate takeoff!)
+    this.spawnAircraft('boeing', 0xf8fafc, 0xef4444, 244, 216, Math.PI * 0.5);
+    // 6. Cessna 172 Skyhawk on GA Crosswind Runway 36 Apron (facing South)
+    this.spawnAircraft('cessna', 0xfef3c7, 0x059669, 426, 108, 0);
+
+    // Moving AI Traffic Cars, Motorcycles & Patrolling SPPD Cruisers across expanded city avenues
+    const trafficDefs: [VehicleType, number, number, 'x' | 'z', 1 | -1][] = [
+      ['taxi', -60, -80, 'z', 1],
+      ['sedan', -60, 90, 'z', -1],
+      ['sportbike', -60, 118, 'z', 1],
+      ['police', -60, 52, 'z', -1],
+      ['sports', 0, -190, 'z', 1],
+      ['chopper', 0, -45, 'z', -1],
+      ['suv', 0, 75, 'z', -1],
+      ['muscle', 60, -30, 'z', 1],
+      ['police', 60, -90, 'z', 1],
+      ['taxi', 60, 185, 'z', -1],
+      ['sedan', 120, -150, 'z', 1],
+      ['suv', 120, 140, 'z', -1],
+      ['sports', 180, -90, 'z', 1],
+      ['taxi', 240, -140, 'z', 1],
+      ['sedan', 300, -80, 'z', -1],
+      ['sports', -20, 0, 'x', 1],
+      ['sportbike', 45, 0, 'x', -1],
+      ['sedan', 140, 0, 'x', -1],
+      ['taxi', -25, -180, 'x', 1],
+      ['chopper', 85, -120, 'x', 1],
+      ['muscle', 210, 60, 'x', -1],
+    ];
+
+    trafficDefs.forEach(([type, x, z, axis, dir], idx) => {
+      const laneOffset = dir === 1 ? 3.2 : -3.2;
+      const sx = axis === 'z' ? x + laneOffset : x;
+      const sz = axis === 'x' ? z - laneOffset : z;
+      const yaw =
+        axis === 'z'
+          ? dir === 1
+            ? 0
+            : Math.PI
+          : dir === 1
+            ? Math.PI * 0.5
+            : -Math.PI * 0.5;
+      const color =
+        type === 'taxi'
+          ? 0xfacc15
+          : CAR_COLORS[(idx * 3 + 1) % CAR_COLORS.length];
+      this.spawnVehicle(type, color, sx, sz, yaw, 'traffic', axis, dir);
+    });
+
+    // Spawn 34 Pedestrians on sidewalks, boardwalk, Uptown & Airport Terminal Plaza
+    for (let i = 0; i < 34; i++) {
+      const appearance = PED_PALETTE[i % PED_PALETTE.length];
+      const rig = new HumanoidRig(
+        appearance,
+        this.textures.contactShadow,
+        false,
+      );
+      let px = -50 + ((i * 41) % 320);
+      let pz = -210 + ((i * 59) % 420);
+      // Avoid airport active runways for wandering peds
+      if (px > 196 && pz > 68) {
+        px = 238 + (i % 5) * 10;
+        pz = 64;
+      }
+      // Keep on sidewalk edges near roads
+      const nearestRx = this.nearestCoord(px, this.world.query.roadCoordsX);
+      if (Math.abs(px - nearestRx) < 8 && !(px > 196 && pz > 62)) {
+        px = nearestRx + (i % 2 === 0 ? 9.5 : -9.5);
+      }
+      if (i < 4) {
+        px = -67 + (i % 2) * 3;
+        pz = [-50, -34, 34, 62][i];
+      } else if (i === 24) {
+        px = -46.5;
+        pz = 34.0;
+      } else if (i === 25) {
+        px = -44.8;
+        pz = 34.9;
+      } else if (i >= 30) {
+        // Travelers outside Airport Terminal Drop-off
+        px = 240 + (i - 30) * 11;
+        pz = 71;
+      }
+      const py = this.world.query.getGroundHeight(px, pz);
+      const yaw = (i * 1.3) % (Math.PI * 2);
+      rig.root.position.set(px, py, pz);
+      rig.root.rotation.y = yaw;
+      this.scene.add(rig.root);
+      this.scene.add(rig.ragdollGroup);
+
+      this.pedestrians.push({
+        id: i + 1,
+        rig,
+        gender: rig.gender,
+        pos: new THREE.Vector3(px, py, pz),
+        vel: new THREE.Vector3(),
+        yaw,
+        targetYaw: yaw,
+        speed: 1.55 + (i % 3) * 0.25,
+        state: 'walk',
+        panicTimer: 0,
+        wanderTimer: 2 + (i % 5),
+        getUpTimer: 0,
+        alive: true,
+        hitCooldown: 0,
+        talkCooldown: i >= 24 ? 0 : (i % 4) * 1.5,
+        talkPauseTimer: 0,
+        convoPartnerId: null,
+        isActivelySpeakingUntil: 0,
+        stationary: false,
+        hasUmbrella: i % 5 !== 0,
+        loudNoiseCooldown: 0,
+        startleTimer: 0,
+        hp: 60,
+        maxHp: 60,
+      });
+    }
+
+    // Spawn 8 Walking SPPD Patrol Officers on sidewalks, Uptown & Airport Terminal
+    const patrolLocations: [number, number, number][] = [
+      [-48, 12, 0.3],        // Ocean Beach Plaza patrol
+      [-66, 52, Math.PI],    // Ocean Boardwalk patrol
+      [-51, -18, 0.8],       // Ocean Ave café block
+      [-9, 22, -0.4],        // Downtown Plaza
+      [11, -22, Math.PI],    // Bank corner
+      [51, 8, 0.2],          // Central Avenue
+      [90, -170, 0.6],       // Uptown Skyline Boulevard
+      [252, 70, Math.PI],    // Airport Terminal Security
+    ];
+    for (const [px, pz, pyaw] of patrolLocations) {
+      this.spawnWalkingPoliceOfficer(px, pz, pyaw);
+    }
+
+    // Spawn Interior NPCs inside Café, Bank, Bay Motors Showroom, 24/7 Mart & San Palma Iron Gym
+    const interiorNpcs: [number, number, number, boolean, number][] = [
+      [-30, -34.2, 0, true, 1],             // Palma Beach Café barista (female)
+      [-26.5, -24.5, 0.8, false, 0],        // Café patron (male)
+      [22.6, -30, -Math.PI * 0.5, true, 5], // San Palma National Bank teller (female)
+      [-25.5, 94.5, Math.PI, true, 4],      // Bay Motors mechanic (male)
+      [15.4, 86.5, Math.PI * 0.5, true, 7], // 24/7 Mart clerk (female)
+      [-23.2, -85.2, Math.PI, true, 6],     // San Palma Iron Gym trainer (male)
+    ];
+    interiorNpcs.forEach(([ix, iz, iyaw, isStaff, paletteIdx], idx) => {
+      const appearance = PED_PALETTE[paletteIdx % PED_PALETTE.length];
+      const rig = new HumanoidRig(
+        appearance,
+        this.textures.contactShadow,
+        false,
+      );
+      const iy = this.world.query.getGroundHeight(ix, iz);
+      rig.root.position.set(ix, iy, iz);
+      rig.root.rotation.y = iyaw;
+      this.scene.add(rig.root);
+      this.scene.add(rig.ragdollGroup);
+      this.pedestrians.push({
+        id: 100 + idx,
+        rig,
+        gender: rig.gender,
+        pos: new THREE.Vector3(ix, iy, iz),
+        vel: new THREE.Vector3(),
+        yaw: iyaw,
+        targetYaw: iyaw,
+        speed: 1.5,
+        state: 'idle',
+        panicTimer: 0,
+        wanderTimer: 4,
+        getUpTimer: 0,
+        alive: true,
+        hitCooldown: 0,
+        talkCooldown: 0,
+        talkPauseTimer: 0,
+        convoPartnerId: null,
+        isActivelySpeakingUntil: 0,
+        stationary: isStaff,
+        hasUmbrella: !isStaff,
+        loudNoiseCooldown: 0,
+        startleTimer: 0,
+        hp: 60,
+        maxHp: 60,
+      });
+    });
+
+    // Spawn 2 Secret Store Robbers keeping it hidden outside until they enter their target stores
+    this.spawnSecretRobber('cafe', true);
+    this.spawnSecretRobber('mart', false);
+  }
+
+  private getStoreOutsidePoint(zone: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    doorX: number;
+    doorZ: number;
+  }): { x: number; z: number } {
+    if (zone.doorZ >= zone.maxZ - 1.2) {
+      return { x: zone.doorX, z: zone.doorZ + 3.4 };
+    }
+    if (zone.doorZ <= zone.minZ + 1.2) {
+      return { x: zone.doorX, z: zone.doorZ - 3.4 };
+    }
+    return { x: zone.doorX - 3.4, z: zone.doorZ };
+  }
+
+  private getCashierIdForStore(zoneId: string): number {
+    if (zoneId === 'cafe') return 100;
+    if (zoneId === 'bank') return 102;
+    if (zoneId === 'showroom') return 103;
+    return 104;
+  }
+
+  private spawnSecretRobber(preferredZoneId?: string, startNear = false): void {
+    const zones = this.world.query.interiors.filter((z) => z.id !== 'gym');
+    if (zones.length === 0) return;
+    const zone =
+      zones.find((z) => z.id === preferredZoneId) ??
+      zones[Math.floor(Math.random() * zones.length)];
+    const cashierId = this.getCashierIdForStore(zone.id);
+    const outPt = this.getStoreOutsidePoint(zone);
+
+    // Spawn naturally on sidewalk/plaza outside the store (keeping robbery secret!)
+    const offsetSide = (Math.random() < 0.5 ? -1 : 1) * (startNear ? 6.5 : 14 + Math.random() * 10);
+    const distBack = startNear ? 12 : 22 + Math.random() * 10;
+    const dirX = outPt.x - zone.doorX;
+    const dirZ = outPt.z - zone.doorZ;
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const ux = dirX / len;
+    const uz = dirZ / len;
+    const px = THREE.MathUtils.clamp(
+      outPt.x + ux * distBack + -uz * offsetSide,
+      this.world.query.beachLineX + 12,
+      this.world.query.worldMaxX - 12,
+    );
+    const pz = THREE.MathUtils.clamp(
+      outPt.z + uz * distBack + ux * offsetSide,
+      this.world.query.worldMinZ + 12,
+      this.world.query.worldMaxZ - 12,
+    );
+    const py = this.world.query.getGroundHeight(px, pz);
+
+    const robberAppearances: HumanoidAppearance[] = [
+      {
+        skinColor: 0xc68642,
+        shirtColor: 0x334155,
+        pantsColor: 0x0f172a,
+        shoeColor: 0x111827,
+        hairColor: 0x18181b,
+        gender: 'male',
+        hairStyle: 'short',
+      },
+      {
+        skinColor: 0xe0ac69,
+        shirtColor: 0x3f3f46,
+        pantsColor: 0x1e293b,
+        shoeColor: 0x0f172a,
+        hairColor: 0x27272a,
+        gender: 'male',
+        hairStyle: 'short',
+      },
+    ];
+    const appearance = robberAppearances[this.nextRobberId % robberAppearances.length];
+    const rig = new HumanoidRig(appearance, this.textures.contactShadow, this.shouldCastShadows());
+
+    // Attach concealed dark ski mask on head & loot duffel bag on torso (hidden until inside store!)
+    const maskMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.92,
+      metalness: 0.04,
+    });
+    const bagMat = new THREE.MeshStandardMaterial({
+      color: 0x14532d,
+      roughness: 0.85,
+      metalness: 0.08,
+    });
+    const maskGroup = new THREE.Group();
+    const maskHoodGeo = new THREE.SphereGeometry(0.128, 12, 10);
+    const maskWrapGeo = new THREE.CylinderGeometry(0.115, 0.112, 0.11, 10);
+    const bagGeo = new THREE.BoxGeometry(0.16, 0.34, 0.24);
+    this.robberDisposables.push(maskMat, bagMat, maskHoodGeo, maskWrapGeo, bagGeo);
+
+    const hood = new THREE.Mesh(maskHoodGeo, maskMat);
+    hood.scale.set(0.95, 1.15, 1.02);
+    hood.position.set(0, 0.175, -0.005);
+    const wrap = new THREE.Mesh(maskWrapGeo, maskMat);
+    wrap.position.set(0, 0.12, 0.015);
+    maskGroup.add(hood, wrap);
+    maskGroup.visible = false;
+    rig.head.add(maskGroup);
+
+    const bagMesh = new THREE.Mesh(bagGeo, bagMat);
+    bagMesh.position.set(-0.08, 0.24, -0.18);
+    bagMesh.rotation.z = 0.24;
+    bagMesh.visible = false;
+    rig.torso.add(bagMesh);
+
+    const gunAttach = new WeaponRigAttachment();
+    gunAttach.setEquipped('pistol');
+    gunAttach.root.visible = false; // Weapon kept concealed until inside store!
+    rig.weaponMount.add(gunAttach.root);
+
+    const yaw = Math.atan2(outPt.x - px, outPt.z - pz);
+    rig.root.position.set(px, py, pz);
+    rig.root.rotation.y = yaw;
+    this.scene.add(rig.root);
+    this.scene.add(rig.ragdollGroup);
+
+    const id = this.nextRobberId++;
+    this.pedestrians.push({
+      id,
+      rig,
+      gender: rig.gender,
+      pos: new THREE.Vector3(px, py, pz),
+      vel: new THREE.Vector3(),
+      yaw,
+      targetYaw: yaw,
+      speed: 1.78,
+      state: 'walk',
+      panicTimer: 0,
+      wanderTimer: 4,
+      getUpTimer: 0,
+      alive: true,
+      hitCooldown: 0,
+      talkCooldown: 2,
+      talkPauseTimer: 0,
+      convoPartnerId: null,
+      isActivelySpeakingUntil: 0,
+      stationary: false,
+      isRobber: true,
+      robberPhase: 'approaching',
+      robberTargetZoneId: zone.id,
+      robberCashierId: cashierId,
+      robberPhaseTimer: 0,
+      robberWayStep: 0,
+      robberMaskMesh: maskGroup,
+      robberBagMesh: bagMesh,
+      robberRewarded: false,
+      robberReported: false,
+      hp: 95,
+      maxHp: 95,
+      weaponAttachment: gunAttach,
+      equippedGun: 'pistol',
+      fireCooldown: 0.9,
+    });
+  }
+
+  private nearestCoord(val: number, list: number[]): number {
+    let best = list[0];
+    let bestD = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const d = Math.abs(val - list[i]);
+      if (d < bestD) {
+        bestD = d;
+        best = list[i];
+      }
+    }
+    return best;
+  }
+
+  private bindEvents(): void {
+    const canvas = this.renderer.domElement;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (this.menuHolding) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+      this.audio.unlock();
+      if (
+        ['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(
+          e.code,
+        )
+      ) {
+        e.preventDefault();
+      }
+      const wasDown = this.keys[e.code];
+      this.keys[e.code] = true;
+
+      if (!wasDown) {
+        if (this.introActive) {
+          if (e.code === 'Escape') {
+            this.skipIntroCutscene();
+          }
+          return;
+        }
+        if (e.code === 'KeyP') {
+          this.setPhoneOpen(!this.phoneOpen);
+        } else if (e.code === 'KeyQ' || e.code === 'Tab') {
+          this.characterWheelOpen = false;
+          this.phoneOpen = false;
+          if (this.weaponWheelOpen) {
+            this.weaponWheelOpen = false;
+            this.wheelKeyDownAt = 0;
+          } else if (!this.wasted) {
+            this.weaponWheelOpen = true;
+            this.wheelKeyDownAt = performance.now();
+            this.wheelHoveredWeapon = this.equippedWeapon;
+          }
+          this.emitHud();
+        } else if (e.code === 'KeyG') {
+          this.weaponWheelOpen = false;
+          this.phoneOpen = false;
+          if (this.characterWheelOpen) {
+            this.characterWheelOpen = false;
+            this.charWheelKeyDownAt = 0;
+          } else if (!this.wasted && this.playerLocomotion !== 'ragdoll') {
+            this.characterWheelOpen = true;
+            this.charWheelKeyDownAt = performance.now();
+            this.wheelHoveredCharacter = this.activeCharacter;
+          }
+          this.emitHud();
+        } else if (e.code === 'Digit1') {
+          if (this.characterWheelOpen) {
+            this.selectCharacter('marc');
+          } else if (
+            !this.phoneOpen &&
+            (this.talkChoicePedId !== null || this.talkChoiceCrewId !== null)
+          ) {
+            this.selectTalkOption('good');
+          } else if (!this.phoneOpen) {
+            this.selectWeapon('fists');
+          }
+        } else if (e.code === 'Digit2') {
+          if (this.characterWheelOpen) {
+            this.selectCharacter('miggy');
+          } else if (
+            !this.phoneOpen &&
+            (this.talkChoicePedId !== null || this.talkChoiceCrewId !== null)
+          ) {
+            this.selectTalkOption('shit');
+          } else if (!this.phoneOpen) {
+            this.selectWeapon('bat');
+          }
+        } else if (e.code === 'Digit3') {
+          if (this.characterWheelOpen) {
+            this.selectCharacter('zach');
+          } else if (!this.phoneOpen) {
+            this.selectWeapon('pistol');
+          }
+        } else if (e.code === 'Digit4' && !this.phoneOpen) {
+          this.selectWeapon('smg');
+        } else if (e.code === 'Digit5' && !this.phoneOpen) {
+          this.selectWeapon('shotgun');
+        } else if (e.code === 'Digit6' && !this.phoneOpen) {
+          this.selectWeapon('rifle');
+        } else if (e.code === 'KeyX' && !this.phoneOpen) {
+          this.triggerReload();
+        } else if (e.code === 'KeyZ' && !this.phoneOpen) {
+          this.toggleAim();
+        } else if (e.code === 'KeyF' && !this.phoneOpen) {
+          this.handleInteractVehicle();
+        } else if (e.code === 'KeyE' && !this.phoneOpen) {
+          if (this.playerAircraft) {
+            // Reserved for Pitch Down (Dive) while flying; use [F] to exit/eject
+          } else if (!this.playerVehicle && this.findNearestGymStation()) {
+            this.triggerGymExercise();
+          } else {
+            this.handleInteractVehicle();
+          }
+        } else if (e.code === 'KeyT' && !this.phoneOpen) {
+          this.triggerTalkNpc();
+        } else if (
+          e.code === 'KeyY' &&
+          !this.phoneOpen &&
+          (this.talkChoicePedId !== null || this.talkChoiceCrewId !== null)
+        ) {
+          this.selectTalkOption('good');
+        } else if (
+          (e.code === 'KeyC' ||
+            e.code === 'ControlLeft' ||
+            e.code === 'ControlRight') &&
+          !this.phoneOpen
+        ) {
+          this.toggleCrouch();
+        } else if (e.code === 'KeyV' && !this.phoneOpen) {
+          this.toggleFirstPerson();
+        } else if (e.code === 'KeyU' && !this.phoneOpen) {
+          this.cycleTimeOfDay();
+        } else if (e.code === 'KeyI' && !this.phoneOpen) {
+          this.cycleWeather();
+        } else if (e.code === 'KeyR' && !this.phoneOpen) {
+          this.handleManualRagdoll();
+        } else if (e.code === 'Space' && !this.phoneOpen) {
+          this.handleJumpOrBrake();
+        } else if (e.code === 'KeyH' && !this.phoneOpen) {
+          this.handleHorn();
+        } else if (
+          e.code === 'KeyN' &&
+          !this.phoneOpen &&
+          !this.playerVehicle &&
+          !this.playerAircraft &&
+          (this.talkChoicePedId !== null || this.talkChoiceCrewId !== null)
+        ) {
+          this.selectTalkOption('shit');
+        } else if (
+          e.code === 'KeyN' &&
+          !this.phoneOpen &&
+          (this.playerVehicle || this.playerAircraft) &&
+          !this.wasted
+        ) {
+          this.cycleRadioStation(e.shiftKey ? -1 : 1);
+        } else if (
+          e.code === 'KeyB' &&
+          !this.phoneOpen &&
+          (this.playerVehicle || this.playerAircraft) &&
+          !this.wasted
+        ) {
+          this.cycleRadioStation(-1);
+        } else if (
+          e.code === 'Digit0' &&
+          !this.phoneOpen &&
+          (this.playerVehicle || this.playerAircraft) &&
+          !this.wasted
+        ) {
+          this.toggleRadioPower();
+        } else if (e.code === 'KeyJ' && !this.phoneOpen) {
+          this.fireEquippedWeapon();
+        } else if (
+          e.code === 'Escape' &&
+          (this.weaponWheelOpen ||
+            this.characterWheelOpen ||
+            this.phoneOpen ||
+            this.talkChoicePedId !== null ||
+            this.talkChoiceCrewId !== null)
+        ) {
+          this.weaponWheelOpen = false;
+          this.characterWheelOpen = false;
+          this.phoneOpen = false;
+          this.closeTalkChoice();
+          this.emitHud();
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      this.keys[e.code] = false;
+      if ((e.code === 'KeyQ' || e.code === 'Tab') && this.weaponWheelOpen) {
+        const heldMs = performance.now() - this.wheelKeyDownAt;
+        if (this.wheelKeyDownAt > 0 && heldMs > 240) {
+          if (this.wheelHoveredWeapon) {
+            this.selectWeapon(this.wheelHoveredWeapon);
+          } else {
+            this.weaponWheelOpen = false;
+            this.emitHud();
+          }
+        }
+      } else if (e.code === 'KeyG' && this.characterWheelOpen) {
+        const heldMs = performance.now() - this.charWheelKeyDownAt;
+        if (this.charWheelKeyDownAt > 0 && heldMs > 240) {
+          if (this.wheelHoveredCharacter) {
+            this.selectCharacter(this.wheelHoveredCharacter);
+          } else {
+            this.characterWheelOpen = false;
+            this.emitHud();
+          }
+        }
+      }
+    };
+
+    let lastPx = 0;
+    let lastPy = 0;
+    let downPx = 0;
+    let downPy = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (this.menuHolding) return;
+      this.audio.unlock();
+      if (this.introActive) return;
+      if (e.button === 2) {
+        if (!this.wasted && !this.weaponWheelOpen && !this.characterWheelOpen && !this.phoneOpen) {
+          if (this.playerVehicle && WEAPON_SPECS[this.equippedWeapon].category === 'melee') {
+            this.equipDriveByFirearm();
+          }
+          this.rightMouseAim = true;
+        }
+        return;
+      }
+      if (e.button === 0 || e.pointerType === 'touch') {
+        if (e.button === 0) {
+          this.leftMouseDown = true;
+          if (
+            this.rightMouseAim &&
+            !this.weaponWheelOpen &&
+            !this.characterWheelOpen &&
+            !this.phoneOpen
+          ) {
+            this.fireEquippedWeapon();
+          }
+        }
+        this.activeCamPointerId = e.pointerId;
+        this.mouseDragActive = true;
+        lastPx = e.clientX;
+        lastPy = e.clientY;
+        downPx = e.clientX;
+        downPy = e.clientY;
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.button === 2) {
+        this.rightMouseAim = false;
+        return;
+      }
+      if (e.button === 0) {
+        this.leftMouseDown = false;
+      }
+      if (this.introActive) {
+        this.activeCamPointerId = null;
+        this.mouseDragActive = false;
+        return;
+      }
+      if (this.activeCamPointerId === e.pointerId) {
+        const canQuickTapFire =
+          !this.playerVehicle || WEAPON_SPECS[this.equippedWeapon].category !== 'melee';
+        // Quick left-click on desktop (no drag, not already fired in ADS) fires/attacks
+        if (
+          e.pointerType === 'mouse' &&
+          e.button === 0 &&
+          !this.rightMouseAim &&
+          !this.weaponWheelOpen &&
+          !this.characterWheelOpen &&
+          !this.phoneOpen &&
+          Math.hypot(e.clientX - downPx, e.clientY - downPy) < 6 &&
+          canQuickTapFire
+        ) {
+          this.fireEquippedWeapon();
+        }
+        this.activeCamPointerId = null;
+        this.mouseDragActive = false;
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (this.menuHolding || this.introActive) return;
+      if (
+        document.pointerLockElement === canvas ||
+        (this.mouseDragActive && this.activeCamPointerId === e.pointerId)
+      ) {
+        const dx = e.movementX || (this.mouseDragActive ? e.clientX - lastPx : 0);
+        const dy = e.movementY || (this.mouseDragActive ? e.clientY - lastPy : 0);
+        lastPx = e.clientX;
+        lastPy = e.clientY;
+        this.camYaw -= dx * 0.0042;
+        const minPitch = this.firstPerson ? -0.95 : -0.18;
+        this.camPitch = THREE.MathUtils.clamp(
+          this.camPitch + dy * 0.0035,
+          minPitch,
+          1.15,
+        );
+        this.lastMouseLookTime = this.elapsed;
+      }
+    };
+
+    const onResize = () => {
+      if (this.disposed) return;
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(this.getTargetPixelRatio());
+      this.renderer.setSize(w, h);
+    };
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    const onWindowBlur = () => {
+      this.rightMouseAim = false;
+      this.leftMouseDown = false;
+      this.virtualFire = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('blur', onWindowBlur);
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('webglcontextlost', onContextLost);
+
+    this.cleanupListeners = () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('blur', onWindowBlur);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+    };
+  }
+
+  private cleanupListeners: () => void = () => {};
+
+  public respawnPlayer(): void {
+    const spec = CHARACTER_SPECS[this.activeCharacter];
+    this.wasted = false;
+    this.maxHealth = spec.maxHealth;
+    this.health = spec.maxHealth;
+    this.stamina = 100;
+    this.wantedLevel = 0;
+    this.wantedCooldown = 0;
+    this.weaponWheelOpen = false;
+    this.characterWheelOpen = false;
+    this.phoneOpen = false;
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.reloadTimer = 0;
+    this.crouched = false;
+    this.cancelVehicleTransition();
+    this.bailDoorTimers.clear();
+    if (this.playerVehicle) {
+      this.playerVehicle.driverSeat.remove(this.playerRig.root);
+      this.playerVehicle.driver = null;
+      this.playerVehicle.setDriverDoorAngle(0);
+      this.scene.add(this.playerRig.root);
+    }
+    if (this.playerAircraft) {
+      this.playerAircraft.driverSeat.remove(this.playerRig.root);
+      this.playerAircraft.driver = null;
+      this.scene.add(this.playerRig.root);
+    }
+    this.playerVehicle = null;
+    this.playerAircraft = null;
+    this.playerRig.setDoorReach(0);
+    this.radioBannerTimer = 0;
+    this.audio.setVehicleRadio('off', false, false);
+    this.playerRig.stopRagdoll();
+    this.playerRig.setFirstPersonHidden(this.firstPerson);
+    const [hx, hz] = spec.homePos;
+    const hy = this.world.query.getGroundHeight(hx, hz);
+    this.playerPos.set(hx, hy, hz);
+    this.playerYaw = spec.homeYaw;
+    this.playerVel.set(0, 0, 0);
+    this.playerLocomotion = 'idle';
+    this.playerGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+    this.camYaw = spec.homeYaw;
+    this.camPitch = this.firstPerson ? 0.04 : 0.28;
+    this.snapCameraToPlayer();
+    this.showToast(`${spec.name} recovered in ${spec.homeDistrict}`);
+  }
+
+  private showToast(msg: string): void {
+    this.toastMessage = msg;
+    this.toastTimer = 2.8;
+  }
+
+  private addWanted(levelGain: number): void {
+    const prev = this.wantedLevel;
+    this.wantedLevel = Math.min(5, Math.max(this.wantedLevel, levelGain));
+    if (levelGain >= 1 && this.wantedLevel === prev && this.wantedLevel < 5 && Math.random() < 0.35) {
+      this.wantedLevel++;
+    }
+    this.wantedCooldown = 14;
+    if (this.wantedLevel > 0) {
+      // Any patrolling SPPD cruisers switch immediately to pursuit mode
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (v.spec.type === 'police' && v.driver === 'police' && !v.waterlogged) {
+          v.aiMode = 'police';
+        }
+      }
+    }
+    if (this.wantedLevel > prev) {
+      this.ensurePolicePursuitCount();
+    }
+  }
+
+  private ensurePolicePursuitCount(): void {
+    const activePoliceCars = this.vehicles.filter((v) => v.aiMode === 'police').length;
+    const desiredCars = Math.min(3, this.wantedLevel);
+    if (activePoliceCars < desiredCars) {
+      const coordsX = this.world.query.roadCoordsX;
+      const coordsZ = this.world.query.roadCoordsZ;
+      const spawnX = this.nearestCoord(this.playerPos.x + 65, coordsX);
+      const spawnZ = this.nearestCoord(
+        this.playerPos.z + (Math.random() > 0.5 ? 60 : -60),
+        coordsZ,
+      );
+      const cop = this.spawnVehicle(
+        'police',
+        0x0f172a,
+        spawnX,
+        spawnZ,
+        0,
+        'police',
+      );
+      cop.vel.set(0, 0, 0);
+    }
+
+    // Ensure armed walking SPPD backup responds on foot as well
+    const nearbyFootCops = this.pedestrians.filter(
+      (p) =>
+        p.isPolice &&
+        p.alive &&
+        p.pos.distanceTo(this.playerPos) < 75,
+    ).length;
+    const desiredFootCops = Math.min(4, 1 + this.wantedLevel);
+    if (nearbyFootCops < desiredFootCops) {
+      const angle = Math.random() * Math.PI * 2;
+      const spawnDist = 34 + Math.random() * 14;
+      const sx = THREE.MathUtils.clamp(
+        this.playerPos.x + Math.cos(angle) * spawnDist,
+        this.world.query.beachLineX + 18,
+        this.world.query.worldMaxX - 12,
+      );
+      const sz = THREE.MathUtils.clamp(
+        this.playerPos.z + Math.sin(angle) * spawnDist,
+        this.world.query.worldMinZ + 12,
+        this.world.query.worldMaxZ - 12,
+      );
+      const roadX = this.nearestCoord(sx, this.world.query.roadCoordsX);
+      const sidewalkX = Math.abs(sx - roadX) < 7 ? roadX + 9.2 : sx;
+      this.spawnWalkingPoliceOfficer(sidewalkX, sz, angle + Math.PI);
+    }
+  }
+
+  private findNearestStealableVehicle(): Vehicle | null {
+    let best: Vehicle | null = null;
+    let bestDist = 4.4;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v === this.playerVehicle || v.waterlogged) continue;
+      const d = Math.hypot(v.pos.x - this.playerPos.x, v.pos.z - this.playerPos.z);
+      if (d < bestDist && Math.abs(v.pos.y - this.playerPos.y) < 2.8) {
+        bestDist = d;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  private findNearestEnterableAircraft(): Airplane | null {
+    let best: Airplane | null = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < this.airplanes.length; i++) {
+      const a = this.airplanes[i];
+      if (a === this.playerAircraft || a.waterlogged) continue;
+      const reach = Math.max(4.8, a.spec.wingspan * 0.48);
+      const d = Math.hypot(a.pos.x - this.playerPos.x, a.pos.z - this.playerPos.z);
+      if (d < reach && d < bestDist && Math.abs(a.pos.y - this.playerPos.y) < 4.5) {
+        bestDist = d;
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  private getVehicleDriveStyle(v: Vehicle): 'car' | 'sportbike' | 'chopper' {
+    return v.spec.type === 'sportbike'
+      ? 'sportbike'
+      : v.spec.type === 'chopper'
+        ? 'chopper'
+        : 'car';
+  }
+
+  private cancelVehicleTransition(): void {
+    const tr = this.vehicleTransition;
+    if (!tr) return;
+    tr.vehicle.setDriverDoorAngle(0);
+    if (
+      tr.vehicle.driverSeat === this.playerRig.root.parent &&
+      this.playerVehicle !== tr.vehicle
+    ) {
+      tr.vehicle.driverSeat.remove(this.playerRig.root);
+      this.scene.add(this.playerRig.root);
+    }
+    if (tr.vehicle.driver === 'player' && this.playerVehicle !== tr.vehicle) {
+      tr.vehicle.driver = null;
+    }
+    this.playerRig.setDoorReach(0);
+    this.vehicleTransition = null;
+  }
+
+  private handleInteractVehicle(): void {
+    if (
+      this.introActive ||
+      this.wasted ||
+      this.playerLocomotion === 'ragdoll' ||
+      this.vehicleTransition
+    ) {
+      return;
+    }
+
+    // 1A. Exiting / Ejecting from current Aircraft
+    if (this.playerAircraft) {
+      const plane = this.playerAircraft;
+      const planeSpeed = plane.getSpeed();
+      const exitPos = plane.getExitPosition(1);
+      const groundY = this.world.query.getGroundHeight(exitPos.x, exitPos.z);
+      const altAboveGround = Math.max(0, plane.pos.y - groundY);
+
+      plane.driverSeat.remove(this.playerRig.root);
+      this.scene.add(this.playerRig.root);
+      this.playerRig.root.position.set(
+        exitPos.x,
+        Math.max(exitPos.y, groundY + 0.1),
+        exitPos.z,
+      );
+      this.playerRig.root.rotation.set(0, plane.yaw, 0);
+      this.playerPos.copy(this.playerRig.root.position);
+      this.playerYaw = plane.yaw;
+      plane.driver = null;
+      this.playerAircraft = null;
+      this.virtualThrottle = 0;
+      this.virtualSteer = 0;
+      this.virtualHandbrake = false;
+      this.virtualFlightPitch = 0;
+      this.radioBannerTimer = 0;
+      this.audio.setVehicleRadio('off', false, false);
+      this.audio.playCarDoor();
+
+      if (plane.airborne || altAboveGround > 2.2 || planeSpeed > 8.5) {
+        const sideX = Math.cos(plane.yaw) * 4.5;
+        const sideZ = -Math.sin(plane.yaw) * 4.5;
+        const ejectVel = new THREE.Vector3(
+          plane.vel.x * 0.65 + sideX,
+          Math.max(3.2, plane.vel.y * 0.5 + 3.0),
+          plane.vel.z * 0.65 + sideZ,
+        );
+        this.playerRig.startRagdoll(
+          ejectVel,
+          new THREE.Vector3((Math.random() - 0.5) * 8, 4, (Math.random() - 0.5) * 8),
+        );
+        this.playerLocomotion = 'ragdoll';
+        this.showToast(
+          altAboveGround > 3
+            ? `Ejected at ${Math.round(altAboveGround)}m altitude!`
+            : `Bailed out at ${Math.round(planeSpeed * 3.6)} km/h!`,
+        );
+      } else {
+        this.playerVel.set(0, 0, 0);
+        const depth = this.world.query.getWaterDepth(this.playerPos.x, this.playerPos.z);
+        this.playerLocomotion = depth > 1.05 ? 'treadWater' : 'idle';
+        this.playerGrounded = depth <= 1.05;
+      }
+      this.emitHud();
+      return;
+    }
+
+    // 1B. Exiting current vehicle
+    if (this.playerVehicle) {
+      const car = this.playerVehicle;
+      const carSpeed = car.getSpeed();
+
+      this.virtualThrottle = 0;
+      this.virtualSteer = 0;
+      this.virtualHandbrake = false;
+      this.rightMouseAim = false;
+      this.virtualAim = false;
+      this.aimHoldTimer = 0;
+      this.radioBannerTimer = 0;
+      this.audio.setVehicleRadio('off', false, false);
+      this.weaponAttachment.root.visible = false;
+      this.playerRig.setWeaponPose('none', false, 0, false, 0);
+
+      // HIGH-SPEED BAIL OUT -> REALISTIC ARTICULATED RAGDOLL!
+      if (carSpeed > 6.5) {
+        const exitPos = car.getExitPosition(1);
+        const groundY = this.world.query.getGroundHeight(exitPos.x, exitPos.z);
+        car.driverSeat.remove(this.playerRig.root);
+        this.scene.add(this.playerRig.root);
+        this.playerRig.root.position.set(
+          exitPos.x,
+          Math.max(exitPos.y + 0.15, groundY),
+          exitPos.z,
+        );
+        this.playerRig.root.rotation.set(0, car.yaw, 0);
+        this.playerPos.copy(this.playerRig.root.position);
+        this.playerYaw = car.yaw;
+        car.driver = null;
+        this.playerVehicle = null;
+        if (car.isMotorcycle) {
+          this.audio.playBikeKickstand();
+        } else {
+          car.setDriverDoorAngle(1.08);
+          this.bailDoorTimers.set(car, 0.88);
+          this.audio.playCarDoorLatch();
+        }
+
+        const sideX = Math.cos(car.yaw) * 4.2;
+        const sideZ = -Math.sin(car.yaw) * 4.2;
+        const ejectVel = new THREE.Vector3(
+          car.vel.x * 0.92 + sideX,
+          Math.max(2.6, Math.min(6.0, carSpeed * 0.22)),
+          car.vel.z * 0.92 + sideZ,
+        );
+        const tumbleSpin = new THREE.Vector3(
+          (Math.random() - 0.5) * 9,
+          (Math.random() - 0.5) * 7,
+          (Math.random() - 0.5) * 9,
+        );
+        this.playerRig.startRagdoll(ejectVel, tumbleSpin);
+        this.playerLocomotion = 'ragdoll';
+        this.audio.playImpact(Math.min(1, carSpeed / 25));
+        this.showToast(`Bailed out at ${Math.round(carSpeed * 3.6)} km/h!`);
+      } else {
+        // Animated exit: push door open (or kick stand down on bike), step out, close door
+        car.driver = null;
+        this.playerVehicle = null;
+        if (car.isMotorcycle) {
+          this.audio.playBikeKickstand();
+        } else {
+          car.setDriverDoorAngle(1.08);
+          this.audio.playCarDoorLatch();
+        }
+        this.vehicleTransition = {
+          phase: 'exiting',
+          vehicle: car,
+          timer: 0,
+          duration: car.isMotorcycle ? 0.56 : 0.92,
+          startPos: car.pos.clone(),
+          startYaw: car.yaw,
+          doorOpenedPlayed: true,
+          doorClosedPlayed: false,
+          seatedInCabin: true,
+        };
+        this.emitHud();
+      }
+      return;
+    }
+
+    // 2. Boarding nearest Aircraft or Vehicle (pick closer)
+    const nearPlane = this.findNearestEnterableAircraft();
+    const target = this.findNearestStealableVehicle();
+    if (nearPlane && (!target || nearPlane.pos.distanceTo(this.playerPos) <= target.pos.distanceTo(this.playerPos) + 1.5)) {
+      this.vacateCrewFromCraft(null, nearPlane);
+      this.virtualMoveX = 0;
+      this.virtualMoveY = 0;
+      this.virtualSprint = false;
+      this.crouched = false;
+      this.audio.playCarDoor();
+
+      nearPlane.driver = 'player';
+      this.playerAircraft = nearPlane;
+      this.playerLocomotion = 'fly';
+      this.rightMouseAim = false;
+      this.virtualAim = false;
+      this.aimHoldTimer = 0;
+      this.weaponAttachment.root.visible = false;
+
+      this.scene.remove(this.playerRig.root);
+      nearPlane.driverSeat.add(this.playerRig.root);
+      this.playerRig.root.position.set(0, -0.32, 0);
+      this.playerRig.root.rotation.set(0, 0, 0);
+      this.playerRig.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+
+      if (nearPlane.radioStation !== 'off') {
+        this.lastActiveRadioStation = nearPlane.radioStation;
+      }
+      this.radioBannerTimer = 3.6;
+      this.audio.setVehicleRadio(nearPlane.radioStation, true, false);
+      this.showToast(`Boarded ${nearPlane.spec.label} — W Throttle · Space Takeoff`);
+      this.emitHud();
+      return;
+    }
+
+    if (!target) return;
+
+    const wasCrewOwned = target.driver === 'crew';
+    if (wasCrewOwned) {
+      this.vacateCrewFromCraft(target, null);
+    }
+
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualSprint = false;
+    this.crouched = false;
+    this.bailDoorTimers.delete(target);
+
+    // Eject & ragdoll NPC driver (+ police passenger if present) if occupied!
+    if (target.npcDriverRig) {
+      const npcRig = target.npcDriverRig;
+      const wasPolice = target.spec.type === 'police' || target.driver === 'police';
+      const doorPos = target.getExitPosition(1);
+      target.driverSeat.remove(npcRig.root);
+      this.scene.add(npcRig.root);
+      npcRig.root.position.set(doorPos.x, doorPos.y + 0.2, doorPos.z);
+      npcRig.root.rotation.set(0, target.yaw, 0);
+
+      const sideX = Math.cos(target.yaw) * 5.2;
+      const sideZ = -Math.sin(target.yaw) * 5.2;
+      npcRig.startRagdoll(
+        new THREE.Vector3(target.vel.x * 0.65 + sideX, 2.8, target.vel.z * 0.65 + sideZ),
+        new THREE.Vector3(4, 3, -4),
+      );
+
+      let driverWeaponAttach: WeaponRigAttachment | null = null;
+      if (wasPolice) {
+        driverWeaponAttach = new WeaponRigAttachment();
+        driverWeaponAttach.setEquipped('pistol');
+        npcRig.weaponMount.add(driverWeaponAttach.root);
+      }
+
+      // Register ejected driver as a panicked pedestrian (or armed foot cop!) so they recover
+      const pedId = 900 + target.id * 2;
+      const hijackedPed: Pedestrian = {
+        id: pedId,
+        rig: npcRig,
+        gender: npcRig.gender,
+        pos: doorPos.clone(),
+        vel: new THREE.Vector3(),
+        yaw: target.yaw,
+        targetYaw: target.yaw + Math.PI,
+        speed: wasPolice ? 1.85 : 1.9,
+        state: 'ragdoll',
+        panicTimer: 12,
+        wanderTimer: 3,
+        getUpTimer: 0,
+        alive: true,
+        hitCooldown: 1.0,
+        talkCooldown: 3.5,
+        talkPauseTimer: 0,
+        convoPartnerId: null,
+        isActivelySpeakingUntil: 0,
+        isPolice: wasPolice,
+        hp: wasPolice ? 100 : 60,
+        maxHp: wasPolice ? 100 : 60,
+        weaponAttachment: driverWeaponAttach,
+        equippedGun: wasPolice ? 'pistol' : undefined,
+        fireCooldown: 0.7,
+      };
+      this.pedestrians.push(hijackedPed);
+      this.speakFromPedestrian(
+        hijackedPed,
+        wasPolice ? 'police' : 'carjack',
+        wasPolice ? 'police' : 'angry',
+        true,
+        wasPolice,
+      );
+
+      target.npcDriverRig = null;
+
+      // Also eject riding police passenger with their pistol!
+      if (target.npcPassengerRig) {
+        const passRig = target.npcPassengerRig;
+        const passDoorPos = target.getExitPosition(-1);
+        target.passengerSeat.remove(passRig.root);
+        this.scene.add(passRig.root);
+        passRig.root.position.set(passDoorPos.x, passDoorPos.y + 0.2, passDoorPos.z);
+        passRig.root.rotation.set(0, target.yaw, 0);
+        passRig.startRagdoll(
+          new THREE.Vector3(target.vel.x * 0.65 - sideX, 2.8, target.vel.z * 0.65 - sideZ),
+          new THREE.Vector3(-4, 3, 4),
+        );
+        const existingGun = this.policeCarWeapons.get(target.id) ?? null;
+        this.policeCarWeapons.delete(target.id);
+        this.policeCarFireTimers.delete(target.id);
+
+        this.pedestrians.push({
+          id: pedId + 1,
+          rig: passRig,
+          gender: passRig.gender,
+          pos: passDoorPos.clone(),
+          vel: new THREE.Vector3(),
+          yaw: target.yaw,
+          targetYaw: target.yaw + Math.PI,
+          speed: 1.85,
+          state: 'ragdoll',
+          panicTimer: 12,
+          wanderTimer: 3,
+          getUpTimer: 0,
+          alive: true,
+          hitCooldown: 1.0,
+          talkCooldown: 4.5,
+          talkPauseTimer: 0,
+          convoPartnerId: null,
+          isActivelySpeakingUntil: 0,
+          isPolice: true,
+          hp: 100,
+          maxHp: 100,
+          weaponAttachment: existingGun,
+          equippedGun: 'pistol',
+          fireCooldown: 0.85,
+        });
+        target.npcPassengerRig = null;
+      }
+
+      this.cash += wasPolice ? 500 : 250;
+      this.addWanted(wasPolice ? 2 : 1);
+      this.audio.playImpact(0.45);
+      this.showToast(`Hijacked ${target.spec.label}!`);
+    } else if (wasCrewOwned) {
+      this.showToast(`Took the wheel of ${target.spec.label}`);
+    } else {
+      if (target.spec.type === 'police') this.addWanted(1);
+      this.showToast(`${target.isMotorcycle ? 'Mounted' : 'Entered'} ${target.spec.label}`);
+    }
+
+    target.driver = 'player';
+    target.aiMode = 'parked';
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.aimHoldTimer = 0;
+    this.weaponAttachment.root.visible = false;
+    this.playerRig.setWeaponPose('none', false, 0, false, 0);
+    this.playerVel.set(0, 0, 0);
+
+    // Start animated door open / saddle mount sequence
+    this.vehicleTransition = {
+      phase: 'entering',
+      vehicle: target,
+      timer: 0,
+      duration: target.isMotorcycle ? 0.62 : 0.95,
+      startPos: this.playerPos.clone(),
+      startYaw: this.playerYaw,
+      doorOpenedPlayed: false,
+      doorClosedPlayed: false,
+      seatedInCabin: false,
+    };
+    this.emitHud();
+  }
+
+  private handleManualRagdoll(): void {
+    if (
+      this.wasted ||
+      this.playerVehicle ||
+      this.playerAircraft ||
+      this.vehicleTransition ||
+      this.playerLocomotion === 'ragdoll'
+    ) {
+      return;
+    }
+    this.crouched = false;
+    const fx = Math.sin(this.playerYaw);
+    const fz = Math.cos(this.playerYaw);
+    const diveVel = new THREE.Vector3(
+      this.playerVel.x + fx * 6.5,
+      4.2,
+      this.playerVel.z + fz * 6.5,
+    );
+    this.playerRig.startRagdoll(
+      diveVel,
+      new THREE.Vector3(Math.cos(this.playerYaw) * 6, 1.5, -Math.sin(this.playerYaw) * 6),
+    );
+    this.playerLocomotion = 'ragdoll';
+  }
+
+  private handleJumpOrBrake(): void {
+    if (
+      this.wasted ||
+      this.playerVehicle ||
+      this.playerAircraft ||
+      this.vehicleTransition ||
+      this.playerLocomotion === 'ragdoll'
+    ) {
+      return;
+    }
+    const waterDepth = this.world.query.getWaterDepth(this.playerPos.x, this.playerPos.z);
+    if (this.playerGrounded && waterDepth <= 1.05) {
+      this.crouched = false;
+      this.playerVel.y = 7.4;
+      this.playerGrounded = false;
+      this.playerLocomotion = 'jump';
+    }
+  }
+
+  private handleHorn(): void {
+    if (!this.playerVehicle) return;
+    this.audio.playHorn();
+    this.triggerLoudVehicleNoise(this.playerVehicle.pos, 20, 'horn');
+  }
+
+  private findNearestTalkablePedestrian(maxDist = 4.6): Pedestrian | null {
+    if (this.playerVehicle || this.wasted || this.playerLocomotion === 'ragdoll') {
+      return null;
+    }
+    let best: Pedestrian | null = null;
+    let bestD = maxDist;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (!p.alive || p.state === 'ragdoll' || p.state === 'getUp') continue;
+      const d = Math.hypot(p.pos.x - this.playerPos.x, p.pos.z - this.playerPos.z);
+      if (d < bestD && Math.abs(p.pos.y - this.playerPos.y) < 2.2) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private getProtagonistSpeakerId(id: CharacterId): number {
+    return id === 'marc' ? -101 : id === 'miggy' ? -102 : -103;
+  }
+
+  private findNearestTalkableCrew(maxDist = 4.6): CharacterId | null {
+    if (
+      this.introActive ||
+      this.playerVehicle ||
+      this.playerAircraft ||
+      this.wasted ||
+      this.playerLocomotion === 'ragdoll'
+    ) {
+      return null;
+    }
+    let best: CharacterId | null = null;
+    let bestD = maxDist;
+    for (const id of CHARACTER_ORDER) {
+      if (id === this.activeCharacter) continue;
+      const st = this.protagonistStates[id];
+      if (!st || st.vehicle || st.aircraft) continue;
+      const d = Math.hypot(st.pos.x - this.playerPos.x, st.pos.z - this.playerPos.z);
+      if (d < bestD && Math.abs(st.pos.y - this.playerPos.y) < 2.2) {
+        bestD = d;
+        best = id;
+      }
+    }
+    return best;
+  }
+
+  private speakProtagonist(
+    id: CharacterId,
+    text: string,
+    urgent = true,
+    durationSec = 2.7,
+    tone: NpcVoiceTone = 'gangster',
+  ): void {
+    const pos =
+      id === this.activeCharacter
+        ? this.playerPos
+        : this.protagonistStates[id]?.pos ?? this.playerPos;
+    this.protagonistTalkUntil[id] = this.elapsed + durationSec;
+    if (id === this.activeCharacter) {
+      this.playerRig.setTalkEmotion(tone === 'angry' ? 'angry' : 'calm');
+    } else {
+      this.characterRigs[id]?.setTalkEmotion(tone === 'angry' ? 'angry' : 'calm');
+    }
+    this.speakLine(
+      this.getProtagonistSpeakerId(id),
+      CHARACTER_SPECS[id].name,
+      text,
+      tone,
+      pos.x,
+      pos.y + 2.08,
+      pos.z,
+      durationSec,
+      urgent,
+      true,
+      'male',
+      id,
+    );
+  }
+
+  private speakLine(
+    speakerId: number,
+    speakerName: string,
+    text: string,
+    tone: NpcVoiceTone,
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    durationSec: number,
+    urgent: boolean,
+    audible = true,
+    gender: NpcGender = 'male',
+    voiceProfile?: CharacterId,
+  ): void {
+    // Replace existing bubble for same speaker
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      if (this.activeSpeeches[i].speakerId === speakerId) {
+        this.activeSpeeches.splice(i, 1);
+      }
+    }
+    this.activeSpeeches.push({
+      speakerId,
+      speakerName,
+      text,
+      tone,
+      worldX,
+      worldY,
+      worldZ,
+      expiresAt: this.elapsed + durationSec,
+    });
+    if (this.activeSpeeches.length > 6) {
+      this.activeSpeeches.shift();
+    }
+    if (audible) {
+      const dist = Math.hypot(
+        worldX - this.playerPos.x,
+        worldZ - this.playerPos.z,
+      );
+      this.audio.speakNpcLine(
+        text,
+        speakerId,
+        tone,
+        dist,
+        urgent,
+        gender,
+        voiceProfile,
+      );
+    }
+  }
+
+  private isPointIndoors(x: number, z: number): boolean {
+    const interiors = this.world.query.interiors;
+    for (let i = 0; i < interiors.length; i++) {
+      const zne = interiors[i];
+      if (x >= zne.minX && x <= zne.maxX && z >= zne.minZ && z <= zne.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isPointOnAsphaltRoad(x: number, z: number): boolean {
+    const w = this.world.query;
+    if (x > w.airportBounds.minX - 4 && z > w.airportBounds.minZ - 4) {
+      return false;
+    }
+    const rx = this.nearestCoord(x, w.roadCoordsX);
+    if (Math.abs(x - rx) < 6.8 && z >= -247 && z <= (rx > 180 ? 67 : 247)) {
+      return true;
+    }
+    const rz = this.nearestCoord(z, w.roadCoordsZ);
+    if (Math.abs(z - rz) < 6.8 && x >= -67 && x <= (rz > 60 ? 187 : 307)) {
+      return true;
+    }
+    return false;
+  }
+
+  private triggerLoudVehicleNoise(
+    origin: THREE.Vector3,
+    radius: number,
+    kind: 'horn' | 'engine' | 'drift' | 'crash',
+  ): void {
+    let shoutedCount = 0;
+    const maxShouters = kind === 'crash' ? 2 : 1;
+    let closestSpokeCandidate: Pedestrian | null = null;
+    let closestDist = radius;
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (
+        !p.alive ||
+        p.state === 'ragdoll' ||
+        p.state === 'getUp' ||
+        p.stationary ||
+        p.isPolice ||
+        p.isRobber
+      ) {
+        continue;
+      }
+      if (Math.abs(p.pos.y - origin.y) > 4) continue;
+      const d = Math.hypot(p.pos.x - origin.x, p.pos.z - origin.z);
+      if (d > radius) continue;
+
+      if ((p.loudNoiseCooldown ?? 0) > 0 && kind !== 'horn' && kind !== 'crash') {
+        continue;
+      }
+      if (p.convoPartnerId !== null) {
+        this.clearPedConversation(p.id);
+      }
+
+      p.loudNoiseCooldown = kind === 'horn' ? 3.2 : kind === 'crash' ? 4.5 : 7.0;
+      const startleDur = kind === 'crash' ? 1.85 : kind === 'horn' ? 1.45 : 1.25;
+      p.startleTimer = Math.max(p.startleTimer ?? 0, startleDur);
+      p.rig.triggerStartle(startleDur);
+
+      const shouldScatter =
+        kind === 'crash' ||
+        (kind === 'horn' && d < 12) ||
+        d < Math.min(10.5, radius * 0.55);
+
+      if (shouldScatter) {
+        p.talkPauseTimer = 0;
+        p.panicTimer = Math.max(p.panicTimer, kind === 'crash' ? 4.8 : 3.8);
+        p.targetYaw = Math.atan2(p.pos.x - origin.x, p.pos.z - origin.z);
+      } else {
+        // Turn and flinch toward the loud car briefly
+        p.talkPauseTimer = Math.max(p.talkPauseTimer, 1.3);
+        p.targetYaw = Math.atan2(origin.x - p.pos.x, origin.z - p.pos.z);
+      }
+
+      if (p.talkCooldown <= 0 && d < closestDist) {
+        if (shoutedCount < maxShouters && kind === 'crash') {
+          shoutedCount++;
+          const cat: NpcDialogueCategory = Math.random() < 0.6 ? 'loud_noise' : 'panic';
+          this.speakFromPedestrian(p, cat, 'angry', true);
+        } else {
+          closestDist = d;
+          closestSpokeCandidate = p;
+        }
+      }
+    }
+
+    if (closestSpokeCandidate && shoutedCount < maxShouters) {
+      const cat: NpcDialogueCategory = kind === 'horn' ? 'honk' : 'loud_noise';
+      this.speakFromPedestrian(
+        closestSpokeCandidate,
+        cat,
+        'angry',
+        kind === 'horn' || closestDist < 12,
+      );
+    }
+  }
+
+  private speakFromPedestrian(
+    ped: Pedestrian,
+    category: NpcDialogueCategory,
+    tone: NpcVoiceTone,
+    urgent: boolean,
+    isPolice = false,
+  ): void {
+    const text = pickNpcDialogue(category, ped.lastSpokeText);
+    ped.lastSpokeText = text;
+    ped.talkCooldown = urgent ? 2.4 : 6.0;
+    ped.isActivelySpeakingUntil = this.elapsed + 2.4;
+    ped.talkEmotion = tone === 'angry' || tone === 'panicked' ? 'angry' : 'calm';
+    const name = getNpcSpeakerName(ped.id, isPolice, ped.gender);
+    this.speakLine(
+      ped.id,
+      name,
+      text,
+      tone,
+      ped.pos.x,
+      ped.pos.y + 2.08,
+      ped.pos.z,
+      3.4,
+      urgent,
+      true,
+      ped.gender,
+    );
+  }
+
+  private clearPedConversation(pedId: number): void {
+    for (let i = this.activeConversations.length - 1; i >= 0; i--) {
+      const c = this.activeConversations[i];
+      if (c.pedAId === pedId || c.pedBId === pedId) {
+        const pA = this.pedestrians.find((p) => p.id === c.pedAId);
+        const pB = this.pedestrians.find((p) => p.id === c.pedBId);
+        if (pA) {
+          pA.convoPartnerId = null;
+          pA.talkPauseTimer = 0;
+          pA.talkEmotion = 'calm';
+          pA.talkCooldown = Math.max(pA.talkCooldown, 8);
+          pA.targetYaw += 1.4;
+        }
+        if (pB) {
+          pB.convoPartnerId = null;
+          pB.talkPauseTimer = 0;
+          pB.talkEmotion = 'calm';
+          pB.talkCooldown = Math.max(pB.talkCooldown, 8);
+          pB.targetYaw -= 1.4;
+        }
+        this.activeConversations.splice(i, 1);
+      }
+    }
+  }
+
+  public closeTalkChoice(emit = true): void {
+    const hadChoice = this.talkChoicePedId !== null || this.talkChoiceCrewId !== null;
+    if (this.talkChoicePedId !== null) {
+      const ped = this.pedestrians.find((p) => p.id === this.talkChoicePedId);
+      if (ped && ped.convoPartnerId === null && this.elapsed >= ped.isActivelySpeakingUntil) {
+        ped.talkPauseTimer = Math.min(ped.talkPauseTimer, 0.4);
+      }
+    }
+    this.talkChoicePedId = null;
+    this.talkChoiceCrewId = null;
+    this.talkChoiceTimeout = 0;
+    if (emit && hadChoice) {
+      this.emitHud();
+    }
+  }
+
+  public triggerTalkNpc(): void {
+    this.audio.unlock();
+    if (this.talkChoicePedId !== null || this.talkChoiceCrewId !== null) {
+      this.closeTalkChoice();
+      this.emitHud();
+      return;
+    }
+
+    const nearCrew = this.findNearestTalkableCrew(4.8);
+    const ped = this.findNearestTalkablePedestrian(4.8);
+    if (nearCrew) {
+      const st = this.protagonistStates[nearCrew];
+      const crewDist = Math.hypot(st.pos.x - this.playerPos.x, st.pos.z - this.playerPos.z);
+      const pedDist = ped
+        ? Math.hypot(ped.pos.x - this.playerPos.x, ped.pos.z - this.playerPos.z)
+        : Infinity;
+      if (crewDist <= pedDist) {
+        st.yaw = Math.atan2(this.playerPos.x - st.pos.x, this.playerPos.z - st.pos.z);
+        this.talkChoiceCrewId = nearCrew;
+        this.talkChoicePedId = null;
+        this.talkChoiceTimeout = 7.5;
+        this.emitHud();
+        return;
+      }
+    }
+    if (!ped) return;
+    if (ped.convoPartnerId !== null) {
+      this.clearPedConversation(ped.id);
+    }
+    ped.panicTimer = 0;
+    ped.talkPauseTimer = 7.5;
+    ped.targetYaw = Math.atan2(
+      this.playerPos.x - ped.pos.x,
+      this.playerPos.z - ped.pos.z,
+    );
+    this.talkChoicePedId = ped.id;
+    this.talkChoiceCrewId = null;
+    this.talkChoiceTimeout = 7.5;
+    this.emitHud();
+  }
+
+  public selectTalkOption(mode: 'good' | 'shit'): void {
+    this.audio.unlock();
+    const crewId = this.talkChoiceCrewId;
+    const pedId = this.talkChoicePedId;
+    this.talkChoiceCrewId = null;
+    this.talkChoicePedId = null;
+    this.talkChoiceTimeout = 0;
+
+    if (crewId) {
+      const st = this.protagonistStates[crewId];
+      if (!st) {
+        this.emitHud();
+        return;
+      }
+      this.playerYaw = Math.atan2(st.pos.x - this.playerPos.x, st.pos.z - this.playerPos.z);
+      st.yaw = Math.atan2(this.playerPos.x - st.pos.x, this.playerPos.z - st.pos.z);
+
+      const playerLine = pickProtagonistLine(
+        this.activeCharacter,
+        mode === 'good' ? 'goodTalkLines' : 'shitTalkLines',
+      );
+      this.speakProtagonist(
+        this.activeCharacter,
+        playerLine,
+        true,
+        2.3,
+        mode === 'shit' ? 'angry' : 'gangster',
+      );
+      this.pendingNpcReply = {
+        crewId,
+        mode,
+        triggerAt: this.elapsed + 1.65,
+        maxWaitAt: this.elapsed + 3.8,
+      };
+      this.emitHud();
+      return;
+    }
+
+    if (pedId !== null) {
+      const ped = this.pedestrians.find((p) => p.id === pedId);
+      if (!ped || !ped.alive || ped.state === 'ragdoll') {
+        this.emitHud();
+        return;
+      }
+      if (ped.convoPartnerId !== null) {
+        this.clearPedConversation(ped.id);
+      }
+      this.playerYaw = Math.atan2(ped.pos.x - this.playerPos.x, ped.pos.z - this.playerPos.z);
+      ped.targetYaw = Math.atan2(this.playerPos.x - ped.pos.x, this.playerPos.z - ped.pos.z);
+      ped.panicTimer = 0;
+      ped.talkPauseTimer = 4.8;
+
+      const playerLine = pickProtagonistLine(
+        this.activeCharacter,
+        mode === 'good' ? 'goodTalkLines' : 'shitTalkLines',
+      );
+      this.speakProtagonist(
+        this.activeCharacter,
+        playerLine,
+        true,
+        2.3,
+        mode === 'shit' ? 'angry' : 'gangster',
+      );
+      this.pendingNpcReply = {
+        pedId: ped.id,
+        mode,
+        triggerAt: this.elapsed + 1.65,
+        maxWaitAt: this.elapsed + 3.8,
+      };
+      this.emitHud();
+    }
+  }
+
+  public cycleTimeOfDay(): void {
+    this.audio.unlock();
+    const { label, timeString } = this.atmosphere.cycleTimePreset();
+    this.showToast(`Time: ${label} (${timeString})`);
+    this.emitHud();
+  }
+
+  public cycleWeather(): void {
+    this.audio.unlock();
+    const { label } = this.atmosphere.cycleWeather();
+    this.showToast(`Weather: ${label}`);
+    this.emitHud();
+  }
+
+  // Public Mobile & Touch Controls API
+  public setVirtualJoystick(x: number, y: number): void {
+    this.audio.unlock();
+    this.virtualMoveX = THREE.MathUtils.clamp(x, -1, 1);
+    this.virtualMoveY = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  public setVirtualSprint(active: boolean): void {
+    this.audio.unlock();
+    this.virtualSprint = active;
+  }
+
+  public setVirtualDrive(throttle: number, steer: number, handbrake: boolean): void {
+    this.audio.unlock();
+    this.virtualThrottle = THREE.MathUtils.clamp(throttle, -1, 1);
+    this.virtualSteer = THREE.MathUtils.clamp(steer, -1, 1);
+    this.virtualHandbrake = handbrake;
+  }
+
+  public setVirtualFlightPitch(pitch: number): void {
+    this.virtualFlightPitch = THREE.MathUtils.clamp(pitch, -1, 1);
+  }
+
+  public triggerInteractVehicle(): void {
+    this.audio.unlock();
+    this.handleInteractVehicle();
+  }
+
+  public triggerJump(): void {
+    this.audio.unlock();
+    this.handleJumpOrBrake();
+  }
+
+  public setCrouched(active: boolean): void {
+    this.audio.unlock();
+    if (
+      this.introActive ||
+      this.wasted ||
+      this.playerVehicle ||
+      this.playerAircraft ||
+      this.vehicleTransition ||
+      this.playerLocomotion === 'ragdoll' ||
+      this.exerciseTimer > 0
+    ) {
+      this.crouched = false;
+      this.emitHud();
+      return;
+    }
+    const waterDepth = this.world.query.getWaterDepth(this.playerPos.x, this.playerPos.z);
+    if (active && waterDepth > 1.05) {
+      this.crouched = false;
+      this.emitHud();
+      return;
+    }
+    this.crouched = active;
+    if (this.playerGrounded) {
+      this.playerLocomotion = active ? 'crouch' : 'idle';
+    }
+    this.emitHud();
+  }
+
+  public toggleCrouch(): void {
+    this.setCrouched(!this.crouched);
+  }
+
+  public setFirstPerson(active: boolean): void {
+    this.audio.unlock();
+    if (this.firstPerson === active) return;
+    this.firstPerson = active;
+    if (this.firstPerson) {
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch - 0.14, -0.95, 1.15);
+    } else {
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + 0.14, -0.18, 1.15);
+    }
+    this.camera.near = this.firstPerson ? 0.12 : 0.2;
+    this.camera.updateProjectionMatrix();
+    const hideHead =
+      this.firstPerson &&
+      !this.introActive &&
+      !this.wasted &&
+      this.playerLocomotion !== 'ragdoll' &&
+      this.exerciseTimer <= 0;
+    this.playerRig.setFirstPersonHidden(hideHead);
+    if (!this.introActive) {
+      this.snapCameraToPlayer();
+      this.showToast(this.firstPerson ? 'First Person View' : 'Third Person View');
+    }
+    this.emitHud();
+  }
+
+  public toggleFirstPerson(): void {
+    this.setFirstPerson(!this.firstPerson);
+  }
+
+  public triggerRagdollDive(): void {
+    this.audio.unlock();
+    this.handleManualRagdoll();
+  }
+
+  public triggerHorn(): void {
+    this.audio.unlock();
+    this.handleHorn();
+  }
+
+  public cycleRadioStation(delta: 1 | -1 = 1): void {
+    const activeCraft = this.playerVehicle ?? this.playerAircraft;
+    if (!activeCraft || this.wasted) return;
+    const next = stepRadioStation(activeCraft.radioStation, delta);
+    this.setRadioStation(next);
+  }
+
+  public setRadioStation(station: RadioStationId): void {
+    this.audio.unlock();
+    const activeCraft = this.playerVehicle ?? this.playerAircraft;
+    if (!activeCraft || this.wasted) return;
+    activeCraft.radioStation = station;
+    if (station !== 'off') {
+      this.lastActiveRadioStation = station;
+    }
+    this.radioBannerTimer = 3.4;
+    this.audio.setVehicleRadio(station, true, true);
+    this.emitHud();
+  }
+
+  public toggleRadioPower(): void {
+    const activeCraft = this.playerVehicle ?? this.playerAircraft;
+    if (!activeCraft || this.wasted) return;
+    if (activeCraft.radioStation !== 'off') {
+      this.setRadioStation('off');
+    } else {
+      this.setRadioStation(this.lastActiveRadioStation);
+    }
+  }
+
+  public beginFromMenu(): void {
+    if (!this.menuHolding || this.disposed) return;
+    this.menuHolding = false;
+    this.audio.unlock();
+    this.timer.update();
+    this.introElapsed = 0;
+    this.emitHud();
+    this.startLoop();
+  }
+
+  public setVolume(volume: number): void {
+    this.audio.setMasterVolume(volume);
+  }
+
+  public getVolume(): number {
+    return this.audio.getMasterVolume();
+  }
+
+  public playVolumeTest(): void {
+    this.audio.playUiTestTone();
+  }
+
+  public setQualityPreset(preset: QualityPreset): void {
+    this.qualityPreset = preset;
+    this.applyQualitySettings(false);
+  }
+
+  public getQualityPreset(): QualityPreset {
+    return this.qualityPreset;
+  }
+
+  public getQualityTier(): ResolvedQualityTier {
+    return this.qualityTier;
+  }
+
+  private applyQualitySettings(initial = false): void {
+    const tier: ResolvedQualityTier = this.isSoftwareGl
+      ? 'low'
+      : resolveQualityPreset(this.qualityPreset);
+    this.qualityTier = tier;
+
+    const shadowsOn = !this.isSoftwareGl && tier !== 'low';
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.renderer.shadowMap.type =
+      tier === 'medium' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.sunLight.castShadow = shadowsOn;
+
+    const mapSize = tier === 'medium' ? 1024 : 2048;
+    if (
+      this.sunLight.shadow.mapSize.x !== mapSize ||
+      this.sunLight.shadow.mapSize.y !== mapSize
+    ) {
+      this.sunLight.shadow.mapSize.set(mapSize, mapSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    const frustumHalf = tier === 'medium' ? 38 : 55;
+    this.sunLight.shadow.camera.left = -frustumHalf;
+    this.sunLight.shadow.camera.right = frustumHalf;
+    this.sunLight.shadow.camera.top = frustumHalf;
+    this.sunLight.shadow.camera.bottom = -frustumHalf;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.renderer.shadowMap.needsUpdate = true;
+
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    this.renderer.setSize(w, h);
+    this.camera.far = tier === 'low' ? 680 : tier === 'medium' ? 920 : 1350;
+    this.camera.updateProjectionMatrix();
+
+    this.atmosphere.setQualityTier(tier);
+    this.particles.setMaxActive(
+      tier === 'low' ? 65 : tier === 'medium' ? 105 : 140,
+    );
+    this.hudEmitInterval =
+      tier === 'low' ? 0.1 : tier === 'medium' ? 0.07 : 0.05;
+
+    if (!initial) {
+      this.world.setShadowsEnabled(shadowsOn);
+      for (let i = 0; i < this.vehicles.length; i++) {
+        this.vehicles[i].setCastShadow(shadowsOn);
+      }
+      if (this.introCar) {
+        this.introCar.setCastShadow(shadowsOn);
+      }
+      for (let i = 0; i < this.airplanes.length; i++) {
+        this.airplanes[i].setCastShadow(shadowsOn);
+      }
+      for (const id of CHARACTER_ORDER) {
+        this.characterRigs[id].setCastShadow(shadowsOn);
+      }
+      for (let i = 0; i < this.pedestrians.length; i++) {
+        const p = this.pedestrians[i];
+        p.rig.setCastShadow(shadowsOn && Boolean(p.isPolice || p.isRobber));
+      }
+      for (let i = 0; i < this.introAttackers.length; i++) {
+        this.introAttackers[i].rig.setCastShadow(shadowsOn);
+      }
+      if (this.menuHolding) {
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+  }
+
+  private updateInteriorLightsVisibility(refX: number, refZ: number): void {
+    const lights = this.world.interiorLights;
+    const maxDistSq = 42 * 42;
+    for (let i = 0; i < lights.length; i++) {
+      const entry = lights[i];
+      const dx = entry.x - refX;
+      const dz = entry.z - refZ;
+      entry.light.visible = dx * dx + dz * dz < maxDistSq;
+    }
+  }
+
+  public setPhoneOpen(open: boolean): void {
+    this.audio.unlock();
+    if (open) {
+      this.weaponWheelOpen = false;
+      this.characterWheelOpen = false;
+      this.rightMouseAim = false;
+      this.virtualAim = false;
+    } else if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        // Ignore stop errors when closing phone
+      }
+      this.mediaRecorder = null;
+      this.videoRecordCanvas = null;
+      this.videoRecordCtx = null;
+      this.recordedChunks = [];
+    }
+    this.phoneOpen = open;
+    this.audio.playPhoneBeep(open);
+    this.emitHud();
+  }
+
+  private isActiveRobberPhase(phase?: Pedestrian['robberPhase']): boolean {
+    return (
+      phase === 'threatening' ||
+      phase === 'grabbing' ||
+      phase === 'fleeing'
+    );
+  }
+
+  private getCssFilterString(filter: CameraFilter): string {
+    if (filter === 'coastal') return 'saturate(1.24) contrast(1.06) brightness(1.03)';
+    if (filter === 'sunset') return 'sepia(0.32) saturate(1.42) contrast(1.08)';
+    if (filter === 'noir') return 'grayscale(1) contrast(1.28)';
+    if (filter === 'vivid') return 'saturate(1.55) contrast(1.12)';
+    return 'none';
+  }
+
+  private drawWebglFrameToCanvas(
+    ctx: CanvasRenderingContext2D,
+    outW: number,
+    outH: number,
+    filter: CameraFilter,
+  ): void {
+    const srcCanvas = this.renderer.domElement;
+    ctx.filter = this.getCssFilterString(filter);
+    const srcAspect = srcCanvas.width / Math.max(1, srcCanvas.height);
+    const dstAspect = outW / outH;
+    let sx = 0;
+    let sy = 0;
+    let sw = srcCanvas.width;
+    let sh = srcCanvas.height;
+    if (srcAspect > dstAspect) {
+      sw = srcCanvas.height * dstAspect;
+      sx = (srcCanvas.width - sw) * 0.5;
+    } else {
+      sh = srcCanvas.width / dstAspect;
+      sy = (srcCanvas.height - sh) * 0.5;
+    }
+    ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+    ctx.filter = 'none';
+    const grad = ctx.createRadialGradient(
+      outW * 0.5,
+      outH * 0.5,
+      outW * 0.28,
+      outW * 0.5,
+      outH * 0.5,
+      outW * 0.65,
+    );
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.34)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, outW, outH);
+  }
+
+  public capturePhotoDataUrl(filter: CameraFilter): string {
+    this.audio.unlock();
+    this.renderer.render(this.scene, this.camera);
+    const outW = 560;
+    const outH = 340;
+    const offscreen = document.createElement('canvas');
+    offscreen.width = outW;
+    offscreen.height = outH;
+    const ctx = offscreen.getContext('2d');
+    if (ctx) {
+      this.drawWebglFrameToCanvas(ctx, outW, outH, filter);
+    }
+    this.audio.playCameraShutter();
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (
+        p.isRobber &&
+        p.alive &&
+        this.isActiveRobberPhase(p.robberPhase) &&
+        !p.robberPhotographed &&
+        p.pos.distanceTo(this.playerPos) < 36
+      ) {
+        p.robberPhotographed = true;
+        this.cash += 150;
+        this.showToast('Robbery Evidence Captured! +$150 Tip');
+        this.emitHud();
+        break;
+      }
+    }
+    return offscreen.toDataURL('image/jpeg', 0.84);
+  }
+
+  public startVideoRecording(filter: CameraFilter): boolean {
+    this.audio.unlock();
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      return false;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 560;
+    canvas.height = 340;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+
+    this.renderer.render(this.scene, this.camera);
+    this.drawWebglFrameToCanvas(ctx, 560, 340, filter);
+    this.recordPosterDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+
+    this.videoRecordCanvas = canvas;
+    this.videoRecordCtx = ctx;
+    this.videoRecordFilter = filter;
+    this.recordedChunks = [];
+    this.recordStartedAt = performance.now();
+    this.recordSawRobbery = this.pedestrians.some(
+      (p) =>
+        p.isRobber &&
+        p.alive &&
+        this.isActiveRobberPhase(p.robberPhase) &&
+        p.pos.distanceTo(this.playerPos) < 36,
+    );
+
+    if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
+      this.videoRecordCanvas = null;
+      this.videoRecordCtx = null;
+      return false;
+    }
+
+    const stream = canvas.captureStream(24);
+    const mimeCandidates = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ];
+    const mimeType = mimeCandidates.find((m) =>
+      MediaRecorder.isTypeSupported(m),
+    );
+    try {
+      const rec = mimeType
+        ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 1_500_000 })
+        : new MediaRecorder(stream);
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          this.recordedChunks.push(ev.data);
+        }
+      };
+      rec.start(250);
+      this.mediaRecorder = rec;
+      this.audio.playPhoneBeep(true);
+      return true;
+    } catch {
+      this.videoRecordCanvas = null;
+      this.videoRecordCtx = null;
+      return false;
+    }
+  }
+
+  public stopVideoRecording(): Promise<{
+    videoUrl: string;
+    posterDataUrl: string;
+    durationSec: number;
+    robberyEvidence: boolean;
+  } | null> {
+    this.audio.unlock();
+    const rec = this.mediaRecorder;
+    const posterDataUrl = this.recordPosterDataUrl;
+    const durationSec = Math.max(
+      1,
+      Math.round((performance.now() - this.recordStartedAt) / 1000),
+    );
+    const robberyEvidence =
+      this.recordSawRobbery ||
+      this.pedestrians.some(
+        (p) =>
+          p.isRobber &&
+          p.alive &&
+          this.isActiveRobberPhase(p.robberPhase) &&
+          p.pos.distanceTo(this.playerPos) < 36,
+      );
+
+    if (!rec || rec.state === 'inactive') {
+      this.videoRecordCanvas = null;
+      this.videoRecordCtx = null;
+      this.mediaRecorder = null;
+      return Promise.resolve(null);
+    }
+
+    return new Promise((resolve) => {
+      rec.onstop = () => {
+        const blob = new Blob(this.recordedChunks, {
+          type: rec.mimeType || 'video/webm',
+        });
+        this.recordedChunks = [];
+        this.mediaRecorder = null;
+        this.videoRecordCanvas = null;
+        this.videoRecordCtx = null;
+        rec.stream.getTracks().forEach((track) => track.stop());
+        this.audio.playPhoneBeep(false);
+
+        if (robberyEvidence) {
+          for (let i = 0; i < this.pedestrians.length; i++) {
+            const p = this.pedestrians[i];
+            if (
+              p.isRobber &&
+              p.alive &&
+              this.isActiveRobberPhase(p.robberPhase) &&
+              !p.robberPhotographed &&
+              p.pos.distanceTo(this.playerPos) < 36
+            ) {
+              p.robberPhotographed = true;
+              this.cash += 150;
+              this.showToast('Robbery Video Captured! +$150 Tip');
+              this.emitHud();
+              break;
+            }
+          }
+        }
+
+        if (blob.size === 0) {
+          resolve(null);
+          return;
+        }
+        const videoUrl = URL.createObjectURL(blob);
+        resolve({
+          videoUrl,
+          posterDataUrl,
+          durationSec,
+          robberyEvidence,
+        });
+      };
+      rec.stop();
+    });
+  }
+
+  public reportRobberyToPolice(): void {
+    this.audio.unlock();
+    const activeRobber = this.pedestrians.find(
+      (p) =>
+        p.isRobber &&
+        p.alive &&
+        this.isActiveRobberPhase(p.robberPhase),
+    );
+    this.audio.playPhoneBeep(true);
+    if (!activeRobber) {
+      this.showToast('911 Dispatch: No active store robbery reported right now.');
+      return;
+    }
+    const zone = this.world.query.interiors.find(
+      (z) => z.id === activeRobber.robberTargetZoneId,
+    );
+    const storeName = zone ? zone.name : 'local store';
+    if (!activeRobber.robberReported) {
+      activeRobber.robberReported = true;
+      this.cash += 100;
+      if (zone) {
+        const outPt = this.getStoreOutsidePoint(zone);
+        this.spawnWalkingPoliceOfficer(
+          outPt.x + (Math.random() - 0.5) * 3,
+          outPt.z + (Math.random() - 0.5) * 3,
+          Math.atan2(zone.doorX - outPt.x, zone.doorZ - outPt.z),
+        );
+      }
+      this.showToast(`911 Dispatched to ${storeName}! +$100 Tip`);
+    } else {
+      this.showToast(`SPPD units already responding to ${storeName}!`);
+    }
+    this.emitHud();
+  }
+
+  public callCrewMate(id: CharacterId): void {
+    this.audio.unlock();
+    this.audio.playPhoneBeep(true);
+    const district = this.getProtagonistDistrict(id);
+    const reply = PROTAGONIST_GANGSTER_LINES[id].callReply;
+    this.showToast(`${CHARACTER_SPECS[id].name} (${district}): "${reply}"`);
+    this.audio.speakProtagonistLine(id, reply, true, 0);
+  }
+
+  public setWeaponWheelOpen(open: boolean): void {
+    this.audio.unlock();
+    if (open) {
+      this.characterWheelOpen = false;
+      this.phoneOpen = false;
+    }
+    if (this.wasted) {
+      this.weaponWheelOpen = false;
+    } else {
+      this.weaponWheelOpen = open;
+      if (open) {
+        this.wheelHoveredWeapon = this.equippedWeapon;
+      }
+    }
+    this.emitHud();
+  }
+
+  public setWheelHoveredWeapon(id: WeaponId): void {
+    this.wheelHoveredWeapon = id;
+  }
+
+  public selectWeapon(id: WeaponId): void {
+    this.audio.unlock();
+    if (this.equippedWeapon !== id) {
+      this.equippedWeapon = id;
+      this.reloadTimer = 0;
+      if (WEAPON_SPECS[id].category === 'melee') {
+        this.virtualAim = false;
+      }
+      this.weaponAttachment.setEquipped(id);
+      this.showToast(`Equipped: ${WEAPON_SPECS[id].name}`);
+    }
+    this.weaponWheelOpen = false;
+    this.emitHud();
+  }
+
+  public setCharacterWheelOpen(open: boolean): void {
+    this.audio.unlock();
+    if (open) {
+      this.weaponWheelOpen = false;
+      this.phoneOpen = false;
+    }
+    if (this.wasted || this.playerLocomotion === 'ragdoll') {
+      this.characterWheelOpen = false;
+    } else {
+      this.characterWheelOpen = open;
+      if (open) {
+        this.wheelHoveredCharacter = this.activeCharacter;
+      }
+    }
+    this.emitHud();
+  }
+
+  public setWheelHoveredCharacter(id: CharacterId): void {
+    this.wheelHoveredCharacter = id;
+  }
+
+  private createInitialProtagonistStates(): Record<CharacterId, ProtagonistState> {
+    const makeState = (id: CharacterId): ProtagonistState => {
+      const spec = CHARACTER_SPECS[id];
+      const [hx, hz] = spec.homePos;
+      const hy = this.world.query.getGroundHeight(hx, hz);
+      return {
+        pos: new THREE.Vector3(hx, hy, hz),
+        vel: new THREE.Vector3(),
+        yaw: spec.homeYaw,
+        grounded: true,
+        locomotion: 'idle',
+        health: spec.maxHealth,
+        stamina: 100,
+        equippedWeapon: 'fists',
+        vehicle: null,
+        aircraft: null,
+        camYaw: spec.homeYaw,
+        camPitch: 0.28,
+      };
+    };
+    return {
+      marc: makeState('marc'),
+      miggy: makeState('miggy'),
+      zach: makeState('zach'),
+    };
+  }
+
+  private getProtagonistDistrict(id: CharacterId): string {
+    if (id === this.activeCharacter) {
+      return this.world.getDistrictName(this.playerPos.x, this.playerPos.z);
+    }
+    const st = this.protagonistStates[id];
+    const p = st.vehicle ? st.vehicle.pos : st.aircraft ? st.aircraft.pos : st.pos;
+    return this.world.getDistrictName(p.x, p.z);
+  }
+
+  private snapCameraToPlayer(): void {
+    if (
+      this.firstPerson &&
+      !this.introActive &&
+      !this.wasted &&
+      this.playerLocomotion !== 'ragdoll' &&
+      this.exerciseTimer <= 0
+    ) {
+      if (this.playerAircraft) {
+        this.playerAircraft.cockpitCameraAnchor.getWorldPosition(this.camPos);
+        this.camYaw = this.playerAircraft.yaw;
+        this.camPitch = -this.playerAircraft.pitch;
+        this._v3
+          .set(0, 1, 0)
+          .applyQuaternion(this.playerAircraft.bodyPivot.getWorldQuaternion(this._q1));
+        this.camera.up.copy(this._v3).normalize();
+      } else {
+        this.camera.up.set(0, 1, 0);
+        const eyeH = this.playerVehicle
+          ? 1.25
+          : this.crouched
+            ? 0.98
+            : 1.56;
+        const fwdPush = this.playerVehicle ? 0.12 : 0.16;
+        this.camPos.set(
+          this.playerPos.x + Math.sin(this.camYaw) * fwdPush,
+          this.playerPos.y + eyeH,
+          this.playerPos.z + Math.cos(this.camYaw) * fwdPush,
+        );
+      }
+      const cosP = Math.cos(this.camPitch);
+      const sinP = Math.sin(this.camPitch);
+      this.camTarget.set(
+        this.camPos.x + Math.sin(this.camYaw) * cosP * 12,
+        this.camPos.y - sinP * 12,
+        this.camPos.z + Math.cos(this.camYaw) * cosP * 12,
+      );
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camTarget);
+      return;
+    }
+    this.camera.up.set(0, 1, 0);
+    const dist = this.playerAircraft
+      ? this.playerAircraft.spec.cameraDistance
+      : this.playerVehicle
+        ? 6.8
+        : 4.6;
+    const lookH =
+      this.playerVehicle || this.playerAircraft
+        ? 1.15
+        : this.crouched
+          ? 0.96
+          : 1.45;
+    this.camTarget.set(this.playerPos.x, this.playerPos.y + lookH, this.playerPos.z);
+    const cosP = Math.cos(this.camPitch);
+    const sinP = Math.sin(this.camPitch);
+    this.camPos.set(
+      this.camTarget.x - Math.sin(this.camYaw) * cosP * dist,
+      this.camTarget.y + sinP * dist + 0.65,
+      this.camTarget.z - Math.cos(this.camYaw) * cosP * dist,
+    );
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+  }
+
+  private vacateCrewFromCraft(vehicle: Vehicle | null, aircraft: Airplane | null): void {
+    for (const cid of CHARACTER_ORDER) {
+      if (cid === this.activeCharacter) continue;
+      const st = this.protagonistStates[cid];
+      if (vehicle && st.vehicle === vehicle) {
+        const rig = this.characterRigs[cid];
+        const exitPos = vehicle.getExitPosition(-1);
+        const gy = this.world.query.getGroundHeight(exitPos.x, exitPos.z);
+        vehicle.driverSeat.remove(rig.root);
+        this.scene.add(rig.root);
+        st.pos.set(exitPos.x, Math.max(exitPos.y, gy), exitPos.z);
+        st.yaw = vehicle.yaw;
+        st.locomotion = 'idle';
+        st.vehicle = null;
+        vehicle.driver = null;
+        rig.root.position.copy(st.pos);
+        rig.root.rotation.set(0, st.yaw, 0);
+        rig.updateAnimation('idle', 0.016, 0, this.elapsed, 0, st.pos.y);
+      }
+      if (aircraft && st.aircraft === aircraft) {
+        const rig = this.characterRigs[cid];
+        const exitPos = aircraft.getExitPosition(-1);
+        const gy = this.world.query.getGroundHeight(exitPos.x, exitPos.z);
+        aircraft.driverSeat.remove(rig.root);
+        this.scene.add(rig.root);
+        st.pos.set(exitPos.x, Math.max(exitPos.y, gy), exitPos.z);
+        st.yaw = aircraft.yaw;
+        st.locomotion = 'idle';
+        st.aircraft = null;
+        aircraft.driver = null;
+        rig.root.position.copy(st.pos);
+        rig.root.rotation.set(0, st.yaw, 0);
+        rig.updateAnimation('idle', 0.016, 0, this.elapsed, 0, st.pos.y);
+      }
+    }
+  }
+
+  public selectCharacter(id: CharacterId): void {
+    this.audio.unlock();
+    if (this.introActive || this.wasted || this.playerLocomotion === 'ragdoll') {
+      this.characterWheelOpen = false;
+      this.emitHud();
+      return;
+    }
+    if (this.activeCharacter !== id) {
+      this.cancelVehicleTransition();
+      const prevId = this.activeCharacter;
+      const nextSpec = CHARACTER_SPECS[id];
+      const oldRig = this.playerRig;
+      const newRig = this.characterRigs[id];
+
+      // Clear transient active actions before parking outgoing character
+      this.exerciseTimer = 0;
+      this.exerciseKind = null;
+      this.crouched = false;
+      this.reloadTimer = 0;
+      this.rightMouseAim = false;
+      this.virtualAim = false;
+      this.leftMouseDown = false;
+      this.virtualFire = false;
+      this.aimHoldTimer = 0;
+      this.virtualMoveX = 0;
+      this.virtualMoveY = 0;
+      this.virtualSprint = false;
+      this.virtualThrottle = 0;
+      this.virtualSteer = 0;
+      this.virtualHandbrake = false;
+      this.virtualFlightPitch = 0;
+      this.radioBannerTimer = 0;
+      this.audio.setVehicleRadio('off', false, false);
+
+      oldRig.setFirstPersonHidden(false);
+      oldRig.weaponMount.remove(this.weaponAttachment.root);
+      oldRig.setWeaponPose('none', false, 0, false, 0);
+
+      // Save outgoing protagonist state right at their current world location
+      const prevState = this.protagonistStates[prevId];
+      if (this.playerVehicle) {
+        prevState.pos.copy(this.playerVehicle.pos);
+        prevState.yaw = this.playerVehicle.yaw;
+        prevState.locomotion = 'drive';
+        this.playerVehicle.driver = 'crew';
+        this.playerVehicle.aiMode = 'parked';
+      } else if (this.playerAircraft) {
+        prevState.pos.copy(this.playerAircraft.pos);
+        prevState.yaw = this.playerAircraft.yaw;
+        prevState.locomotion = 'fly';
+        this.playerAircraft.driver = 'crew';
+      } else {
+        prevState.pos.copy(this.playerPos);
+        prevState.yaw = this.playerYaw;
+        const depth = this.world.query.getWaterDepth(this.playerPos.x, this.playerPos.z);
+        prevState.locomotion = depth > 1.05 ? 'treadWater' : 'idle';
+        oldRig.root.position.copy(prevState.pos);
+        oldRig.root.rotation.set(0, prevState.yaw, 0);
+        oldRig.updateAnimation(prevState.locomotion, 0.016, 0, this.elapsed, 0, prevState.pos.y);
+      }
+      prevState.vel.set(0, 0, 0);
+      prevState.grounded = this.playerGrounded;
+      prevState.health = this.health;
+      prevState.stamina = this.stamina;
+      prevState.equippedWeapon = this.equippedWeapon;
+      prevState.vehicle = this.playerVehicle;
+      prevState.aircraft = this.playerAircraft;
+      prevState.camYaw = this.camYaw;
+      prevState.camPitch = this.camPitch;
+
+      // Activate incoming protagonist at their own separated location
+      const next = this.protagonistStates[id];
+      this.activeCharacter = id;
+      this.playerRig = newRig;
+      newRig.stopRagdoll();
+      newRig.setFitnessLevel(this.characterFitness[id]);
+
+      if (next.vehicle && !next.vehicle.waterlogged) {
+        this.playerVehicle = next.vehicle;
+        this.playerAircraft = null;
+        next.vehicle.driver = 'player';
+        next.vehicle.aiMode = 'parked';
+        this.playerPos.copy(next.vehicle.pos);
+        this.playerYaw = next.vehicle.yaw;
+        this.playerGrounded = true;
+        this.playerLocomotion = 'drive';
+        if (next.vehicle.driverSeat !== newRig.root.parent) {
+          this.scene.remove(newRig.root);
+          next.vehicle.driverSeat.add(newRig.root);
+          newRig.root.position.set(0, -0.32, 0);
+          newRig.root.rotation.set(0, 0, 0);
+        }
+        this.audio.setVehicleRadio(next.vehicle.radioStation, true, false);
+        this.radioBannerTimer = 2.8;
+      } else if (next.aircraft && !next.aircraft.waterlogged) {
+        this.playerAircraft = next.aircraft;
+        this.playerVehicle = null;
+        next.aircraft.driver = 'player';
+        this.playerPos.copy(next.aircraft.pos);
+        this.playerYaw = next.aircraft.yaw;
+        this.playerGrounded = !next.aircraft.airborne;
+        this.playerLocomotion = 'fly';
+        if (next.aircraft.driverSeat !== newRig.root.parent) {
+          this.scene.remove(newRig.root);
+          next.aircraft.driverSeat.add(newRig.root);
+          newRig.root.position.set(0, -0.32, 0);
+          newRig.root.rotation.set(0, 0, 0);
+        }
+        this.audio.setVehicleRadio(next.aircraft.radioStation, true, false);
+        this.radioBannerTimer = 2.8;
+      } else {
+        this.playerVehicle = null;
+        this.playerAircraft = null;
+        next.vehicle = null;
+        next.aircraft = null;
+        if (newRig.root.parent !== this.scene) {
+          this.scene.add(newRig.root);
+        }
+        const gy = this.world.query.getGroundHeight(next.pos.x, next.pos.z);
+        this.playerPos.set(next.pos.x, Math.max(next.pos.y, gy), next.pos.z);
+        this.playerVel.set(0, 0, 0);
+        this.playerYaw = next.yaw;
+        this.playerGrounded = next.grounded;
+        this.playerLocomotion = next.locomotion;
+        newRig.root.position.copy(this.playerPos);
+        newRig.root.rotation.set(0, this.playerYaw, 0);
+      }
+
+      this.equippedWeapon = next.equippedWeapon;
+      this.weaponAttachment.setEquipped(this.equippedWeapon);
+      this.weaponAttachment.root.visible = !this.playerAircraft;
+      newRig.weaponMount.add(this.weaponAttachment.root);
+
+      this.maxHealth = nextSpec.maxHealth;
+      this.health = Math.min(nextSpec.maxHealth, Math.max(15, next.health));
+      this.stamina = Math.min(100, Math.max(this.stamina, next.stamina, 80));
+
+      this.camYaw = next.camYaw;
+      this.camPitch = this.firstPerson
+        ? THREE.MathUtils.clamp(next.camPitch - 0.14, -0.95, 1.15)
+        : next.camPitch;
+      newRig.setFirstPersonHidden(this.firstPerson);
+      this.snapCameraToPlayer();
+
+      this.introPostFadeDuration = 0.24;
+      this.introPostFadePeak = 0.62;
+      this.introPostFadeTimer = 0.24;
+      this.introFadeOpacity = 0.62;
+
+      const district = this.world.getDistrictName(this.playerPos.x, this.playerPos.z);
+      this.showToast(`Playing as ${nextSpec.name} — ${district}`);
+      this.speakProtagonist(id, pickProtagonistLine(id, 'switchLines'), true, 2.7);
+    }
+    this.characterWheelOpen = false;
+    this.emitHud();
+  }
+
+  private getPunchPowerMultiplier(id: CharacterId): number {
+    const fit = this.characterFitness[id];
+    return CHARACTER_SPECS[id].meleeMultiplier * (1 + (fit / 100) * 1.45);
+  }
+
+  private findNearestGymStation(): GymStation | null {
+    if (
+      this.playerVehicle ||
+      this.playerAircraft ||
+      this.wasted ||
+      this.playerLocomotion === 'ragdoll'
+    ) {
+      return null;
+    }
+    const stations = this.world.query.gymStations;
+    let best: GymStation | null = null;
+    let bestDist = 2.65;
+    for (let i = 0; i < stations.length; i++) {
+      const s = stations[i];
+      const d = Math.hypot(s.x - this.playerPos.x, s.z - this.playerPos.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  public triggerGymExercise(): void {
+    this.audio.unlock();
+    if (
+      this.playerVehicle ||
+      this.wasted ||
+      this.playerLocomotion === 'ragdoll' ||
+      this.exerciseTimer > 0
+    ) {
+      return;
+    }
+    const station = this.findNearestGymStation();
+    if (!station) return;
+    const gy = this.world.query.getGroundHeight(station.x, station.z);
+    this.playerPos.set(station.x, gy, station.z);
+    this.playerYaw = station.yaw;
+    this.playerVel.set(0, 0, 0);
+    this.crouched = false;
+    this.playerLocomotion = 'idle';
+    this.exerciseKind = station.kind;
+    this.exerciseTimer = 2.6;
+    this.exerciseRepTimer = 0.25;
+    this.weaponAttachment.root.visible = false;
+    this.showToast(`Training at ${station.label}...`);
+    this.emitHud();
+  }
+
+  private equipDriveByFirearm(): boolean {
+    if (WEAPON_SPECS[this.equippedWeapon].category !== 'melee') return true;
+    const order: WeaponId[] = ['pistol', 'smg', 'rifle', 'shotgun'];
+    let chosen: WeaponId = 'pistol';
+    for (let i = 0; i < order.length; i++) {
+      const id = order[i];
+      const ammo = this.weaponAmmo[id];
+      if (ammo.clip > 0 || ammo.reserve > 0) {
+        chosen = id;
+        break;
+      }
+    }
+    this.equippedWeapon = chosen;
+    this.reloadTimer = 0;
+    this.weaponAttachment.setEquipped(chosen);
+    this.showToast(`Drive-By: ${WEAPON_SPECS[chosen].name}`);
+    return true;
+  }
+
+  public setVirtualAim(active: boolean): void {
+    this.audio.unlock();
+    if (this.wasted) {
+      this.virtualAim = false;
+      this.emitHud();
+      return;
+    }
+    if (active && this.playerVehicle && WEAPON_SPECS[this.equippedWeapon].category === 'melee') {
+      this.equipDriveByFirearm();
+    }
+    if (WEAPON_SPECS[this.equippedWeapon].category === 'melee') {
+      this.virtualAim = false;
+    } else {
+      this.virtualAim = active;
+    }
+    this.emitHud();
+  }
+
+  public toggleAim(): void {
+    this.setVirtualAim(!this.virtualAim);
+  }
+
+  private isAdsActive(): boolean {
+    return (
+      WEAPON_SPECS[this.equippedWeapon].category !== 'melee' &&
+      (this.rightMouseAim || this.virtualAim)
+    );
+  }
+
+  public triggerReload(): void {
+    this.audio.unlock();
+    if (this.wasted || this.reloadTimer > 0) return;
+    const spec = WEAPON_SPECS[this.equippedWeapon];
+    if (spec.infiniteAmmo) return;
+    const ammo = this.weaponAmmo[this.equippedWeapon];
+    if (ammo.clip >= spec.clipSize || ammo.reserve <= 0) return;
+
+    this.reloadTimer = spec.reloadTime;
+    this.audio.playReload();
+    this.emitHud();
+  }
+
+  public setVirtualFire(active: boolean): void {
+    this.audio.unlock();
+    this.virtualFire = active;
+    if (active) {
+      this.fireEquippedWeapon();
+    }
+  }
+
+  public triggerPunch(): void {
+    this.fireEquippedWeapon();
+  }
+
+  public fireEquippedWeapon(): void {
+    this.audio.unlock();
+    if (
+      this.wasted ||
+      this.playerAircraft ||
+      this.vehicleTransition ||
+      this.weaponWheelOpen ||
+      this.characterWheelOpen ||
+      this.playerLocomotion === 'ragdoll' ||
+      this.playerLocomotion === 'getUp' ||
+      this.punchCooldown > 0
+    ) {
+      return;
+    }
+    if (!this.playerVehicle) {
+      const waterDepth = this.world.query.getWaterDepth(this.playerPos.x, this.playerPos.z);
+      if (waterDepth > 1.05) return;
+    } else if (WEAPON_SPECS[this.equippedWeapon].category === 'melee') {
+      this.equipDriveByFirearm();
+    }
+
+    const spec = WEAPON_SPECS[this.equippedWeapon];
+    if (spec.category === 'melee') {
+      this.meleeIsBat = this.equippedWeapon === 'bat';
+      this.punchCooldown = spec.fireInterval;
+      this.punchHitDelay = this.meleeIsBat ? 0.13 : 0.09;
+      if (this.meleeIsBat) {
+        this.playerRig.triggerMeleeSwing();
+        this.audio.playBatSwing();
+      } else {
+        this.playerRig.triggerPunch();
+        this.audio.playPunchSwing();
+      }
+      return;
+    }
+
+    if (this.reloadTimer > 0) return;
+
+    const ammo = this.weaponAmmo[this.equippedWeapon];
+    if (ammo.clip <= 0) {
+      if (ammo.reserve > 0) {
+        this.triggerReload();
+      } else {
+        this.punchCooldown = 0.25;
+        this.audio.playEmptyClick();
+        this.showToast(`${spec.shortName} out of ammo`);
+      }
+      return;
+    }
+
+    // Consume 1 round & fire firearm (on foot OR drive-by inside vehicle)
+    ammo.clip -= 1;
+    this.punchCooldown = spec.fireInterval;
+    this.aimHoldTimer = 1.65;
+    if (this.playerVehicle) {
+      const car = this.playerVehicle;
+      const localAimYaw = normalizeAngle(this.camYaw - car.yaw);
+      const aimPitch = THREE.MathUtils.clamp(-this.camPitch * 0.72, -0.45, 0.45);
+      this.weaponAttachment.root.visible = true;
+      this.playerRig.setWeaponPose(spec.holdMode, true, aimPitch, false, localAimYaw);
+      car.root.updateMatrixWorld(true);
+    } else {
+      this.playerYaw = this.camYaw;
+      this.playerRig.root.rotation.y = this.playerYaw;
+      this.playerRig.root.updateMatrixWorld(true);
+    }
+
+    const recoilKick =
+      this.equippedWeapon === 'shotgun'
+        ? 0.42
+        : this.equippedWeapon === 'rifle'
+          ? 0.22
+          : this.equippedWeapon === 'pistol'
+            ? 0.24
+            : 0.14;
+    this.playerRig.triggerRecoil(recoilKick);
+    this.weaponAttachment.triggerMuzzleFlash(
+      this.equippedWeapon === 'shotgun' ? 1.55 : this.equippedWeapon === 'smg' ? 0.85 : 1.05,
+    );
+    const inInterior = this.world.query.interiors.some(
+      (z) =>
+        this.playerPos.x >= z.minX &&
+        this.playerPos.x <= z.maxX &&
+        this.playerPos.z >= z.minZ &&
+        this.playerPos.z <= z.maxZ,
+    );
+    const gunId = this.equippedWeapon as 'pistol' | 'smg' | 'shotgun' | 'rifle';
+    this.audio.playGunshot(gunId, 1, inInterior);
+    if (!this.playerVehicle) {
+      this.audio.playShellCasing(
+        this.world.query.getGroundSurface(this.playerPos.x, this.playerPos.z),
+        gunId === 'shotgun' ? 0.42 : 0.32,
+      );
+    }
+
+    // Compute camera center-reticle aim ray
+    this._rayDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    this._rayOrigin.copy(this.camera.position);
+    this.weaponAttachment.getMuzzleWorldPos(this._muzzlePos);
+
+    if (this._muzzlePos.distanceToSquared(this.playerPos) > 12) {
+      const aimAngle = this.playerVehicle ? this.camYaw : this.playerYaw;
+      this._muzzlePos.set(
+        this.playerPos.x + Math.sin(aimAngle) * 0.85,
+        this.playerPos.y + (this.playerVehicle ? 1.2 : 1.4),
+        this.playerPos.z + Math.cos(aimAngle) * 0.85,
+      );
+    }
+
+    // Slight recoil kick on camera pitch
+    this.camPitch = THREE.MathUtils.clamp(
+      this.camPitch - (this.equippedWeapon === 'shotgun' ? 0.022 : 0.006),
+      -0.18,
+      1.15,
+    );
+
+    let anyHit = false;
+    const charSpec = CHARACTER_SPECS[this.activeCharacter];
+    const spreadScale =
+      (this.isAdsActive() ? 0.55 : 1.0) * charSpec.spreadMultiplier;
+    for (let p = 0; p < spec.pellets; p++) {
+      const sx = (Math.random() - 0.5) * spec.spread * spreadScale;
+      const sy = (Math.random() - 0.5) * spec.spread * spreadScale;
+      const sz = (Math.random() - 0.5) * spec.spread * spreadScale;
+      this._v3.set(this._rayDir.x + sx, this._rayDir.y + sy, this._rayDir.z + sz).normalize();
+      if (this.castBallisticShot(this._rayOrigin, this._v3, this._muzzlePos, spec)) {
+        anyHit = true;
+      }
+    }
+
+    if (anyHit) {
+      this.hitMarkerTimer = 0.14;
+    }
+
+    this.alertNearbyPedestriansOnGunfire(26);
+    if (this.wantedLevel === 0) {
+      this.addWanted(1);
+    }
+
+    if (ammo.clip <= 0 && ammo.reserve > 0) {
+      this.reloadTimer = spec.reloadTime;
+      this.audio.playReload();
+    }
+  }
+
+  private castBallisticShot(
+    rayOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    muzzlePos: THREE.Vector3,
+    spec: (typeof WEAPON_SPECS)[WeaponId],
+  ): boolean {
+    const maxDist = spec.range + 6;
+    let bestT = maxDist;
+    let hitType: 'none' | 'building' | 'ground' | 'water' | 'ped' | 'vehicle' = 'none';
+    let hitPed: Pedestrian | null = null;
+    let hitZone: 'head' | 'heart' | 'body' = 'body';
+    let hitCar: Vehicle | null = null;
+
+    const camToPlayer = this._v1.copy(this.playerPos).sub(rayOrigin).dot(rayDir);
+    const minT = this.playerVehicle
+      ? Math.max(0.5, camToPlayer - 1.1)
+      : Math.max(0.5, camToPlayer - 0.2);
+
+    // 1. Buildings AABB intersection
+    const blds = this.world.query.buildings;
+    for (let i = 0; i < blds.length; i++) {
+      const b = blds[i];
+      const t = intersectRayAABB(
+        rayOrigin.x,
+        rayOrigin.y,
+        rayOrigin.z,
+        rayDir.x,
+        rayDir.y,
+        rayDir.z,
+        b.minX,
+        0,
+        b.minZ,
+        b.maxX,
+        b.height,
+        b.maxZ,
+      );
+      if (t !== null && t > minT && t < bestT) {
+        bestT = t;
+        hitType = 'building';
+      }
+    }
+
+    // 2. Ground & Water ray march
+    const w = this.world.query;
+    for (let dist = minT + 1.5; dist <= bestT; dist += 2.0) {
+      const gx = rayOrigin.x + rayDir.x * dist;
+      const gy = rayOrigin.y + rayDir.y * dist;
+      const gz = rayOrigin.z + rayDir.z * dist;
+      const gh = w.getGroundHeight(gx, gz);
+      const surfY = Math.max(gh, w.waterLevel);
+      if (gy <= surfY) {
+        bestT = Math.max(minT, dist - 0.8);
+        hitType = w.waterLevel > gh + 0.08 ? 'water' : 'ground';
+        break;
+      }
+    }
+
+    // 3. Pedestrians (Exact Head Sphere, Heart/Chest Zone, and Body/Legs)
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i];
+      if (ped.state !== 'ragdoll') {
+        // 3a. Precise Head Sphere check (center pos.y + 1.66, radius 0.24)
+        const hx = rayOrigin.x - ped.pos.x;
+        const hy = rayOrigin.y - (ped.pos.y + 1.66);
+        const hz = rayOrigin.z - ped.pos.z;
+        const b = hx * rayDir.x + hy * rayDir.y + hz * rayDir.z;
+        const c = hx * hx + hy * hy + hz * hz - 0.24 * 0.24;
+        const disc = b * b - c;
+        if (disc >= 0) {
+          const tHead = -b - Math.sqrt(disc);
+          if (tHead >= minT && tHead < bestT) {
+            bestT = tHead;
+            hitType = 'ped';
+            hitPed = ped;
+            hitZone = 'head';
+            hitCar = null;
+            continue;
+          }
+        }
+
+        // 3b. Upright Torso & Legs Cylinder check
+        const cy = ped.pos.y + 0.78;
+        const ox = ped.pos.x - rayOrigin.x;
+        const oy = cy - rayOrigin.y;
+        const oz = ped.pos.z - rayOrigin.z;
+        const proj = ox * rayDir.x + oy * rayDir.y + oz * rayDir.z;
+        if (proj < minT || proj > bestT) continue;
+        const px = rayOrigin.x + rayDir.x * proj - ped.pos.x;
+        const py = rayOrigin.y + rayDir.y * proj - cy;
+        const pz = rayOrigin.z + rayDir.z * proj - ped.pos.z;
+        if (px * px + pz * pz < 0.44 * 0.44 && Math.abs(py) < 0.78) {
+          bestT = proj;
+          hitType = 'ped';
+          hitPed = ped;
+          hitCar = null;
+          const hitLocalY = rayOrigin.y + rayDir.y * proj - ped.pos.y;
+          const radialDist = Math.hypot(px, pz);
+          hitZone =
+            hitLocalY >= 1.08 && hitLocalY <= 1.46 && radialDist < 0.31
+              ? 'heart'
+              : 'body';
+        }
+      } else {
+        // Ragdoll on ground
+        const cy = ped.pos.y + 0.42;
+        const ox = ped.pos.x - rayOrigin.x;
+        const oy = cy - rayOrigin.y;
+        const oz = ped.pos.z - rayOrigin.z;
+        const proj = ox * rayDir.x + oy * rayDir.y + oz * rayDir.z;
+        if (proj < minT || proj > bestT) continue;
+        const px = rayOrigin.x + rayDir.x * proj - ped.pos.x;
+        const py = rayOrigin.y + rayDir.y * proj - cy;
+        const pz = rayOrigin.z + rayDir.z * proj - ped.pos.z;
+        if (px * px + pz * pz < 0.65 * 0.65 && Math.abs(py) < 0.65) {
+          bestT = proj;
+          hitType = 'ped';
+          hitPed = ped;
+          hitZone = 'body';
+          hitCar = null;
+        }
+      }
+    }
+
+    // 4. Vehicles
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const car = this.vehicles[i];
+      if (car === this.playerVehicle) continue;
+      const cx = car.pos.x;
+      const cy = car.pos.y + car.spec.height * 0.48;
+      const cz = car.pos.z;
+      const ox = cx - rayOrigin.x;
+      const oy = cy - rayOrigin.y;
+      const oz = cz - rayOrigin.z;
+      const proj = ox * rayDir.x + oy * rayDir.y + oz * rayDir.z;
+      if (proj < minT || proj > bestT) continue;
+      const px = rayOrigin.x + rayDir.x * proj - cx;
+      const py = rayOrigin.y + rayDir.y * proj - cy;
+      const pz = rayOrigin.z + rayDir.z * proj - cz;
+      const rad = Math.max(car.spec.width, car.spec.length * 0.55) * 0.62;
+      if (px * px + pz * pz < rad * rad && Math.abs(py) < car.spec.height * 0.56) {
+        bestT = proj;
+        hitType = 'vehicle';
+        hitCar = car;
+        hitPed = null;
+      }
+    }
+
+    this._hitPos.set(
+      rayOrigin.x + rayDir.x * bestT,
+      rayOrigin.y + rayDir.y * bestT,
+      rayOrigin.z + rayDir.z * bestT,
+    );
+
+    this.tracers.spawn(muzzlePos, this._hitPos, this.equippedWeapon === 'shotgun' ? 0.85 : 1.15);
+
+    if (hitType === 'ped' && hitPed) {
+      const fx = rayDir.x;
+      const fz = rayDir.z;
+      const fLen = Math.hypot(fx, fz) || 1;
+      const nx = fx / fLen;
+      const nz = fz / fLen;
+      const charMult = CHARACTER_SPECS[this.activeCharacter].damageMultiplier;
+      const dmg = spec.damage * charMult;
+      const kb = spec.knockback * charMult;
+
+      // Always bleed & play bullet flesh reaction on hit
+      this.particles.spawnBlood(
+        this._hitPos,
+        this._v2.set(nx, 0.35, nz),
+        hitZone === 'head' ? 2.2 : hitZone === 'heart' ? 1.7 : 1.25,
+      );
+      this.audio.playBulletFleshHit(hitZone !== 'body');
+
+      if (!hitPed.alive) {
+        // Already dead: keep corpse motionless while bleeding at impact point
+        return true;
+      }
+
+      if (hitZone === 'head') {
+        // Headshot: instant death, stops moving & collapses motionless immediately
+        hitPed.hp = 0;
+        hitPed.alive = false;
+        hitPed.heartShotTimer = 0;
+        hitPed.deadRagdollFrozen = false;
+        hitPed.isActivelySpeakingUntil = 0;
+        hitPed.respawnTimer = 24;
+        this.activeSpeeches = this.activeSpeeches.filter((s) => s.speakerId !== hitPed!.id);
+        if (hitPed.weaponAttachment) hitPed.weaponAttachment.root.visible = false;
+
+        if (hitPed.state !== 'ragdoll') {
+          hitPed.state = 'ragdoll';
+          hitPed.rig.startRagdoll(
+            new THREE.Vector3(nx * Math.min(5.5, kb * 0.45), 0.7, nz * Math.min(5.5, kb * 0.45)),
+            new THREE.Vector3((Math.random() - 0.5) * 4, 1.4, (Math.random() - 0.5) * 4),
+          );
+        }
+
+        if (hitPed.isPolice) {
+          this.cash += 200;
+          this.addWanted(2);
+        } else if (hitPed.isRobber && this.isActiveRobberPhase(hitPed.robberPhase)) {
+          this.handleRobberStopped(hitPed);
+        } else {
+          this.cash += 90;
+          this.addWanted(2);
+        }
+        if (
+          this.elapsed > this.protagonistTalkUntil[this.activeCharacter] + 3.5 &&
+          Math.random() < 0.35
+        ) {
+          this.speakProtagonist(
+            this.activeCharacter,
+            pickProtagonistLine(this.activeCharacter, 'actionLines'),
+            false,
+            2.3,
+          );
+        }
+        return true;
+      }
+
+      if (hitZone === 'heart' && hitPed.state !== 'ragdoll') {
+        if ((hitPed.heartShotTimer ?? 0) <= 0) {
+          // Heart shot: victim clutches chest in pain & bleeds continuously until death
+          hitPed.heartShotTimer = 3.2;
+          hitPed.bloodDripTimer = 0.14;
+          hitPed.panicTimer = 10;
+          hitPed.fireCooldown = 99;
+          hitPed.talkPauseTimer = 0;
+          hitPed.hp = Math.min(hitPed.hp, 70);
+          if (hitPed.weaponAttachment) hitPed.weaponAttachment.root.visible = false;
+          hitPed.rig.setWeaponPose('none', false, 0, false, 0);
+          this.speakFromPedestrian(hitPed, 'chest_pain', 'panicked', true, false);
+
+          if (hitPed.isRobber && this.isActiveRobberPhase(hitPed.robberPhase)) {
+            this.handleRobberStopped(hitPed);
+          } else {
+            this.cash += hitPed.isPolice ? 160 : 75;
+            this.addWanted(hitPed.isPolice ? 2 : 1);
+          }
+          return true;
+        }
+        // Second heart shot finishes them cleanly
+        hitPed.heartShotTimer = 0;
+        hitPed.hp = 0;
+        hitPed.alive = false;
+        hitPed.deadRagdollFrozen = false;
+        hitPed.respawnTimer = 22;
+        hitPed.state = 'ragdoll';
+        hitPed.rig.startRagdoll(
+          new THREE.Vector3(nx * kb * 0.5, 1.2, nz * kb * 0.5),
+          new THREE.Vector3((Math.random() - 0.5) * 5, 2, (Math.random() - 0.5) * 5),
+        );
+        return true;
+      }
+
+      // Standard body/limb shot: bleed, react in pain, ragdoll knockback
+      hitPed.hp = Math.max(0, hitPed.hp - dmg);
+      if (hitPed.state !== 'ragdoll') {
+        hitPed.state = 'ragdoll';
+        hitPed.panicTimer = 12;
+        hitPed.hitCooldown = 0.65;
+        hitPed.rig.startRagdoll(
+          new THREE.Vector3(
+            nx * kb,
+            Math.min(4.8, kb * 0.34),
+            nz * kb,
+          ),
+          new THREE.Vector3((Math.random() - 0.5) * 10, 4, (Math.random() - 0.5) * 10),
+        );
+        if (hitPed.hp <= 0) {
+          hitPed.alive = false;
+          hitPed.deadRagdollFrozen = false;
+          hitPed.respawnTimer = 22;
+        }
+        if (hitPed.isPolice) {
+          if (hitPed.hp <= 0) {
+            this.cash += 150;
+            this.addWanted(2);
+          } else {
+            this.speakFromPedestrian(hitPed, 'police', 'police', true, true);
+            this.addWanted(2);
+          }
+        } else if (hitPed.isRobber && this.isActiveRobberPhase(hitPed.robberPhase)) {
+          this.handleRobberStopped(hitPed);
+        } else {
+          this.speakFromPedestrian(hitPed, 'hurt', 'panicked', true);
+          this.cash += 65;
+          this.addWanted(2);
+        }
+      } else if (hitPed.hp <= 0) {
+        hitPed.alive = false;
+        hitPed.deadRagdollFrozen = false;
+        hitPed.respawnTimer = 22;
+        if (hitPed.isRobber && this.isActiveRobberPhase(hitPed.robberPhase)) {
+          this.handleRobberStopped(hitPed);
+        }
+      }
+      return true;
+    }
+
+    if (hitType === 'vehicle' && hitCar) {
+      const push = spec.knockback * 0.24 * CHARACTER_SPECS[this.activeCharacter].damageMultiplier;
+      hitCar.vel.x += rayDir.x * push;
+      hitCar.vel.z += rayDir.z * push;
+      this.particles.spawnSpark(
+        this._hitPos,
+        this._v2.set(-rayDir.x * 3.5, 2.8, -rayDir.z * 3.5),
+      );
+      this.particles.spawnSmoke(
+        this._hitPos,
+        this._v2.set(0, 1.4, 0),
+      );
+      if (hitCar.spec.type === 'police' || hitCar.aiMode === 'police') {
+        this.addWanted(2);
+      }
+      this.audio.playBulletImpact('metal', this._hitPos.distanceTo(this.playerPos));
+      return true;
+    }
+
+    const impactDist = this._hitPos.distanceTo(this.playerPos);
+    if (hitType === 'water') {
+      this.particles.spawnSplash(this._hitPos, 0.7);
+      this.audio.playBulletImpact('water', impactDist);
+    } else if (hitType === 'building') {
+      this.particles.spawnSpark(
+        this._hitPos,
+        this._v2.set(-rayDir.x * 2.4, 2.2, -rayDir.z * 2.4),
+      );
+      this.audio.playBulletImpact('concrete', impactDist);
+    } else if (hitType === 'ground') {
+      this.particles.spawnSpark(
+        this._hitPos,
+        this._v2.set(-rayDir.x * 2.4, 2.2, -rayDir.z * 2.4),
+      );
+      this.audio.playBulletImpact(
+        this.world.query.getGroundSurface(this._hitPos.x, this._hitPos.z),
+        impactDist,
+      );
+    }
+    return false;
+  }
+
+  private firePoliceShot(
+    origin: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    gunType: 'pistol' | 'rifle',
+    spread: number,
+    baseDamage: number,
+  ): void {
+    const dist = origin.distanceTo(targetPos);
+    const volScale = THREE.MathUtils.clamp(1.0 - dist / 65, 0.15, 0.95);
+    this.audio.playGunshot(gunType, volScale);
+
+    const dir = new THREE.Vector3().subVectors(targetPos, origin).normalize();
+    dir.x += (Math.random() - 0.5) * spread;
+    dir.y += (Math.random() - 0.5) * spread * 0.55;
+    dir.z += (Math.random() - 0.5) * spread;
+    dir.normalize();
+
+    const maxRange = 64;
+    let bestT = maxRange;
+    let hitTarget: 'none' | 'building' | 'player' = 'none';
+
+    const blds = this.world.query.buildings;
+    for (let i = 0; i < blds.length; i++) {
+      const b = blds[i];
+      const t = intersectRayAABB(
+        origin.x,
+        origin.y,
+        origin.z,
+        dir.x,
+        dir.y,
+        dir.z,
+        b.minX,
+        0,
+        b.minZ,
+        b.maxX,
+        b.height,
+        b.maxZ,
+      );
+      if (t !== null && t > 0.6 && t < bestT) {
+        bestT = t;
+        hitTarget = 'building';
+      }
+    }
+
+    // Check ray against player (on foot or in playerVehicle)
+    const pCenterY = this.playerVehicle
+      ? this.playerVehicle.pos.y + this.playerVehicle.spec.height * 0.5
+      : this.playerPos.y + 1.05;
+    const ox = this.playerPos.x - origin.x;
+    const oy = pCenterY - origin.y;
+    const oz = this.playerPos.z - origin.z;
+    const proj = ox * dir.x + oy * dir.y + oz * dir.z;
+    if (proj > 0.6 && proj < bestT) {
+      const rx = origin.x + dir.x * proj - this.playerPos.x;
+      const ry = origin.y + dir.y * proj - pCenterY;
+      const rz = origin.z + dir.z * proj - this.playerPos.z;
+      const hitRad = this.playerVehicle ? 1.45 : 0.58;
+      const hitHalfH = this.playerVehicle ? 0.95 : 0.98;
+      if (rx * rx + rz * rz < hitRad * hitRad && Math.abs(ry) < hitHalfH) {
+        bestT = proj;
+        hitTarget = 'player';
+      }
+    }
+
+    const endPos = new THREE.Vector3(
+      origin.x + dir.x * bestT,
+      origin.y + dir.y * bestT,
+      origin.z + dir.z * bestT,
+    );
+    this.tracers.spawn(origin, endPos, 1.0);
+
+    if (hitTarget === 'player') {
+      const dmg = this.playerVehicle ? baseDamage * 0.42 : baseDamage;
+      this.damagePlayer(dmg);
+      this.particles.spawnSpark(
+        endPos,
+        this._v2.set(-dir.x * 2.5, 2.0, -dir.z * 2.5),
+      );
+    } else if (hitTarget === 'building') {
+      this.particles.spawnSpark(
+        endPos,
+        this._v2.set(-dir.x * 2.0, 1.8, -dir.z * 2.0),
+      );
+    }
+  }
+
+  private alertNearbyPedestriansOnGunfire(radius: number): void {
+    let shouted = false;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (!p.alive || p.state === 'ragdoll') continue;
+      if (p.isPolice) continue; // Police run toward crime, not away!
+      const d = p.pos.distanceTo(this.playerPos);
+      if (d < radius) {
+        p.panicTimer = 9;
+        p.talkPauseTimer = 0;
+        p.targetYaw = Math.atan2(
+          p.pos.x - this.playerPos.x,
+          p.pos.z - this.playerPos.z,
+        );
+        if (!shouted && p.talkCooldown <= 0 && d < 16) {
+          shouted = true;
+          this.speakFromPedestrian(p, 'panic', 'panicked', false);
+        }
+      }
+    }
+  }
+
+  private evaluatePunchHit(): void {
+    const fx = Math.sin(this.playerYaw);
+    const fz = Math.cos(this.playerYaw);
+    const isBat = this.meleeIsBat;
+    const meleeMult = this.getPunchPowerMultiplier(this.activeCharacter);
+    const reach = isBat ? 2.65 : 1.95;
+    const impulse = (isBat ? 12.8 : 7.8) * meleeMult;
+    const meleeDmg = (isBat ? 48 : 28) * meleeMult;
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i];
+      if (ped.state === 'ragdoll' || !ped.alive) continue;
+      const dx = ped.pos.x - this.playerPos.x;
+      const dz = ped.pos.z - this.playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < reach && Math.abs(ped.pos.y - this.playerPos.y) < 1.7) {
+        const nx = dist > 0.01 ? dx / dist : fx;
+        const nz = dist > 0.01 ? dz / dist : fz;
+        const dot = nx * fx + nz * fz;
+        if (dot > (isBat ? 0.05 : 0.25) || dist < 0.9) {
+          ped.hp = Math.max(0, ped.hp - meleeDmg);
+          ped.state = 'ragdoll';
+          ped.panicTimer = 10;
+          ped.hitCooldown = 0.6;
+          ped.rig.startRagdoll(
+            new THREE.Vector3(fx * impulse, isBat ? 4.4 : 2.8 + (meleeMult - 1) * 1.6, fz * impulse),
+            new THREE.Vector3((Math.random() - 0.5) * 11, 6, (Math.random() - 0.5) * 11),
+          );
+          if (ped.hp <= 0) {
+            ped.alive = false;
+            ped.deadRagdollFrozen = false;
+            ped.respawnTimer = 22;
+          }
+          if (ped.isPolice) {
+            if (ped.hp > 0) {
+              this.speakFromPedestrian(ped, 'police', 'police', true, true);
+            }
+          } else if (ped.isRobber && this.isActiveRobberPhase(ped.robberPhase)) {
+            this.handleRobberStopped(ped);
+          } else if (ped.hp > 0) {
+            this.speakFromPedestrian(ped, 'hurt', 'panicked', true);
+          }
+          if (isBat) {
+            this.audio.playBatHit();
+          } else {
+            this.audio.playPunchHit();
+          }
+          this.particles.spawnSpark(
+            this._v1.set(ped.pos.x, ped.pos.y + 1.35, ped.pos.z),
+            this._v2.set(fx * 2.5, 2, fz * 2.5),
+          );
+          if (meleeDmg >= 38) {
+            this.particles.spawnBlood(
+              this._v1.set(ped.pos.x, ped.pos.y + 1.45, ped.pos.z),
+              this._v2.set(fx, 0.4, fz),
+              0.85,
+            );
+          }
+          this.hitMarkerTimer = 0.14;
+          if (!ped.isRobber || !this.isActiveRobberPhase(ped.robberPhase)) {
+            this.cash += ped.isPolice ? 120 : isBat ? 75 : 55;
+            this.addWanted(ped.isPolice ? 2 : 1);
+          }
+          return;
+        }
+      }
+    }
+
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const car = this.vehicles[i];
+      const dx = car.pos.x - this.playerPos.x;
+      const dz = car.pos.z - this.playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < car.spec.length * 0.55 + (isBat ? 1.5 : 1.15)) {
+        if (isBat) {
+          this.audio.playBatHit();
+        } else {
+          this.audio.playPunchHit();
+        }
+        car.vel.x += fx * (isBat ? 2.6 : 1.4) * meleeMult;
+        car.vel.z += fz * (isBat ? 2.6 : 1.4) * meleeMult;
+        this.particles.spawnSpark(
+          this._v1.set(this.playerPos.x + fx * 0.9, this.playerPos.y + 1.25, this.playerPos.z + fz * 0.9),
+          this._v2.set(-fx * 2.5, 2.2, -fz * 2.5),
+        );
+        if (car.spec.type === 'police' || car.aiMode === 'police') {
+          this.addWanted(1);
+        }
+        return;
+      }
+    }
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      if (this.disposed) return;
+      this.timer.update();
+      const dt = Math.min(this.timer.getDelta(), 0.05);
+      this.elapsed += dt;
+
+      this.update(dt);
+      this.renderer.render(this.scene, this.camera);
+      if (this.videoRecordCtx && this.videoRecordCanvas) {
+        this.drawWebglFrameToCanvas(
+          this.videoRecordCtx,
+          this.videoRecordCanvas.width,
+          this.videoRecordCanvas.height,
+          this.videoRecordFilter,
+        );
+      }
+
+      if (this.isSoftwareGl) {
+        this.afterDraw(tick);
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(tick);
+    } else {
+      this.frameId = requestAnimationFrame(tick);
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private startIntroCutscene(): void {
+    this.introActive = true;
+    this.introElapsed = 0;
+    this.introFadeOpacity = 0;
+    this.introPostFadeTimer = 0;
+    this.introShouted = false;
+    this.introMiggySpoke = false;
+    this.introZachSpoke = false;
+    this.introGetInShouted = false;
+    this.protagonistTalkUntil = { marc: 0, miggy: 0, zach: 0 };
+    this.introMarcSeated = false;
+    this.introMiggySeated = false;
+    this.introZachSeated = false;
+    this.introShotMarc = 0.35;
+    this.introShotMiggy = 0.22;
+    this.introShotZach = 0.12;
+
+    // 0. Keep the Ocean Avenue ambush arena clear of stray parked/traffic vehicles & peds
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.pos.x >= -73 && v.pos.x <= -50 && v.pos.z >= -24 && v.pos.z <= 24) {
+        const safeZ = v.pos.z >= 0 ? 38 + (i % 4) * 7 : -38 - (i % 4) * 7;
+        const gy = this.world.query.getGroundHeight(v.pos.x, safeZ);
+        v.pos.set(v.pos.x, gy, safeZ);
+        v.root.position.copy(v.pos);
+      }
+    }
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (p.pos.x >= -71 && p.pos.x <= -50 && p.pos.z >= -24 && p.pos.z <= 24) {
+        const safeZ = p.pos.z >= 0 ? 36 + (i % 5) * 4 : -36 - (i % 5) * 4;
+        const gy = this.world.query.getGroundHeight(p.pos.x, safeZ);
+        p.pos.set(p.pos.x, gy, safeZ);
+        p.rig.root.position.copy(p.pos);
+      }
+    }
+
+    // 1. Park the Getaway SUV sideways on Ocean Avenue to provide cover from the north
+    const car = new Vehicle(
+      9990,
+      'suv',
+      0x0f172a,
+      this.textures.contactShadow,
+      this.isSoftwareGl,
+      this.isLowShaderMode(),
+      this.shouldCastShadows(),
+    );
+    const carGroundY = this.world.query.getGroundHeight(-59.2, 10.5);
+    car.pos.set(-59.2, carGroundY, 10.5);
+    car.yaw = Math.PI * 0.36;
+    car.root.position.copy(car.pos);
+    car.root.rotation.y = car.yaw;
+    car.setNightLightFactor(this.vehicleLightFactor);
+    this.scene.add(car.root);
+    this.introCar = car;
+
+    // 2. Position all 3 protagonists (Marc, Miggy, Zach) crouching behind the south side of the SUV
+    const marc = this.characterRigs.marc;
+    const miggy = this.characterRigs.miggy;
+    const zach = this.characterRigs.zach;
+
+    const mY = this.world.query.getGroundHeight(-58.8, 12.7);
+    marc.root.position.set(-58.8, mY, 12.7);
+    marc.root.rotation.set(0, Math.PI, 0);
+    this.playerPos.copy(marc.root.position);
+    this.playerYaw = Math.PI;
+    this.playerLocomotion = 'crouch';
+    this.weaponAttachment.setEquipped('pistol');
+    this.weaponAttachment.root.visible = true;
+    marc.setWeaponPose('oneHand', false, 0, false, 0);
+    marc.updateAnimation('crouch', 0.45, 0, 0, 0, mY);
+
+    const migY = this.world.query.getGroundHeight(-56.9, 12.35);
+    miggy.root.position.set(-56.9, migY, 12.35);
+    miggy.root.rotation.set(0, Math.PI, 0);
+    this.scene.add(miggy.root);
+    const migWep = new WeaponRigAttachment();
+    migWep.setEquipped('rifle');
+    miggy.weaponMount.add(migWep.root);
+    this.introMiggyWeapon = migWep;
+    miggy.setWeaponPose('twoHand', false, 0, false, 0);
+    miggy.updateAnimation('crouch', 0.45, 0, 0, 0, migY);
+
+    const zachY = this.world.query.getGroundHeight(-60.6, 12.45);
+    zach.root.position.set(-60.6, zachY, 12.45);
+    zach.root.rotation.set(0, Math.PI, 0);
+    this.scene.add(zach.root);
+    const zachWep = new WeaponRigAttachment();
+    zachWep.setEquipped('smg');
+    zach.weaponMount.add(zachWep.root);
+    this.introZachWeapon = zachWep;
+    zach.setWeaponPose('twoHand', false, 0, false, 0);
+    zach.updateAnimation('crouch', 0.45, 0, 0, 0, zachY);
+
+    // 3. Spawn 4 armed attackers approaching from North up Ocean Avenue
+    const attackerConfigs: [number, number, number, number, number, WeaponId][] = [
+      [-62.6, -13.5, -62.2, -3.2, 0x991b1b, 'pistol'],
+      [-59.6, -15.5, -59.5, -2.4, 0x18181b, 'rifle'],
+      [-56.8, -14.2, -57.1, -3.0, 0x7f1d1d, 'pistol'],
+      [-54.4, -16.8, -54.8, -4.1, 0x27272a, 'smg'],
+    ];
+    this.introAttackers = attackerConfigs.map(([sx, sz, tx, tz, shirt, gun], idx) => {
+      const rig = new HumanoidRig(
+        {
+          skinColor: idx % 2 === 0 ? 0xe0ac69 : 0xc68642,
+          shirtColor: shirt,
+          pantsColor: 0x0f172a,
+          shoeColor: 0x111827,
+          hairColor: 0x09090b,
+          gender: 'male',
+          hairStyle: 'short',
+          hasSunglasses: true,
+        },
+        this.textures.contactShadow,
+        this.shouldCastShadows(),
+      );
+      const sy = this.world.query.getGroundHeight(sx, sz);
+      rig.root.position.set(sx, sy, sz);
+      rig.root.rotation.y = 0;
+
+      const gunAttach = new WeaponRigAttachment();
+      gunAttach.setEquipped(gun);
+      rig.weaponMount.add(gunAttach.root);
+      rig.setWeaponPose(WEAPON_SPECS[gun].holdMode, true, 0, false, 0);
+      rig.updateAnimation('walk', 0.016, 3.2, 0, 0, sy);
+
+      this.scene.add(rig.root);
+      this.scene.add(rig.ragdollGroup);
+      return {
+        id: 8800 + idx,
+        rig,
+        weapon: gunAttach,
+        pos: new THREE.Vector3(sx, sy, sz),
+        yaw: 0,
+        hp: 100,
+        alive: true,
+        clutchTimer: 0,
+        shootCooldown: 1.9 + idx * 0.28,
+        targetX: tx,
+        targetZ: tz,
+        deadFrozen: false,
+      };
+    });
+
+    // 4. Initial framing low behind the crouching trio
+    this.camPos.set(-62.4, 1.38, 16.0);
+    this.camTarget.set(-58.8, 0.95, 7.5);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+  }
+
+  public skipIntroCutscene(): void {
+    if (!this.introActive) return;
+    this.audio.unlock();
+    this.finishIntroCutscene();
+  }
+
+  private finishIntroCutscene(): void {
+    if (!this.introActive) return;
+    this.introActive = false;
+
+    const marc = this.characterRigs.marc;
+    const miggy = this.characterRigs.miggy;
+    const zach = this.characterRigs.zach;
+
+    if (this.introMiggyWeapon) {
+      miggy.weaponMount.remove(this.introMiggyWeapon.root);
+      this.introMiggyWeapon.dispose();
+      this.introMiggyWeapon = null;
+    }
+    if (this.introZachWeapon) {
+      zach.weaponMount.remove(this.introZachWeapon.root);
+      this.introZachWeapon.dispose();
+      this.introZachWeapon = null;
+    }
+
+    if (this.introCar) {
+      this.introCar.driverSeat.remove(marc.root);
+      this.introCar.passengerSeat.remove(miggy.root);
+      this.introCar.rearPassengerSeat.remove(zach.root);
+      this.scene.remove(this.introCar.root);
+      this.introCar.dispose();
+      this.introCar = null;
+    }
+
+    this.scene.remove(miggy.root);
+    this.scene.remove(zach.root);
+    miggy.stopRagdoll();
+    zach.stopRagdoll();
+    miggy.setWeaponPose('none', false, 0, false, 0);
+    zach.setWeaponPose('none', false, 0, false, 0);
+    miggy.root.position.set(0, 0, 0);
+    miggy.root.rotation.set(0, 0, 0);
+    zach.root.position.set(0, 0, 0);
+    zach.root.rotation.set(0, 0, 0);
+
+    for (const atk of this.introAttackers) {
+      atk.rig.weaponMount.remove(atk.weapon.root);
+      atk.weapon.dispose();
+      this.scene.remove(atk.rig.root);
+      this.scene.remove(atk.rig.ragdollGroup);
+      atk.rig.dispose();
+    }
+    this.introAttackers = [];
+    for (const d of this.introDisposables) d.dispose();
+    this.introDisposables = [];
+
+    // Separate the 3 protagonists across San Palma Bay:
+    // Marc -> Ocean Beach & Pier, Miggy -> Eastside Industrial, Zach -> Uptown Skyline
+    this.protagonistStates = this.createInitialProtagonistStates();
+    for (const id of CHARACTER_ORDER) {
+      const rig = this.characterRigs[id];
+      const st = this.protagonistStates[id];
+      rig.stopRagdoll();
+      rig.setFitnessLevel(this.characterFitness[id]);
+      rig.setWeaponPose('none', false, 0, false, 0);
+      rig.root.position.copy(st.pos);
+      rig.root.rotation.set(0, st.yaw, 0);
+      rig.updateAnimation('idle', 0.016, 0, this.elapsed, 0, st.pos.y);
+      if (rig.root.parent !== this.scene) {
+        this.scene.add(rig.root);
+      }
+    }
+
+    // Activate Marc cleanly at Ocean Beach & Pier
+    const marcState = this.protagonistStates.marc;
+    this.activeCharacter = 'marc';
+    this.playerRig = marc;
+    this.playerVehicle = null;
+    this.playerAircraft = null;
+    this.equippedWeapon = 'fists';
+    this.weaponAttachment.setEquipped('fists');
+    this.weaponAttachment.root.visible = true;
+    marc.weaponMount.add(this.weaponAttachment.root);
+
+    this.playerPos.copy(marcState.pos);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = marcState.yaw;
+    this.playerGrounded = true;
+    this.playerLocomotion = 'idle';
+    this.maxHealth = CHARACTER_SPECS.marc.maxHealth;
+    this.health = marcState.health;
+    this.stamina = marcState.stamina;
+
+    this.camYaw = marcState.camYaw;
+    this.camPitch = marcState.camPitch;
+    this.camera.fov = 62;
+    this.camera.updateProjectionMatrix();
+    this.snapCameraToPlayer();
+
+    this.activeSpeeches.length = 0;
+    this.audio.updateContinuous(false, 0, 0, false, 0, this.elapsed);
+
+    // Smooth fade back in from black into live San Palma Bay
+    this.introPostFadeDuration = 0.65;
+    this.introPostFadePeak = 1.0;
+    this.introFadeOpacity = 1;
+    this.introPostFadeTimer = 0.65;
+    this.showToast('Crew split up: Marc (Beach), Miggy (Eastside), Zach (Uptown) · Press G');
+    this.emitHud();
+  }
+
+  private updateIntroCutscene(dt: number): void {
+    const car = this.introCar;
+    if (!car) {
+      this.finishIntroCutscene();
+      return;
+    }
+
+    this.introElapsed += dt;
+    const t = this.introElapsed;
+    const w = this.world.query;
+
+    const marc = this.characterRigs.marc;
+    const miggy = this.characterRigs.miggy;
+    const zach = this.characterRigs.zach;
+
+    // Expire old speech bubbles during cutscene & keep them anchored to moving heads
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      const s = this.activeSpeeches[i];
+      if (this.elapsed >= s.expiresAt) {
+        this.activeSpeeches.splice(i, 1);
+      } else if (s.speakerId === -101) {
+        s.worldX = this.introMarcSeated ? car.pos.x : marc.root.position.x;
+        s.worldY = (this.introMarcSeated ? car.pos.y : marc.root.position.y) + 1.85;
+        s.worldZ = this.introMarcSeated ? car.pos.z : marc.root.position.z;
+      } else if (s.speakerId === -102) {
+        s.worldX = this.introMiggySeated ? car.pos.x : miggy.root.position.x;
+        s.worldY = (this.introMiggySeated ? car.pos.y : miggy.root.position.y) + 1.85;
+        s.worldZ = this.introMiggySeated ? car.pos.z : miggy.root.position.z;
+      } else if (s.speakerId === -103) {
+        s.worldX = this.introZachSeated ? car.pos.x : zach.root.position.x;
+        s.worldY = (this.introZachSeated ? car.pos.y : zach.root.position.y) + 1.85;
+        s.worldZ = this.introZachSeated ? car.pos.z : zach.root.position.z;
+      }
+    }
+
+    // 1. Update Attackers (approach, fire warning shots off car, take multiple hits -> ragdoll dead)
+    let anyAlive = false;
+    for (let i = 0; i < this.introAttackers.length; i++) {
+      const atk = this.introAttackers[i];
+      atk.weapon.update(dt);
+
+      if (!atk.alive) {
+        if (!atk.deadFrozen) {
+          atk.rig.stepRagdoll(dt, w);
+          atk.pos.copy(atk.rig.ragdollNodes[0].pos);
+          if (atk.rig.ragdollSettleTime > 0.35 || atk.rig.ragdollTotalTime > 2.2) {
+            atk.deadFrozen = true;
+          }
+        }
+        continue;
+      }
+
+      anyAlive = true;
+      if (atk.clutchTimer > 0) atk.clutchTimer = Math.max(0, atk.clutchTimer - dt);
+
+      const dx = atk.targetX - atk.pos.x;
+      const dz = atk.targetZ - atk.pos.z;
+      const distToLine = Math.hypot(dx, dz);
+      const moving = distToLine > 0.35;
+
+      if (moving) {
+        const moveSpd = t < 1.6 ? 2.6 : 4.2;
+        const step = Math.min(distToLine, moveSpd * dt);
+        atk.pos.x += (dx / distToLine) * step;
+        atk.pos.z += (dz / distToLine) * step;
+        atk.pos.y = w.getGroundHeight(atk.pos.x, atk.pos.z);
+        atk.yaw = Math.atan2(car.pos.x - atk.pos.x, car.pos.z - atk.pos.z);
+      } else {
+        atk.yaw = dampAngle(
+          atk.yaw,
+          Math.atan2(car.pos.x - atk.pos.x, car.pos.z - atk.pos.z),
+          10,
+          dt,
+        );
+      }
+
+      atk.rig.root.position.copy(atk.pos);
+      atk.rig.root.rotation.y = atk.yaw;
+      atk.rig.setWeaponPose(
+        WEAPON_SPECS[i % 2 === 1 ? 'rifle' : 'pistol'].holdMode,
+        true,
+        0,
+        false,
+        0,
+      );
+      atk.rig.updateAnimation(
+        moving ? (t < 1.6 ? 'walk' : 'run') : 'idle',
+        dt,
+        moving ? (t < 1.6 ? 2.6 : 4.2) : 0,
+        this.elapsed + i * 0.4,
+        0,
+        atk.pos.y,
+        false,
+        false,
+        atk.clutchTimer > 0,
+      );
+
+      // Attackers fire warning bursts at the SUV hood/roof between 1.8s and 6.2s
+      atk.shootCooldown -= dt;
+      if (t >= 1.8 && t <= 6.2 && atk.shootCooldown <= 0) {
+        atk.shootCooldown = 0.72 + (i % 2) * 0.25;
+        atk.weapon.triggerMuzzleFlash(0.85);
+        atk.rig.triggerRecoil(0.24);
+        atk.weapon.getMuzzleWorldPos(this._muzzlePos);
+        this._hitPos.set(
+          car.pos.x + (Math.random() - 0.5) * 2.2,
+          car.pos.y + 0.85 + Math.random() * 0.45,
+          car.pos.z + (Math.random() - 0.5) * 0.8,
+        );
+        this.tracers.spawn(this._muzzlePos, this._hitPos, 0.95);
+        this.particles.spawnSpark(
+          this._hitPos,
+          this._v2.set((Math.random() - 0.5) * 3, 2.2, 2.5),
+        );
+        this.audio.playGunshot('pistol', 0.5);
+      }
+    }
+
+    // 2. Crew cold gangster dialogue beats during the ambush & firefight
+    if (t >= 1.95 && !this.introShouted) {
+      this.introShouted = true;
+      this.protagonistTalkUntil.marc = this.elapsed + 2.7;
+      this.speakLine(
+        -101,
+        'Marc',
+        "They're coming, SHOOT THOSE ASSHOLES!",
+        'gangster',
+        marc.root.position.x,
+        marc.root.position.y + 1.85,
+        marc.root.position.z,
+        2.7,
+        true,
+        true,
+        'male',
+        'marc',
+      );
+    }
+
+    if (t >= 4.75 && !this.introMiggySpoke) {
+      this.introMiggySpoke = true;
+      this.protagonistTalkUntil.miggy = this.elapsed + 2.55;
+      this.speakLine(
+        -102,
+        'Miggy',
+        "Stay behind the steel—drop every last one of 'em!",
+        'gangster',
+        miggy.root.position.x,
+        miggy.root.position.y + 1.85,
+        miggy.root.position.z,
+        2.55,
+        true,
+        true,
+        'male',
+        'miggy',
+      );
+    }
+
+    if (t >= 7.45 && !this.introZachSpoke) {
+      this.introZachSpoke = true;
+      this.protagonistTalkUntil.zach = this.elapsed + 2.55;
+      this.speakLine(
+        -103,
+        'Zach',
+        "Dead men walking. Keep firing till they don't move.",
+        'gangster',
+        zach.root.position.x,
+        zach.root.position.y + 1.85,
+        zach.root.position.z,
+        2.55,
+        true,
+        true,
+        'male',
+        'zach',
+      );
+    }
+
+    // Helper for any protagonist firing at a chosen living attacker
+    const pickTargetAttacker = (preferredIdx: number) => {
+      const aliveList = this.introAttackers.filter((a) => a.alive);
+      if (aliveList.length === 0) return null;
+      const pref = this.introAttackers[preferredIdx];
+      if (pref && pref.alive) return pref;
+      return aliveList[0];
+    };
+
+    const fireCrewShot = (
+      rig: HumanoidRig,
+      weapon: WeaponRigAttachment,
+      gunType: 'pistol' | 'smg' | 'rifle',
+      targetAtk: (typeof this.introAttackers)[number],
+      dmg: number,
+      vol: number,
+    ) => {
+      weapon.triggerMuzzleFlash(gunType === 'rifle' ? 1.15 : 0.95);
+      rig.triggerRecoil(gunType === 'rifle' ? 0.3 : 0.22);
+      weapon.getMuzzleWorldPos(this._muzzlePos);
+      this._hitPos.set(
+        targetAtk.pos.x + (Math.random() - 0.5) * 0.14,
+        targetAtk.pos.y + 1.18 + (Math.random() - 0.5) * 0.2,
+        targetAtk.pos.z,
+      );
+      this.tracers.spawn(this._muzzlePos, this._hitPos, 1.12);
+      this.audio.playGunshot(gunType, vol);
+      const shotDir = this._v1.subVectors(this._hitPos, this._muzzlePos).normalize();
+      this.particles.spawnBlood(this._hitPos, shotDir, 1.45);
+
+      targetAtk.hp -= dmg;
+      targetAtk.clutchTimer = 0.42;
+      if (targetAtk.hp <= 0 && targetAtk.alive) {
+        targetAtk.alive = false;
+        targetAtk.weapon.root.visible = false;
+        this.particles.spawnBlood(this._hitPos, shotDir, 2.2);
+        targetAtk.rig.startRagdoll(
+          new THREE.Vector3(shotDir.x * 5.2, 2.4, shotDir.z * 5.2),
+          new THREE.Vector3((Math.random() - 0.5) * 6, 3.0, -5),
+        );
+      }
+    };
+
+    // 3. Protagonist Phases: Crouch & Hide -> Firefight -> Board SUV -> Escape
+    this.weaponAttachment.update(dt);
+    this.introMiggyWeapon?.update(dt);
+    this.introZachWeapon?.update(dt);
+
+    if (t < 10.1) {
+      // Phase A & B: Crouching behind the car, then peeking & shooting attackers multiple times till dead
+      const combatReady = t >= 2.85 && anyAlive;
+
+      const targetM = pickTargetAttacker(t < 5.6 ? 1 : 3);
+      const targetMig = pickTargetAttacker(t < 6.8 ? 2 : 0);
+      const targetZ = pickTargetAttacker(t < 6.0 ? 0 : 3);
+
+      const aimAt = (rig: HumanoidRig, tgt: (typeof this.introAttackers)[number] | null) => {
+        if (!tgt) return Math.PI;
+        return Math.atan2(tgt.pos.x - rig.root.position.x, tgt.pos.z - rig.root.position.z);
+      };
+
+      marc.root.rotation.y = dampAngle(
+        marc.root.rotation.y,
+        combatReady ? aimAt(marc, targetM) : t >= 2.1 && t < 2.9 ? Math.PI - 0.45 : Math.PI,
+        12,
+        dt,
+      );
+      miggy.root.rotation.y = dampAngle(
+        miggy.root.rotation.y,
+        combatReady ? aimAt(miggy, targetMig) : Math.PI,
+        12,
+        dt,
+      );
+      zach.root.rotation.y = dampAngle(
+        zach.root.rotation.y,
+        combatReady ? aimAt(zach, targetZ) : Math.PI,
+        12,
+        dt,
+      );
+
+      marc.setWeaponPose('oneHand', combatReady, -0.02, false, 0);
+      miggy.setWeaponPose('twoHand', combatReady, -0.02, false, 0);
+      zach.setWeaponPose('twoHand', combatReady, -0.02, false, 0);
+
+      marc.updateAnimation(
+        'crouch',
+        dt,
+        0,
+        this.elapsed,
+        0,
+        marc.root.position.y,
+        this.elapsed < this.protagonistTalkUntil.marc,
+      );
+      miggy.updateAnimation(
+        'crouch',
+        dt,
+        0,
+        this.elapsed + 0.3,
+        0,
+        miggy.root.position.y,
+        this.elapsed < this.protagonistTalkUntil.miggy,
+      );
+      zach.updateAnimation(
+        'crouch',
+        dt,
+        0,
+        this.elapsed + 0.6,
+        0,
+        zach.root.position.y,
+        this.elapsed < this.protagonistTalkUntil.zach,
+      );
+
+      if (combatReady) {
+        this.introShotMarc -= dt;
+        this.introShotMiggy -= dt;
+        this.introShotZach -= dt;
+
+        // Finish all remaining attackers smoothly before boarding starts around 9.7s
+        const finisherBoost = t > 8.6 ? 55 : 0;
+
+        if (this.introShotMarc <= 0 && targetM) {
+          this.introShotMarc = 0.42;
+          fireCrewShot(marc, this.weaponAttachment, 'pistol', targetM, 30 + finisherBoost, 0.9);
+        }
+        if (this.introShotMiggy <= 0 && targetMig) {
+          this.introShotMiggy = 0.34;
+          if (this.introMiggyWeapon) {
+            fireCrewShot(miggy, this.introMiggyWeapon, 'rifle', targetMig, 28 + finisherBoost, 0.85);
+          }
+        }
+        if (this.introShotZach <= 0 && targetZ) {
+          this.introShotZach = 0.28;
+          if (this.introZachWeapon) {
+            fireCrewShot(zach, this.introZachWeapon, 'smg', targetZ, 24 + finisherBoost, 0.8);
+          }
+        }
+      }
+    } else if (t < 13.0) {
+      // Phase C: All attackers dead — Marc runs to Driver seat, Miggy & Zach go inside Passenger & Rear seats
+      if (!this.introGetInShouted) {
+        this.introGetInShouted = true;
+        this.weaponAttachment.root.visible = false;
+        if (this.introMiggyWeapon) this.introMiggyWeapon.root.visible = false;
+        if (this.introZachWeapon) this.introZachWeapon.root.visible = false;
+        marc.setWeaponPose('none', false, 0, false, 0);
+        miggy.setWeaponPose('none', false, 0, false, 0);
+        zach.setWeaponPose('none', false, 0, false, 0);
+        this.protagonistTalkUntil.marc = this.elapsed + 2.3;
+        this.speakLine(
+          -101,
+          'Marc',
+          "They're finished. Get in the car, let's roll.",
+          'gangster',
+          marc.root.position.x,
+          marc.root.position.y + 1.9,
+          marc.root.position.z,
+          2.3,
+          true,
+          true,
+          'male',
+          'marc',
+        );
+      }
+
+      const driverDoor = car.getExitPosition(1);
+      const passDoor = car.getExitPosition(-1);
+      const rearDoor = car.getExitPosition(-1);
+      rearDoor.x -= Math.sin(car.yaw) * 0.9;
+      rearDoor.z -= Math.cos(car.yaw) * 0.9;
+
+      // Waypoint around front bumper for Marc so he doesn't clip through SUV body
+      const marcTarget =
+        t < 11.15
+          ? new THREE.Vector3(car.pos.x + Math.sin(car.yaw) * 2.95, car.pos.y, car.pos.z + Math.cos(car.yaw) * 2.95)
+          : driverDoor;
+
+      if (!this.introMarcSeated) {
+        const mdx = marcTarget.x - marc.root.position.x;
+        const mdz = marcTarget.z - marc.root.position.z;
+        const md = Math.hypot(mdx, mdz);
+        if (t >= 12.2 || (t >= 11.15 && md < 0.72)) {
+          this.introMarcSeated = true;
+          this.scene.remove(marc.root);
+          car.driverSeat.add(marc.root);
+          marc.root.position.set(0, -0.32, 0);
+          marc.root.rotation.set(0, 0, 0);
+          marc.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+          this.audio.playCarDoor();
+        } else {
+          const step = Math.min(md, 4.9 * dt);
+          if (md > 0.01) {
+            marc.root.position.x += (mdx / md) * step;
+            marc.root.position.z += (mdz / md) * step;
+            marc.root.position.y = w.getGroundHeight(marc.root.position.x, marc.root.position.z);
+            marc.root.rotation.y = dampAngle(marc.root.rotation.y, Math.atan2(mdx, mdz), 14, dt);
+          }
+          marc.updateAnimation('run', dt, 4.9, this.elapsed, 0, marc.root.position.y);
+        }
+      } else {
+        marc.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      }
+
+      if (!this.introMiggySeated) {
+        const mdx = passDoor.x - miggy.root.position.x;
+        const mdz = passDoor.z - miggy.root.position.z;
+        const md = Math.hypot(mdx, mdz);
+        if (t >= 11.8 || md < 0.65) {
+          this.introMiggySeated = true;
+          this.scene.remove(miggy.root);
+          car.passengerSeat.add(miggy.root);
+          miggy.root.position.set(0, -0.32, 0);
+          miggy.root.rotation.set(0, 0, 0);
+          miggy.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+          this.audio.playCarDoor();
+        } else {
+          const step = Math.min(md, 4.4 * dt);
+          miggy.root.position.x += (mdx / md) * step;
+          miggy.root.position.z += (mdz / md) * step;
+          miggy.root.position.y = w.getGroundHeight(miggy.root.position.x, miggy.root.position.z);
+          miggy.root.rotation.y = dampAngle(miggy.root.rotation.y, Math.atan2(mdx, mdz), 14, dt);
+          miggy.updateAnimation('run', dt, 4.4, this.elapsed + 0.2, 0, miggy.root.position.y);
+        }
+      } else {
+        miggy.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      }
+
+      if (!this.introZachSeated) {
+        const zdx = rearDoor.x - zach.root.position.x;
+        const zdz = rearDoor.z - zach.root.position.z;
+        const zd = Math.hypot(zdx, zdz);
+        if (t >= 12.1 || zd < 0.65) {
+          this.introZachSeated = true;
+          this.scene.remove(zach.root);
+          car.rearPassengerSeat.add(zach.root);
+          zach.root.position.set(0, -0.32, 0);
+          zach.root.rotation.set(0, 0, 0);
+          zach.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+          this.audio.playCarDoor();
+        } else {
+          const step = Math.min(zd, 4.6 * dt);
+          zach.root.position.x += (zdx / zd) * step;
+          zach.root.position.z += (zdz / zd) * step;
+          zach.root.position.y = w.getGroundHeight(zach.root.position.x, zach.root.position.z);
+          zach.root.rotation.y = dampAngle(zach.root.rotation.y, Math.atan2(zdx, zdz), 14, dt);
+          zach.updateAnimation('run', dt, 4.6, this.elapsed + 0.4, 0, zach.root.position.y);
+        }
+      } else {
+        zach.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      }
+    } else {
+      // Phase D: Marc drives off with Miggy & Zach inside and they escape down Ocean Ave, then fade out
+      if (!this.introMarcSeated) {
+        this.introMarcSeated = true;
+        this.scene.remove(marc.root);
+        car.driverSeat.add(marc.root);
+        marc.root.position.set(0, -0.32, 0);
+        marc.root.rotation.set(0, 0, 0);
+      }
+      if (!this.introMiggySeated) {
+        this.introMiggySeated = true;
+        this.scene.remove(miggy.root);
+        car.passengerSeat.add(miggy.root);
+        miggy.root.position.set(0, -0.32, 0);
+        miggy.root.rotation.set(0, 0, 0);
+      }
+      if (!this.introZachSeated) {
+        this.introZachSeated = true;
+        this.scene.remove(zach.root);
+        car.rearPassengerSeat.add(zach.root);
+        zach.root.position.set(0, -0.32, 0);
+        zach.root.rotation.set(0, 0, 0);
+      }
+
+      car.driver = 'player';
+      const targetEscapeYaw = Math.atan2(-60 - car.pos.x, 42);
+      const yawErr = normalizeAngle(targetEscapeYaw - car.yaw);
+      const steer = THREE.MathUtils.clamp(yawErr * 1.9, -1, 1);
+
+      car.updatePhysics(
+        dt,
+        { throttle: 1, steer, handbrake: false },
+        w,
+        this.particles,
+        1,
+      );
+      car.setNightLightFactor(this.vehicleLightFactor);
+
+      marc.updateAnimation('drive', dt, 0, this.elapsed, steer, 0);
+      miggy.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      zach.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+
+      if (t < 13.8 && Math.random() < 0.45) {
+        this.particles.spawnSmoke(
+          this._v1.set(car.pos.x - Math.sin(car.yaw) * 1.9, car.pos.y + 0.25, car.pos.z - Math.cos(car.yaw) * 1.9),
+          this._v2.set((Math.random() - 0.5) * 1.2, 0.8, -1.5),
+        );
+      }
+
+      const speedNorm = Math.min(1, car.getSpeed() / car.spec.maxSpeed);
+      this.audio.updateContinuous(
+        true,
+        speedNorm,
+        1,
+        t < 13.7,
+        0,
+        this.elapsed,
+        'none',
+        car.spec.type,
+        w.getGroundSurface(car.pos.x, car.pos.z),
+        false,
+      );
+
+      if (t >= 14.9) {
+        this.introFadeOpacity = THREE.MathUtils.clamp((t - 14.9) / 1.45, 0, 1);
+      }
+      if (t >= 16.4) {
+        this.finishIntroCutscene();
+        return;
+      }
+    }
+
+    // 4. Cinematic Moving Camera Rig
+    const desiredEye = this._v1;
+    const desiredLook = this._v2;
+    if (t < 2.2) {
+      const k = THREE.MathUtils.smoothstep(t, 0, 2.2);
+      desiredEye.set(
+        THREE.MathUtils.lerp(-62.8, -54.8, k),
+        THREE.MathUtils.lerp(1.32, 1.55, k),
+        THREE.MathUtils.lerp(16.0, 15.1, k),
+      );
+      desiredLook.set(-58.8, 1.05, THREE.MathUtils.lerp(6.5, -2.0, k));
+    } else if (t < 4.0) {
+      const k = THREE.MathUtils.smoothstep(t, 2.2, 4.0);
+      desiredEye.set(
+        THREE.MathUtils.lerp(-54.8, -61.8, k),
+        THREE.MathUtils.lerp(1.55, 1.48, k),
+        THREE.MathUtils.lerp(15.1, 14.2, k),
+      );
+      desiredLook.set(-58.6, 1.15, THREE.MathUtils.lerp(4.0, -5.0, k));
+    } else if (t < 10.1) {
+      const k = THREE.MathUtils.clamp((t - 4.0) / 6.1, 0, 1);
+      // Dynamic sweeping dolly arc across the firefight while attackers fall
+      const arcAngle = -0.8 + k * 2.15;
+      const radius = 9.5 + Math.sin(k * Math.PI) * 3.5;
+      const midX = -58.6;
+      const midZ = 4.0;
+      desiredEye.set(
+        midX + Math.sin(arcAngle) * radius,
+        1.85 + Math.sin(k * Math.PI) * 0.75,
+        midZ + Math.cos(arcAngle) * radius,
+      );
+      desiredLook.set(-58.5, 1.0, THREE.MathUtils.lerp(1.5, -3.5, k));
+    } else if (t < 13.0) {
+      const k = THREE.MathUtils.smoothstep(t, 10.1, 13.0);
+      desiredEye.set(
+        THREE.MathUtils.lerp(-52.8, -54.6, k),
+        THREE.MathUtils.lerp(2.25, 1.95, k),
+        THREE.MathUtils.lerp(14.8, 15.8, k),
+      );
+      desiredLook.set(car.pos.x, car.pos.y + 1.05, car.pos.z);
+    } else {
+      const k = THREE.MathUtils.smoothstep(t, 13.0, 16.4);
+      desiredEye.set(
+        THREE.MathUtils.lerp(-54.6, -54.0, k),
+        THREE.MathUtils.lerp(1.95, 2.55, k),
+        THREE.MathUtils.lerp(15.8, 18.5, k),
+      );
+      desiredLook.set(car.pos.x, car.pos.y + 0.9, car.pos.z);
+    }
+
+    const camRate = t < 2.2 ? 6.5 : 4.8;
+    this.camPos.x = THREE.MathUtils.damp(this.camPos.x, desiredEye.x, camRate, dt);
+    this.camPos.y = THREE.MathUtils.damp(this.camPos.y, desiredEye.y, camRate, dt);
+    this.camPos.z = THREE.MathUtils.damp(this.camPos.z, desiredEye.z, camRate, dt);
+    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, desiredLook.x, 7.5, dt);
+    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, desiredLook.y, 7.5, dt);
+    this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, desiredLook.z, 7.5, dt);
+
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    this.playerPos.copy(marc.root.position.x === 0 && this.introMarcSeated ? car.pos : marc.root.position);
+
+    // Keep world atmosphere, water, particles, and tracers alive during the intro
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      false,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.vehicleLightFactor = atmo.vehicleLightFactor;
+    car.setNightLightFactor(this.vehicleLightFactor);
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.particles.update(dt);
+    this.tracers.update(dt);
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+    this.updateInteriorLightsVisibility(this.camTarget.x, this.camTarget.z);
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private update(dt: number): void {
+    this.frameCounter = (this.frameCounter + 1) | 0;
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.toastMessage = null;
+    }
+    if (this.radioBannerTimer > 0) {
+      this.radioBannerTimer = Math.max(0, this.radioBannerTimer - dt);
+    }
+
+    if (this.introActive) {
+      this.updateIntroCutscene(dt);
+      return;
+    }
+
+    if (this.introPostFadeTimer > 0) {
+      this.introPostFadeTimer = Math.max(0, this.introPostFadeTimer - dt);
+      this.introFadeOpacity = THREE.MathUtils.clamp(
+        (this.introPostFadeTimer / Math.max(0.01, this.introPostFadeDuration)) *
+          this.introPostFadePeak,
+        0,
+        1,
+      );
+    } else if (this.introFadeOpacity !== 0) {
+      this.introFadeOpacity = 0;
+    }
+
+    if (this.wasted) {
+      this.wastedTimer += dt;
+      if (this.playerRig.ragdollActive) {
+        this.playerRig.stepRagdoll(dt, this.world.query);
+      }
+      this.world.updateWater(this.elapsed);
+      this.particles.update(dt);
+      this.audio.updateContinuous(false, 0, 0, false, 0, this.elapsed);
+      this.updateCamera(dt);
+      this.updateInteriorLightsVisibility(this.camTarget.x, this.camTarget.z);
+      this.hudEmitTimer += dt;
+      if (this.hudEmitTimer >= Math.max(0.06, this.hudEmitInterval)) {
+        this.hudEmitTimer = 0;
+        this.emitHud();
+      }
+      return;
+    }
+
+    // 1. Update Player (Flying, Driving, On-Foot, Swimming, or Ragdoll) & Inactive Crewmates
+    this.updatePlayer(dt);
+    this.updateInactiveProtagonists(dt);
+
+    // 2. Update All Vehicles & Airplanes
+    this.updateVehicles(dt);
+    this.updateAircraft(dt);
+
+    // 3. Update Vehicle-to-Vehicle & Vehicle-to-Pedestrian/Player Collisions
+    this.updateCollisions(dt);
+
+    // 4. Update Pedestrians (Sidewalk walk, panic sprint, ragdoll, getUp & speech)
+    this.updatePedestrians(dt);
+    this.updateNpcSpeech(dt);
+
+    // 5. Wanted Level Cooling & Police Spawning
+    this.updateWantedSystem(dt);
+
+    // 6. World Water Waves, Day/Night Timecycle, Dynamic Weather, Particles & Audio
+    const inInterior = this.isPlayerInInterior();
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.playerPos,
+      inInterior,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      (msg) => this.showToast(msg),
+      (strength) => this.audio.playThunder(strength),
+    );
+    // Soften fog slightly at high flight altitude so the skyline & bay remain crisp
+    if (this.playerAircraft && this.scene.fog instanceof THREE.FogExp2) {
+      const altFade = THREE.MathUtils.clamp(1 - Math.max(0, this.playerPos.y - 12) / 140, 0.42, 1);
+      this.scene.fog.density *= altFade;
+    }
+    this.lastAtmo = atmo;
+    this.roadGripMultiplier = atmo.roadGripMultiplier;
+    this.vehicleLightFactor = atmo.vehicleLightFactor;
+
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.particles.update(dt);
+    this.weaponAttachment.update(dt);
+    this.tracers.update(dt);
+    this.updateAudio();
+    this.audio.updateWeather(
+      atmo.rainIntensity,
+      inInterior || Boolean(this.playerVehicle) || Boolean(this.playerAircraft),
+    );
+
+    // 7. Follow Camera, Player Headlight & Sun/Moon Shadow Target
+    this.updateCamera(dt);
+    if (this.playerVehicle && !this.playerVehicle.waterlogged && atmo.vehicleLightFactor > 0.15) {
+      const car = this.playerVehicle;
+      const fx = Math.sin(car.yaw);
+      const fz = Math.cos(car.yaw);
+      this.playerHeadlight.position.set(
+        car.pos.x + fx * (car.spec.length * 0.45),
+        car.pos.y + 0.85,
+        car.pos.z + fz * (car.spec.length * 0.45),
+      );
+      this.playerHeadlight.target.position.set(
+        car.pos.x + fx * 18,
+        car.pos.y + 0.1,
+        car.pos.z + fz * 18,
+      );
+      this.playerHeadlight.target.updateMatrixWorld();
+      this.playerHeadlight.intensity = atmo.vehicleLightFactor * 52;
+    } else {
+      this.playerHeadlight.intensity = 0;
+    }
+
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+    this.updateInteriorLightsVisibility(this.playerPos.x, this.playerPos.z);
+
+    // 8. Throttled React HUD Sync (10Hz on Low -> 20Hz on High)
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private updateInactiveProtagonists(dt: number): void {
+    const w = this.world.query;
+    for (let i = 0; i < CHARACTER_ORDER.length; i++) {
+      const id = CHARACTER_ORDER[i];
+      if (id === this.activeCharacter) continue;
+      const st = this.protagonistStates[id];
+      const rig = this.characterRigs[id];
+      const isTalking = this.elapsed < this.protagonistTalkUntil[id];
+      if (st.aircraft) {
+        st.pos.copy(st.aircraft.pos);
+        st.yaw = st.aircraft.yaw;
+        rig.updateAnimation('drive', dt, 0, this.elapsed + i * 0.9, 0, 0, isTalking);
+      } else if (st.vehicle) {
+        st.pos.copy(st.vehicle.pos);
+        st.yaw = st.vehicle.yaw;
+        rig.updateAnimation(
+          'drive',
+          dt,
+          st.vehicle.isMotorcycle ? st.vehicle.getSpeed() : 0,
+          this.elapsed + i * 0.9,
+          0,
+          0,
+          isTalking,
+          false,
+          false,
+          null,
+          this.getVehicleDriveStyle(st.vehicle),
+        );
+      } else {
+        const gh = w.getGroundHeight(st.pos.x, st.pos.z);
+        st.pos.y = gh;
+        rig.root.position.copy(st.pos);
+        rig.root.rotation.set(0, st.yaw, 0);
+        rig.updateAnimation(st.locomotion, dt, 0, this.elapsed + i * 1.3, 0, gh, isTalking);
+      }
+    }
+  }
+
+  private updateVehicleTransition(dt: number): void {
+    const tr = this.vehicleTransition;
+    if (!tr) return;
+
+    const w = this.world.query;
+    const car = tr.vehicle;
+    const driveStyle = this.getVehicleDriveStyle(car);
+    tr.timer += dt;
+    const t = Math.min(1, tr.timer / tr.duration);
+
+    this.weaponAttachment.root.visible = false;
+    this.playerRig.setWeaponPose('none', false, 0, false, 0);
+
+    const seatWorld = this._v1;
+    car.driverSeat.getWorldPosition(seatWorld);
+    seatWorld.y -= 0.32;
+
+    const standPos = car.getDoorStandPosition();
+    standPos.y = Math.max(standPos.y, w.getGroundHeight(standPos.x, standPos.z));
+
+    const exitPos = car.getExitPosition(1);
+    exitPos.y = Math.max(exitPos.y, w.getGroundHeight(exitPos.x, exitPos.z));
+
+    if (tr.phase === 'entering') {
+      if (car.waterlogged) {
+        this.cancelVehicleTransition();
+        const depth = w.getWaterDepth(this.playerPos.x, this.playerPos.z);
+        this.playerLocomotion = depth > 1.05 ? 'treadWater' : 'idle';
+        this.playerGrounded = depth <= 1.05;
+        this.showToast('Vehicle flooded!');
+        this.emitHud();
+        return;
+      }
+
+      if (t < 0.32) {
+        const p = THREE.MathUtils.smoothstep(t, 0, 0.32);
+        this.playerPos.lerpVectors(tr.startPos, standPos, p);
+        const faceDoorYaw = car.yaw - Math.PI * 0.5;
+        this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 18, dt);
+        if (tr.timer >= 0.06 && !tr.doorOpenedPlayed) {
+          tr.doorOpenedPlayed = true;
+          if (!car.isMotorcycle) {
+            car.setDriverDoorAngle(1.06);
+            this.audio.playCarDoorLatch();
+          }
+        }
+        const reach = car.isMotorcycle
+          ? 0
+          : Math.sin(Math.min(1, t / 0.32) * Math.PI) * 0.95;
+        this.playerRig.setDoorReach(reach);
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+        const moveDist = tr.startPos.distanceTo(standPos);
+        const loco: LocomotionState = moveDist > 0.25 && p < 0.88 ? 'walk' : 'idle';
+        this.playerLocomotion = loco;
+        this.playerRig.updateAnimation(
+          loco,
+          dt,
+          loco === 'walk' ? 2.4 : 0,
+          this.elapsed,
+          0,
+          this.playerPos.y,
+        );
+      } else if (t < 0.72) {
+        const p = THREE.MathUtils.smoothstep(t, 0.32, 0.72);
+        this.playerPos.lerpVectors(standPos, seatWorld, p);
+        if (car.isMotorcycle) {
+          this.playerPos.y += Math.sin(p * Math.PI) * 0.24;
+        }
+        this.playerYaw = dampAngle(this.playerYaw, car.yaw, 14, dt);
+        this.playerRig.setDoorReach(
+          car.isMotorcycle ? 0 : Math.max(0, 0.85 * (1 - p * 1.45)),
+        );
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+        const loco: LocomotionState = p < 0.38 ? 'crouch' : 'drive';
+        this.playerLocomotion = loco;
+        this.playerRig.updateAnimation(
+          loco,
+          dt,
+          p < 0.38 ? 1.8 : 0,
+          this.elapsed,
+          car.currentSteer,
+          this.playerPos.y,
+          false,
+          false,
+          false,
+          null,
+          driveStyle,
+        );
+      } else {
+        if (!tr.seatedInCabin) {
+          tr.seatedInCabin = true;
+          this.scene.remove(this.playerRig.root);
+          car.driverSeat.add(this.playerRig.root);
+          this.playerRig.root.position.set(0, -0.32, 0);
+          this.playerRig.root.rotation.set(0, 0, 0);
+          if (!car.isMotorcycle) {
+            car.setDriverDoorAngle(0);
+          } else {
+            this.audio.playBikeKickstand();
+          }
+          if (car.radioStation !== 'off') {
+            this.lastActiveRadioStation = car.radioStation;
+          }
+          this.radioBannerTimer = 3.6;
+          this.audio.setVehicleRadio(car.radioStation, true, false);
+        }
+        this.playerPos.copy(car.pos);
+        this.playerYaw = car.yaw;
+        this.playerLocomotion = 'drive';
+        this.playerRig.setDoorReach(!car.isMotorcycle && t < 0.85 ? 0.68 : 0);
+        this.playerRig.updateAnimation(
+          'drive',
+          dt,
+          0,
+          this.elapsed,
+          car.currentSteer,
+          0,
+          false,
+          false,
+          false,
+          null,
+          driveStyle,
+        );
+        if (t >= 0.86 && !tr.doorClosedPlayed) {
+          tr.doorClosedPlayed = true;
+          if (!car.isMotorcycle) {
+            this.audio.playCarDoor();
+          }
+        }
+        if (t >= 1) {
+          this.playerRig.setDoorReach(0);
+          this.playerVehicle = car;
+          this.playerGrounded = true;
+          this.vehicleTransition = null;
+          this.emitHud();
+        }
+      }
+      return;
+    }
+
+    // Exiting phase
+    if (t < 0.26) {
+      this.playerPos.copy(car.pos);
+      this.playerYaw = car.yaw;
+      this.playerLocomotion = 'drive';
+      this.playerRig.setDoorReach(
+        car.isMotorcycle ? 0 : THREE.MathUtils.smoothstep(t, 0, 0.26) * 0.9,
+      );
+      this.playerRig.updateAnimation(
+        'drive',
+        dt,
+        0,
+        this.elapsed,
+        car.currentSteer,
+        0,
+        false,
+        false,
+        false,
+        null,
+        driveStyle,
+      );
+    } else if (t < 0.68) {
+      if (tr.seatedInCabin) {
+        tr.seatedInCabin = false;
+        car.driverSeat.remove(this.playerRig.root);
+        this.scene.add(this.playerRig.root);
+        tr.startPos.copy(seatWorld);
+        tr.startYaw = car.yaw;
+      }
+      const p = THREE.MathUtils.smoothstep(t, 0.26, 0.68);
+      this.playerPos.lerpVectors(tr.startPos, exitPos, p);
+      if (car.isMotorcycle) {
+        this.playerPos.y += Math.sin(p * Math.PI) * 0.2;
+      }
+      this.playerYaw = dampAngle(this.playerYaw, car.yaw + 0.35, 12, dt);
+      this.playerRig.setDoorReach(
+        car.isMotorcycle ? 0 : Math.max(0, 0.85 - p * 0.9),
+      );
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+      const loco: LocomotionState = p < 0.4 ? 'crouch' : 'walk';
+      this.playerLocomotion = loco;
+      this.playerRig.updateAnimation(
+        loco,
+        dt,
+        2.5,
+        this.elapsed,
+        0,
+        exitPos.y,
+      );
+    } else {
+      if (!car.isMotorcycle) {
+        car.setDriverDoorAngle(0);
+      }
+      this.playerPos.copy(exitPos);
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+      this.playerRig.setDoorReach(!car.isMotorcycle && t < 0.8 ? 0.45 : 0);
+      const depth = w.getWaterDepth(exitPos.x, exitPos.z);
+      const endLoco: LocomotionState = depth > 1.05 ? 'treadWater' : 'idle';
+      this.playerLocomotion = endLoco;
+      this.playerRig.updateAnimation(endLoco, dt, 0, this.elapsed, 0, exitPos.y);
+      if (t >= 0.82 && !tr.doorClosedPlayed) {
+        tr.doorClosedPlayed = true;
+        if (!car.isMotorcycle) {
+          this.audio.playCarDoor();
+        }
+      }
+      if (t >= 1) {
+        this.playerRig.setDoorReach(0);
+        this.playerVel.set(0, 0, 0);
+        this.playerLocomotion = endLoco;
+        this.playerGrounded = depth <= 1.05;
+        this.vehicleTransition = null;
+        this.emitHud();
+      }
+    }
+  }
+
+  private updatePlayer(dt: number): void {
+    const w = this.world.query;
+
+    // Tick weapon cooldowns, hit marker, aim hold, reload & automatic fire (both driving & on foot)
+    if (this.punchCooldown > 0) this.punchCooldown = Math.max(0, this.punchCooldown - dt);
+    if (this.hitMarkerTimer > 0) this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
+    if (this.aimHoldTimer > 0) this.aimHoldTimer = Math.max(0, this.aimHoldTimer - dt);
+    if (this.reloadTimer > 0) {
+      this.reloadTimer -= dt;
+      if (this.reloadTimer <= 0) {
+        this.reloadTimer = 0;
+        const spec = WEAPON_SPECS[this.equippedWeapon];
+        const ammo = this.weaponAmmo[this.equippedWeapon];
+        if (!spec.infiniteAmmo && ammo.reserve > 0) {
+          const needed = spec.clipSize - ammo.clip;
+          const transfer = Math.min(needed, ammo.reserve);
+          ammo.clip += transfer;
+          ammo.reserve -= transfer;
+        }
+      }
+    }
+
+    if (this.vehicleTransition) {
+      this.updateVehicleTransition(dt);
+      return;
+    }
+
+    const eqSpecTick = WEAPON_SPECS[this.equippedWeapon];
+    const autoFireHeld =
+      this.keys['KeyJ'] ||
+      this.virtualFire ||
+      (this.rightMouseAim && this.leftMouseDown);
+    if (
+      eqSpecTick.automatic &&
+      autoFireHeld &&
+      !this.playerAircraft &&
+      this.punchCooldown <= 0 &&
+      this.reloadTimer <= 0 &&
+      this.playerLocomotion !== 'ragdoll' &&
+      this.playerLocomotion !== 'getUp'
+    ) {
+      this.fireEquippedWeapon();
+    }
+
+    // A0. Gym Workout Set (animated reps -> visible abs + stronger punch power)
+    if (
+      this.exerciseTimer > 0 &&
+      this.exerciseKind &&
+      !this.playerVehicle &&
+      !this.playerAircraft
+    ) {
+      this.exerciseTimer -= dt;
+      this.exerciseRepTimer -= dt;
+      if (this.exerciseRepTimer <= 0) {
+        this.exerciseRepTimer = 0.48;
+        this.audio.playGymRep(this.exerciseKind, false);
+        const repFit = Math.min(100, this.characterFitness[this.activeCharacter] + 3);
+        this.characterFitness[this.activeCharacter] = repFit;
+        this.playerRig.setFitnessLevel(repFit);
+      }
+      const gh = w.getGroundHeight(this.playerPos.x, this.playerPos.z);
+      this.playerPos.y = gh;
+      this.playerLocomotion = 'idle';
+      this.weaponAttachment.root.visible = false;
+      this.playerRig.setWeaponPose('none', false, 0, false, 0);
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+      this.playerRig.updateAnimation(
+        'idle',
+        dt,
+        0,
+        this.elapsed,
+        0,
+        gh,
+        false,
+        false,
+        false,
+        this.exerciseKind,
+      );
+
+      if (this.exerciseTimer <= 0) {
+        const prevFit = this.characterFitness[this.activeCharacter];
+        const nextFit = Math.min(100, prevFit + 3);
+        this.characterFitness[this.activeCharacter] = nextFit;
+        this.playerRig.setFitnessLevel(nextFit);
+        this.health = Math.min(this.maxHealth, this.health + 20);
+        this.stamina = 100;
+        this.audio.playGymRep(this.exerciseKind, true);
+        const pwr = this.getPunchPowerMultiplier(this.activeCharacter);
+        this.showToast(
+          nextFit >= 100
+            ? `Max Shredded Abs (100%)! Punch Power ${pwr.toFixed(2)}x`
+            : `Workout Complete! Abs ${nextFit}% · Punch Power ${pwr.toFixed(2)}x`,
+        );
+        this.exerciseKind = null;
+        this.exerciseTimer = 0;
+        this.emitHud();
+      }
+      return;
+    }
+
+    // A-FLY. Piloting Airplane Mode
+    if (this.playerAircraft) {
+      const plane = this.playerAircraft;
+      this.playerPos.copy(plane.pos);
+      this.playerYaw = plane.yaw;
+      this.playerLocomotion = 'fly';
+      this.weaponAttachment.root.visible = false;
+      this.playerRig.setWeaponPose('none', false, 0, false, 0);
+      this.playerRig.updateAnimation(
+        'drive',
+        dt,
+        0,
+        this.elapsed,
+        -plane.roll * 1.4,
+        0,
+      );
+
+      if (plane.waterlogged) {
+        this.showToast('Aircraft ditched in the bay — bailing out!');
+        this.handleInteractVehicle();
+      }
+      return;
+    }
+
+    // A. Driving Mode (with 360-degree Drive-By support)
+    if (this.playerVehicle) {
+      const car = this.playerVehicle;
+      this.playerPos.copy(car.pos);
+      this.playerYaw = car.yaw;
+      this.playerLocomotion = 'drive';
+
+      const isGun = eqSpecTick.category !== 'melee';
+      const driveByActive =
+        isGun && (this.isAdsActive() || this.aimHoldTimer > 0 || this.reloadTimer > 0);
+      if (driveByActive) {
+        this.weaponAttachment.root.visible = true;
+        const localAimYaw = normalizeAngle(this.camYaw - car.yaw);
+        const aimPitch = THREE.MathUtils.clamp(-this.camPitch * 0.72, -0.45, 0.45);
+        this.playerRig.setWeaponPose(
+          eqSpecTick.holdMode,
+          true,
+          aimPitch,
+          this.reloadTimer > 0,
+          localAimYaw,
+        );
+      } else {
+        this.weaponAttachment.root.visible = false;
+        this.playerRig.setWeaponPose('none', false, 0, false, 0);
+      }
+      this.playerRig.updateAnimation(
+        'drive',
+        dt,
+        car.isMotorcycle ? car.getSpeed() : 0,
+        this.elapsed,
+        car.currentSteer,
+        0,
+        false,
+        false,
+        false,
+        null,
+        this.getVehicleDriveStyle(car),
+      );
+
+      // If car drove deep into the bay, force player out to swim!
+      if (car.waterlogged) {
+        this.showToast('Vehicle flooded — bailing out!');
+        this.handleInteractVehicle();
+      }
+      return;
+    }
+
+    // B. Active Ragdoll Mode
+    if (this.playerLocomotion === 'ragdoll') {
+      const { speed, waterHit } = this.playerRig.stepRagdoll(dt, w);
+      const pelvis = this.playerRig.ragdollNodes[0].pos;
+      this.playerPos.copy(pelvis);
+      if (waterHit) {
+        this.particles.spawnSplash(pelvis, 1.3);
+        this.audio.playSplash(0.8);
+      }
+
+      const settled =
+        this.playerRig.ragdollSettleTime > 0.95 ||
+        this.playerRig.ragdollTotalTime > 4.2;
+      if (settled && speed < 2.2) {
+        const recovered = this.playerRig.stopRagdoll();
+        const gh = w.getGroundHeight(recovered.x, recovered.z);
+        const depth = w.getWaterDepth(recovered.x, recovered.z);
+        this.playerPos.set(
+          recovered.x,
+          depth > 1.05 ? w.waterLevel - 0.38 : gh,
+          recovered.z,
+        );
+        this.playerVel.set(0, 0, 0);
+        if (depth > 1.05) {
+          this.playerLocomotion = 'treadWater';
+          this.playerGrounded = false;
+        } else {
+          this.playerLocomotion = 'getUp';
+          this.playerGetUpTimer = 0.42;
+          this.playerGrounded = true;
+        }
+      }
+      return;
+    }
+
+    // C. Getting up recovery pose
+    if (this.playerLocomotion === 'getUp') {
+      this.playerGetUpTimer -= dt;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+      this.playerRig.updateAnimation(
+        'getUp',
+        dt,
+        0,
+        this.elapsed,
+        0,
+        w.getGroundHeight(this.playerPos.x, this.playerPos.z),
+      );
+      if (this.playerGetUpTimer <= 0) {
+        this.playerLocomotion = 'idle';
+      }
+      return;
+    }
+
+    if (this.punchHitDelay >= 0) {
+      this.punchHitDelay -= dt;
+      if (this.punchHitDelay < 0) {
+        this.evaluatePunchHit();
+      }
+    }
+
+    // D. On-Foot & Swimming Locomotion (Keyboard + Mobile Joystick)
+    const kbFwd = (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
+      (this.keys['KeyS'] || this.keys['ArrowDown'] ? 1 : 0);
+    const kbRight = (this.keys['KeyD'] || this.keys['ArrowRight'] ? 1 : 0) -
+      (this.keys['KeyA'] || this.keys['ArrowLeft'] ? 1 : 0);
+    const fwd = THREE.MathUtils.clamp(kbFwd + this.virtualMoveY, -1, 1);
+    const right = THREE.MathUtils.clamp(kbRight + this.virtualMoveX, -1, 1);
+    const sprintHeld = Boolean(
+      this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.virtualSprint,
+    );
+
+    // Camera-relative movement direction
+    const sinC = Math.sin(this.camYaw);
+    const cosC = Math.cos(this.camYaw);
+    // Forward direction from camera to player: (sinC, cosC) when cam sits at -sinC, -cosC
+    let moveX = sinC * fwd - cosC * right;
+    let moveZ = cosC * fwd + sinC * right;
+    const moveMag = Math.hypot(moveX, moveZ);
+    const moving = moveMag > 0.08;
+    const inputStrength = Math.min(1, moveMag);
+    if (moving) {
+      moveX /= moveMag;
+      moveZ /= moveMag;
+    }
+
+    const charSpec = CHARACTER_SPECS[this.activeCharacter];
+    const canSprint = sprintHeld && this.stamina > 2 && moving;
+    if (canSprint) {
+      this.stamina = Math.max(0, this.stamina - (16 / charSpec.staminaScale) * dt);
+    } else {
+      this.stamina = Math.min(100, this.stamina + 20 * dt);
+    }
+
+    const groundY = w.getGroundHeight(this.playerPos.x, this.playerPos.z);
+    const waterDepth = w.getWaterDepth(this.playerPos.x, this.playerPos.z);
+    const isDeepWater = waterDepth > 1.05;
+    const isWading = waterDepth > 0.16 && waterDepth <= 1.05;
+
+    if (isDeepWater) {
+      this.crouched = false;
+      // Swimming physics!
+      const targetSpeed = moving ? (canSprint ? 6.6 : 4.1) * charSpec.speedMultiplier : 0;
+      this.playerVel.x = THREE.MathUtils.damp(
+        this.playerVel.x,
+        moveX * targetSpeed,
+        6,
+        dt,
+      );
+      this.playerVel.z = THREE.MathUtils.damp(
+        this.playerVel.z,
+        moveZ * targetSpeed,
+        6,
+        dt,
+      );
+
+      // Buoyant spring to water surface
+      const targetWaterY = w.waterLevel - 0.36;
+      if (this.playerPos.y < targetWaterY - 0.1 && this.playerVel.y < -4) {
+        this.particles.spawnSplash(this.playerPos, 1.4);
+        this.audio.playSplash(0.9);
+      }
+      this.playerPos.y = THREE.MathUtils.damp(
+        this.playerPos.y,
+        targetWaterY,
+        7,
+        dt,
+      );
+      this.playerVel.y = 0;
+      this.playerGrounded = false;
+
+      if (moving) {
+        const targetYaw = this.firstPerson ? this.camYaw : Math.atan2(moveX, moveZ);
+        this.playerYaw = dampAngle(this.playerYaw, targetYaw, this.firstPerson ? 24 : 9, dt);
+        this.playerLocomotion = canSprint ? 'swimSprint' : 'swim';
+        this.swimStrokeTimer += dt * (canSprint ? 2.6 : 1.7);
+        if (this.swimStrokeTimer >= 1) {
+          this.swimStrokeTimer = 0;
+          this.particles.spawnSplash(
+            this._v1.set(this.playerPos.x, w.waterLevel, this.playerPos.z),
+            0.55,
+          );
+          this.audio.playSplash(0.32);
+        }
+      } else {
+        if (this.firstPerson) {
+          this.playerYaw = dampAngle(this.playerYaw, this.camYaw, 24, dt);
+        }
+        this.playerLocomotion = 'treadWater';
+      }
+    } else {
+      // Land / Wading / Crouch Locomotion
+      const baseSpeed = this.crouched
+        ? (isWading ? 1.85 : 2.35 * Math.max(0.5, inputStrength)) * charSpec.speedMultiplier
+        : (isWading ? 2.5 : canSprint ? 7.8 : 3.7 * Math.max(0.45, inputStrength)) *
+          charSpec.speedMultiplier;
+      const targetSpeed = moving ? baseSpeed : 0;
+      const accelLambda = this.playerGrounded ? 13 : 4;
+      this.playerVel.x = THREE.MathUtils.damp(
+        this.playerVel.x,
+        moveX * targetSpeed,
+        accelLambda,
+        dt,
+      );
+      this.playerVel.z = THREE.MathUtils.damp(
+        this.playerVel.z,
+        moveZ * targetSpeed,
+        accelLambda,
+        dt,
+      );
+
+      if (this.firstPerson) {
+        this.playerYaw = dampAngle(this.playerYaw, this.camYaw, 32, dt);
+      } else if (moving && !(this.isAdsActive() || this.aimHoldTimer > 0)) {
+        const targetYaw = Math.atan2(moveX, moveZ);
+        this.playerYaw = dampAngle(this.playerYaw, targetYaw, 14, dt);
+      } else if (
+        (this.isAdsActive() || this.aimHoldTimer > 0) &&
+        eqSpecTick.category !== 'melee'
+      ) {
+        this.playerYaw = dampAngle(this.playerYaw, this.camYaw, 22, dt);
+      }
+
+      if (!this.playerGrounded) {
+        this.playerVel.y -= 21 * dt;
+      }
+
+      this.playerPos.y += this.playerVel.y * dt;
+
+      const newGroundY = w.getGroundHeight(this.playerPos.x, this.playerPos.z);
+      const isRainWet = Boolean(this.lastAtmo && this.lastAtmo.rainIntensity > 0.18);
+      if (this.playerPos.y <= newGroundY + 0.04 && this.playerVel.y <= 0) {
+        if (!this.playerGrounded) {
+          if (this.playerVel.y < -12) {
+            this.damagePlayer(Math.abs(this.playerVel.y) * 1.4);
+          } else if (this.playerVel.y < -3.2) {
+            const landSurface = w.getGroundSurface(this.playerPos.x, this.playerPos.z);
+            this.audio.playFootstep(landSurface, 0.9, isRainWet);
+          }
+        }
+        this.playerPos.y = newGroundY;
+        this.playerVel.y = 0;
+        this.playerGrounded = true;
+      } else if (this.playerPos.y > newGroundY + 0.16) {
+        this.playerGrounded = false;
+      }
+
+      const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      if (!this.playerGrounded) {
+        this.playerLocomotion = this.playerVel.y > 0 ? 'jump' : 'fall';
+      } else if (this.crouched) {
+        this.playerLocomotion = 'crouch';
+      } else if (horizSpeed < 0.35) {
+        this.playerLocomotion = 'idle';
+      } else if (isWading) {
+        this.playerLocomotion = 'wade';
+      } else if (horizSpeed > 5.0) {
+        this.playerLocomotion = 'run';
+      } else {
+        this.playerLocomotion = 'walk';
+      }
+
+      if (this.playerGrounded && horizSpeed > 0.8) {
+        const animCadence = this.crouched
+          ? Math.max(1.6, horizSpeed * 2.1)
+          : isWading
+            ? Math.max(1.8, horizSpeed * 2.4)
+            : horizSpeed > 5.0
+              ? Math.max(6.5, horizSpeed * 1.85)
+              : Math.max(1.8, horizSpeed * 2.9);
+        const stepsPerSec = animCadence / Math.PI; // 2 steps (left + right) per 2*PI stride cycle
+        this.footstepTimer += dt * stepsPerSec;
+        if (this.footstepTimer >= 1) {
+          this.footstepTimer -= 1;
+          if (isWading) {
+            this.particles.spawnSplash(this.playerPos, 0.4);
+            this.audio.playSplash(0.22);
+          } else {
+            const surface = w.getGroundSurface(this.playerPos.x, this.playerPos.z);
+            const speedNorm = THREE.MathUtils.clamp((horizSpeed - 0.8) / 8.0, 0.15, 1);
+            this.audio.playFootstep(
+              surface,
+              this.crouched ? speedNorm * 0.48 : speedNorm,
+              isRainWet,
+            );
+          }
+        }
+      } else {
+        this.footstepTimer = 0.82;
+      }
+    }
+
+    // Apply horizontal displacement & resolve building/world collisions
+    this.playerPos.x += this.playerVel.x * dt;
+    this.playerPos.z += this.playerVel.z * dt;
+    this.resolveCircleBuildings(this.playerPos, 0.42);
+    this.playerPos.x = THREE.MathUtils.clamp(
+      this.playerPos.x,
+      w.worldMinX + 4,
+      w.worldMaxX - 4,
+    );
+    this.playerPos.z = THREE.MathUtils.clamp(
+      this.playerPos.z,
+      w.worldMinZ + 4,
+      w.worldMaxZ - 4,
+    );
+
+    if (isDeepWater) {
+      this.virtualAim = false;
+    }
+
+    // Sync Weapon Attachment & Upper-Body Pose
+    const canShowWeapon =
+      !isDeepWater && this.equippedWeapon !== 'fists';
+    this.weaponAttachment.root.visible = canShowWeapon;
+    const isActivelyAiming =
+      canShowWeapon &&
+      eqSpecTick.category !== 'melee' &&
+      (this.isAdsActive() || this.aimHoldTimer > 0);
+    this.playerRig.setWeaponPose(
+      canShowWeapon ? eqSpecTick.holdMode : 'none',
+      isActivelyAiming,
+      this.camPitch - 0.14,
+      this.reloadTimer > 0,
+    );
+
+    // Sync Rig
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.playerRig.updateAnimation(
+      this.playerLocomotion,
+      dt,
+      Math.hypot(this.playerVel.x, this.playerVel.z),
+      this.elapsed,
+      0,
+      groundY,
+      this.elapsed < this.protagonistTalkUntil[this.activeCharacter],
+    );
+  }
+
+  private resolveCircleBuildings(pos: THREE.Vector3, radius: number): void {
+    const blds = this.world.query.buildings;
+    for (let i = 0; i < blds.length; i++) {
+      const b = blds[i];
+      if (pos.y > b.height) continue;
+      const nx = THREE.MathUtils.clamp(pos.x, b.minX, b.maxX);
+      const nz = THREE.MathUtils.clamp(pos.z, b.minZ, b.maxZ);
+      const dx = pos.x - nx;
+      const dz = pos.z - nz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < radius * radius) {
+        const d = Math.sqrt(dSq) || 0.001;
+        pos.x += (dx / d) * (radius - d);
+        pos.z += (dz / d) * (radius - d);
+      }
+    }
+  }
+
+  private updateVehicles(dt: number): void {
+    const w = this.world.query;
+
+    for (const [bailCar, rem] of this.bailDoorTimers) {
+      const next = rem - dt;
+      if (next <= 0) {
+        this.bailDoorTimers.delete(bailCar);
+        bailCar.setDriverDoorAngle(0);
+        this.audio.playCarDoor();
+      } else {
+        this.bailDoorTimers.set(bailCar, next);
+      }
+    }
+
+    const vCullSq =
+      this.qualityTier === 'low'
+        ? 145 * 145
+        : this.qualityTier === 'medium'
+          ? 220 * 220
+          : Infinity;
+
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const car = this.vehicles[i];
+      const vDx = car.pos.x - this.playerPos.x;
+      const vDz = car.pos.z - this.playerPos.z;
+      const vDistSq = vDx * vDx + vDz * vDz;
+      const isActiveTransitionCar = Boolean(
+        this.vehicleTransition && this.vehicleTransition.vehicle === car,
+      );
+      const isPlayerCar = car === this.playerVehicle;
+      car.root.visible = isPlayerCar || isActiveTransitionCar || vDistSq < vCullSq;
+
+      car.updateDoorAnimation(dt);
+      const input: VehicleControlInput = {
+        throttle: 0,
+        steer: 0,
+        handbrake: false,
+      };
+
+      if (isActiveTransitionCar) {
+        input.throttle = 0;
+        input.steer = 0;
+        input.handbrake = true;
+      } else if (isPlayerCar) {
+        const kbThrottle =
+          (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
+          (this.keys['KeyS'] || this.keys['ArrowDown'] ? 1 : 0);
+        const kbSteer =
+          (this.keys['KeyA'] || this.keys['ArrowLeft'] ? 1 : 0) -
+          (this.keys['KeyD'] || this.keys['ArrowRight'] ? 1 : 0);
+        input.throttle = THREE.MathUtils.clamp(kbThrottle + this.virtualThrottle, -1, 1);
+        input.steer = THREE.MathUtils.clamp(kbSteer + this.virtualSteer, -1, 1);
+        input.handbrake = Boolean(this.keys['Space'] || this.virtualHandbrake);
+      } else if (car.aiMode === 'traffic' && !car.waterlogged) {
+        this.computeTrafficAI(car, dt, input);
+      } else if (car.aiMode === 'police' && !car.waterlogged) {
+        this.computePoliceAI(car, dt, input);
+      }
+
+      if (car.root.visible) {
+        if (car.spec.type === 'police') {
+          car.setPoliceLights(
+            car.aiMode === 'police' && this.wantedLevel > 0,
+            this.elapsed,
+          );
+        }
+        car.setNightLightFactor(this.vehicleLightFactor);
+      }
+
+      const settledDistantParked =
+        !isPlayerCar &&
+        !isActiveTransitionCar &&
+        car.aiMode === 'parked' &&
+        !car.driver &&
+        !car.waterlogged &&
+        vDistSq > 45 * 45 &&
+        Math.abs(car.suspOffsetY) < 0.005 &&
+        car.vel.lengthSq() < 0.0025 &&
+        ((i + this.frameCounter) & 7) !== 0;
+
+      if (!settledDistantParked) {
+        const { hitStrength, splashed, bumpStrength } = car.updatePhysics(
+          dt,
+          input,
+          w,
+          this.particles,
+          this.roadGripMultiplier,
+        );
+        if (splashed) this.audio.playSplash(1.2);
+        if (hitStrength > 0.45 && (isPlayerCar || vDistSq < 36 * 36)) {
+          this.triggerLoudVehicleNoise(car.pos, 24, 'crash');
+        }
+        if (hitStrength > 0.25 && isPlayerCar) {
+          this.audio.playImpact(hitStrength);
+          if (car.isMotorcycle && hitStrength > 1.25 && !this.wasted) {
+            const seatWorld = this._v1;
+            car.driverSeat.getWorldPosition(seatWorld);
+            car.driverSeat.remove(this.playerRig.root);
+            this.scene.add(this.playerRig.root);
+            this.playerRig.root.position.set(seatWorld.x, seatWorld.y + 0.25, seatWorld.z);
+            this.playerRig.root.rotation.set(0, car.yaw, 0);
+            this.playerPos.copy(this.playerRig.root.position);
+            this.playerYaw = car.yaw;
+            car.driver = null;
+            this.playerVehicle = null;
+            this.radioBannerTimer = 0;
+            this.audio.setVehicleRadio('off', false, false);
+            this.weaponAttachment.root.visible = false;
+            this.playerRig.setWeaponPose('none', false, 0, false, 0);
+            const launchSpeed = Math.max(8, hitStrength * 11);
+            this.playerRig.startRagdoll(
+              new THREE.Vector3(
+                Math.sin(car.yaw) * launchSpeed + (Math.random() - 0.5) * 3,
+                Math.min(7.5, 3.2 + hitStrength * 1.4),
+                Math.cos(car.yaw) * launchSpeed + (Math.random() - 0.5) * 3,
+              ),
+              new THREE.Vector3((Math.random() - 0.5) * 10, 6, (Math.random() - 0.5) * 10),
+            );
+            this.playerLocomotion = 'ragdoll';
+            this.damagePlayer(Math.min(35, hitStrength * 14));
+            this.showToast(`Thrown off ${car.spec.label}!`);
+          }
+        }
+        if (bumpStrength > 0.08 && isPlayerCar) {
+          this.audio.playSuspensionBump(bumpStrength);
+        }
+      }
+
+      if (car.isMotorcycle && car.npcDriverRig && car.root.visible && car.driver === 'npc') {
+        car.npcDriverRig.updateAnimation(
+          'drive',
+          dt,
+          car.getSpeed(),
+          this.elapsed + car.id,
+          car.currentSteer,
+          0,
+          false,
+          false,
+          false,
+          null,
+          this.getVehicleDriveStyle(car),
+        );
+      }
+
+      // Riding Police Officer inside Police Cars points gun at player & fires when wanted!
+      if (car.npcPassengerRig && car.driver === 'police' && !car.waterlogged) {
+        const passRig = car.npcPassengerRig;
+        const gunAttach = this.policeCarWeapons.get(car.id) ?? null;
+        if (gunAttach) gunAttach.update(dt);
+
+        const seatPos = this._v1.set(
+          car.pos.x - Math.cos(car.yaw) * 0.42,
+          car.pos.y + 1.15,
+          car.pos.z + Math.sin(car.yaw) * 0.42,
+        );
+        const dx = this.playerPos.x - seatPos.x;
+        const dz = this.playerPos.z - seatPos.z;
+        const dist = Math.hypot(dx, dz);
+
+        const shouldPointGun =
+          !this.wasted &&
+          dist < 56 &&
+          (this.wantedLevel > 0 || (this.isAdsActive() && dist < 24));
+
+        if (shouldPointGun) {
+          const targetWorldYaw = Math.atan2(dx, dz);
+          const localAimYaw = normalizeAngle(targetWorldYaw - car.yaw);
+          const targetY = this.playerVehicle
+            ? this.playerVehicle.pos.y + 0.95
+            : this.playerPos.y + 1.25;
+          const aimPitch = THREE.MathUtils.clamp(
+            -Math.atan2(targetY - seatPos.y, Math.max(1, dist)),
+            -0.45,
+            0.45,
+          );
+          passRig.setWeaponPose('oneHand', true, aimPitch, false, localAimYaw);
+          passRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, false);
+
+          if (this.wantedLevel > 0 && dist < 44) {
+            const curCd = (this.policeCarFireTimers.get(car.id) ?? 0.8) - dt;
+            if (curCd <= 0) {
+              this.policeCarFireTimers.set(
+                car.id,
+                Math.max(0.55, 1.18 - this.wantedLevel * 0.11) + Math.random() * 0.38,
+              );
+              passRig.triggerRecoil(0.26);
+              if (gunAttach) {
+                gunAttach.triggerMuzzleFlash(0.95);
+                gunAttach.getMuzzleWorldPos(this._muzzlePos);
+              } else {
+                this._muzzlePos.copy(seatPos);
+              }
+              this._v2.set(this.playerPos.x, targetY, this.playerPos.z);
+              this.firePoliceShot(this._muzzlePos, this._v2, 'pistol', 0.105, 7);
+            } else {
+              this.policeCarFireTimers.set(car.id, curCd);
+            }
+          }
+        } else {
+          passRig.setWeaponPose('oneHand', false, 0, false, 0);
+          passRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, false);
+        }
+      }
+    }
+
+    // Periodic scan for loud vehicles (drifting/screeching, motorcycles/sports revving, high-speed flybys)
+    this.vehicleNoiseScanTimer -= dt;
+    if (this.vehicleNoiseScanTimer <= 0) {
+      this.vehicleNoiseScanTimer = 0.2;
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const car = this.vehicles[i];
+        if (!car.root.visible || car.waterlogged) continue;
+        const speed = car.getSpeed();
+        const isPlayerRevving =
+          car === this.playerVehicle &&
+          (Math.abs(this.keys['KeyW'] ? 1 : 0) > 0 || Math.abs(this.virtualThrottle) > 0.65) &&
+          (car.isMotorcycle || car.spec.type === 'sports' || car.spec.type === 'muscle');
+        if (car.isDrifting) {
+          this.triggerLoudVehicleNoise(car.pos, 21, 'drift');
+        } else if ((car.isMotorcycle && (speed > 14 || isPlayerRevving)) || speed > 18.5 || isPlayerRevving) {
+          this.triggerLoudVehicleNoise(car.pos, car.isMotorcycle ? 18 : 16.5, 'engine');
+        }
+      }
+    }
+  }
+
+  private updateAircraft(dt: number): void {
+    const w = this.world.query;
+    for (let i = 0; i < this.airplanes.length; i++) {
+      const plane = this.airplanes[i];
+      const input: AircraftControlInput = {
+        throttle: 0,
+        steerYaw: 0,
+        pitchInput: 0,
+        brake: false,
+      };
+      if (plane === this.playerAircraft) {
+        const kbThrottle =
+          (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
+          (this.keys['KeyS'] || this.keys['ArrowDown'] ? 1 : 0);
+        const kbYaw =
+          (this.keys['KeyA'] || this.keys['ArrowLeft'] ? 1 : 0) -
+          (this.keys['KeyD'] || this.keys['ArrowRight'] ? 1 : 0);
+        const kbPitch =
+          (this.keys['Space'] ? 1 : 0) -
+          (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.keys['KeyE'] ? 1 : 0);
+        input.throttle = THREE.MathUtils.clamp(kbThrottle + this.virtualThrottle, -1, 1);
+        input.steerYaw = THREE.MathUtils.clamp(kbYaw + this.virtualSteer, -1, 1);
+        input.pitchInput = THREE.MathUtils.clamp(kbPitch + this.virtualFlightPitch, -1, 1);
+        input.brake = Boolean(this.virtualHandbrake);
+      }
+      plane.setNightLightFactor(this.vehicleLightFactor);
+      const { hitStrength, splashed } = plane.updatePhysics(dt, input, w, this.particles);
+      if (splashed) this.audio.playSplash(1.6);
+      if (hitStrength > 0.25 && plane === this.playerAircraft) {
+        this.audio.playImpact(hitStrength);
+      }
+    }
+  }
+
+  private computeTrafficAI(
+    car: Vehicle,
+    dt: number,
+    out: VehicleControlInput,
+  ): void {
+    car.aiTurnCooldown = Math.max(0, car.aiTurnCooldown - dt);
+    const w = this.world.query;
+
+    // Reverse / wrap around at expanded city boundaries & keep ground AI off the airport runways
+    const inAirportRestricted =
+      car.pos.x >= w.airportBounds.minX - 6 && car.pos.z >= w.airportBounds.minZ - 4;
+    if (
+      car.pos.x < -75 ||
+      car.pos.x > 306 ||
+      car.pos.z < -246 ||
+      car.pos.z > 246 ||
+      inAirportRestricted
+    ) {
+      car.aiDir = car.aiDir === 1 ? -1 : 1;
+      car.yaw += Math.PI;
+      car.vel.multiplyScalar(0.3);
+      car.aiTurnCooldown = 2.0;
+    }
+
+    // Check intersections to occasionally turn (avoid turning onto stubs into the airport)
+    if (car.aiTurnCooldown <= 0) {
+      const nearX = this.nearestCoord(car.pos.x, w.roadCoordsX);
+      const nearZ = this.nearestCoord(car.pos.z, w.roadCoordsZ);
+      if (Math.abs(car.pos.x - nearX) < 3.6 && Math.abs(car.pos.z - nearZ) < 3.6) {
+        const nearAirportEdge = nearX > 180 || nearZ > 60;
+        if (Math.random() < (nearAirportEdge ? 0.2 : 0.42)) {
+          car.aiAxis = car.aiAxis === 'z' ? 'x' : 'z';
+          car.aiDir = Math.random() > 0.5 ? 1 : -1;
+        }
+        car.aiTurnCooldown = 3.2;
+      }
+    }
+
+    // Target lane center
+    const laneOffset = car.aiDir === 1 ? 3.2 : -3.2;
+    let targetYaw = 0;
+    let laneError = 0;
+    if (car.aiAxis === 'z') {
+      const roadX = this.nearestCoord(car.pos.x, w.roadCoordsX) + laneOffset;
+      targetYaw = car.aiDir === 1 ? 0 : Math.PI;
+      laneError = (roadX - car.pos.x) * (car.aiDir === 1 ? 1 : -1);
+    } else {
+      const roadZ = this.nearestCoord(car.pos.z, w.roadCoordsZ) - laneOffset;
+      targetYaw = car.aiDir === 1 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      laneError = (car.pos.z - roadZ) * (car.aiDir === 1 ? 1 : -1);
+    }
+
+    const desiredYaw = targetYaw + THREE.MathUtils.clamp(laneError * 0.08, -0.45, 0.45);
+    const yawDiff = normalizeAngle(desiredYaw - car.yaw);
+    out.steer = THREE.MathUtils.clamp(yawDiff * 1.8, -1, 1);
+
+    // Obstacle check ahead (other cars or player)
+    const fx = Math.sin(car.yaw);
+    const fz = Math.cos(car.yaw);
+    let blocked = false;
+    for (let j = 0; j < this.vehicles.length; j++) {
+      const other = this.vehicles[j];
+      if (other === car) continue;
+      const dx = other.pos.x - car.pos.x;
+      const dz = other.pos.z - car.pos.z;
+      const fwdDot = dx * fx + dz * fz;
+      const sideDot = Math.abs(dx * fz - dz * fx);
+      if (fwdDot > 0 && fwdDot < 13 && sideDot < 2.6) {
+        blocked = true;
+        break;
+      }
+    }
+    const pDx = this.playerPos.x - car.pos.x;
+    const pDz = this.playerPos.z - car.pos.z;
+    const pFwd = pDx * fx + pDz * fz;
+    const pSide = Math.abs(pDx * fz - pDz * fx);
+    if (!this.playerVehicle && pFwd > 0 && pFwd < 9 && pSide < 2.1) {
+      blocked = true;
+    }
+
+    const speed = car.getForwardSpeed();
+    if (blocked) {
+      out.throttle = speed > 1 ? -0.8 : 0;
+      out.handbrake = speed > 4;
+    } else {
+      out.throttle = speed < car.aiTargetSpeed ? 0.58 : 0;
+    }
+  }
+
+  private computePoliceAI(
+    car: Vehicle,
+    _dt: number,
+    out: VehicleControlInput,
+  ): void {
+    if (this.wantedLevel <= 0) {
+      car.aiMode = 'traffic';
+      return;
+    }
+    const dx = this.playerPos.x - car.pos.x;
+    const dz = this.playerPos.z - car.pos.z;
+    const dist = Math.hypot(dx, dz);
+    const targetYaw = Math.atan2(dx, dz);
+    const yawDiff = normalizeAngle(targetYaw - car.yaw);
+    out.steer = THREE.MathUtils.clamp(yawDiff * 2.1, -1, 1);
+
+    const fwdSpeed = car.getForwardSpeed();
+    if (Math.abs(yawDiff) > 1.7 && fwdSpeed > 6) {
+      out.handbrake = true;
+      out.throttle = -0.3;
+    } else if (dist > 7) {
+      out.throttle = fwdSpeed < 27 ? 0.85 : 0.2;
+    } else {
+      out.throttle = 0.25;
+    }
+  }
+
+  private updateCollisions(dt: number): void {
+    // 1. Vehicle-to-Vehicle collisions
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const a = this.vehicles[i];
+      for (let j = i + 1; j < this.vehicles.length; j++) {
+        const b = this.vehicles[j];
+        const dx = b.pos.x - a.pos.x;
+        const dz = b.pos.z - a.pos.z;
+        const minDist =
+          a.isMotorcycle || b.isMotorcycle
+            ? (a.spec.width + b.spec.width) * 0.58 + 0.32
+            : (a.spec.length + b.spec.length) * 0.36;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minDist * minDist && dSq > 0.0001) {
+          const d = Math.sqrt(dSq);
+          const nx = dx / d;
+          const nz = dz / d;
+          const overlap = minDist - d;
+          a.pos.x -= nx * overlap * 0.5;
+          a.pos.z -= nz * overlap * 0.5;
+          b.pos.x += nx * overlap * 0.5;
+          b.pos.z += nz * overlap * 0.5;
+
+          const rvx = b.vel.x - a.vel.x;
+          const rvz = b.vel.z - a.vel.z;
+          const vn = rvx * nx + rvz * nz;
+          if (vn < 0) {
+            const jImp = -(1 + 0.45) * vn * 0.5;
+            a.vel.x -= jImp * nx;
+            a.vel.z -= jImp * nz;
+            b.vel.x += jImp * nx;
+            b.vel.z += jImp * nz;
+            if (Math.abs(vn) > 6 && (a === this.playerVehicle || b === this.playerVehicle)) {
+              this.audio.playImpact(Math.min(1, Math.abs(vn) / 18));
+              this.triggerLoudVehicleNoise(a.pos, 24, 'crash');
+              this.particles.spawnSpark(
+                this._v1.set((a.pos.x + b.pos.x) * 0.5, a.pos.y + 0.6, (a.pos.z + b.pos.z) * 0.5),
+                this._v2.set(nx * 3, 3, nz * 3),
+              );
+              if (b.aiMode === 'police' || a.aiMode === 'police') {
+                this.addWanted(2);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Vehicles hitting Pedestrians (launches pedestrian into realistic Ragdoll!)
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const car = this.vehicles[i];
+      const carSpeed = car.getSpeed();
+      if (carSpeed < 3.2) continue;
+
+      for (let j = 0; j < this.pedestrians.length; j++) {
+        const ped = this.pedestrians[j];
+        if (ped.hitCooldown > 0 || ped.state === 'ragdoll') continue;
+        const dx = ped.pos.x - car.pos.x;
+        const dz = ped.pos.z - car.pos.z;
+        const hitR = car.spec.width * 0.62 + 0.45;
+        if (dx * dx + dz * dz < hitR * hitR && Math.abs(ped.pos.y - car.pos.y) < 1.8) {
+          ped.hitCooldown = 1.2;
+          ped.state = 'ragdoll';
+          ped.panicTimer = 10;
+
+          const invD = 1 / (Math.hypot(dx, dz) || 1);
+          ped.rig.startRagdoll(
+            this._v1.set(
+              car.vel.x * 0.95 + dx * invD * 4.5,
+              Math.min(7.5, 2.5 + carSpeed * 0.28),
+              car.vel.z * 0.95 + dz * invD * 4.5,
+            ),
+            this._v2.set((Math.random() - 0.5) * 12, 6, (Math.random() - 0.5) * 12),
+          );
+          this.speakFromPedestrian(
+            ped,
+            ped.isPolice ? 'police' : 'hurt',
+            ped.isPolice ? 'police' : 'panicked',
+            true,
+            Boolean(ped.isPolice),
+          );
+
+          if (car === this.playerVehicle) {
+            ped.hp = Math.max(0, ped.hp - Math.round(carSpeed * 6));
+            if (ped.isPolice && ped.hp <= 0) {
+              ped.alive = false;
+              ped.respawnTimer = 14;
+            }
+            this.audio.playImpact(Math.min(1, carSpeed / 16));
+            this.cash += ped.isPolice ? 150 : 75;
+            this.addWanted(ped.isPolice ? 2 : 1);
+          }
+        }
+      }
+
+      // 3. AI Vehicle hitting Player on foot
+      if (
+        !this.playerVehicle &&
+        car !== this.playerVehicle &&
+        this.playerLocomotion !== 'ragdoll'
+      ) {
+        const dx = this.playerPos.x - car.pos.x;
+        const dz = this.playerPos.z - car.pos.z;
+        const hitR = car.spec.width * 0.58 + 0.42;
+        if (dx * dx + dz * dz < hitR * hitR && Math.abs(this.playerPos.y - car.pos.y) < 1.7) {
+          this.playerRig.startRagdoll(
+            this._v1.set(
+              car.vel.x * 1.05 + dx * 2,
+              Math.min(6.5, 2.2 + carSpeed * 0.25),
+              car.vel.z * 1.05 + dz * 2,
+            ),
+            this._v2.set(6, 4, -6),
+          );
+          this.playerLocomotion = 'ragdoll';
+          this.audio.playImpact(Math.min(1, carSpeed / 16));
+          this.damagePlayer(Math.min(28, carSpeed * 1.6));
+          void dt;
+        }
+      }
+    }
+  }
+
+  private damagePlayer(amount: number): void {
+    if (this.wasted) return;
+    const resisted = amount * CHARACTER_SPECS[this.activeCharacter].damageResistance;
+    this.health = Math.max(0, this.health - resisted);
+    if (this.health <= 0) {
+      this.wasted = true;
+      this.wastedTimer = 0;
+      this.radioBannerTimer = 0;
+      this.audio.setVehicleRadio('off', false, false);
+      if (!this.playerRig.ragdollActive && !this.playerVehicle && !this.playerAircraft) {
+        this.playerRig.startRagdoll(this._v1.set(0, 2, 0), this._v2.set(3, 1, 2));
+      }
+      this.playerLocomotion = 'ragdoll';
+    }
+  }
+
+  private updatePedestrians(dt: number): void {
+    const w = this.world.query;
+    const isRaining =
+      this.lastAtmo?.weather === 'rain' || this.lastAtmo?.weather === 'storm';
+    const pedCullDist =
+      this.qualityTier === 'low' ? 88 : this.qualityTier === 'medium' ? 125 : 190;
+    const pedCullSq = pedCullDist * pedCullDist;
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (p.hitCooldown > 0) p.hitCooldown -= dt;
+      if (p.talkCooldown > 0) p.talkCooldown -= dt;
+      if (p.talkPauseTimer > 0) p.talkPauseTimer -= dt;
+      if ((p.loudNoiseCooldown ?? 0) > 0) p.loudNoiseCooldown = (p.loudNoiseCooldown ?? 0) - dt;
+      if ((p.startleTimer ?? 0) > 0) p.startleTimer = Math.max(0, (p.startleTimer ?? 0) - dt);
+      if ((p.angryAtPlayerTimer ?? 0) > 0) {
+        p.angryAtPlayerTimer = Math.max(0, (p.angryAtPlayerTimer ?? 0) - dt);
+      }
+      if (
+        this.elapsed >= p.isActivelySpeakingUntil &&
+        p.convoPartnerId === null &&
+        (p.angryAtPlayerTimer ?? 0) <= 0
+      ) {
+        p.talkEmotion = 'calm';
+      }
+
+      if (p.weaponAttachment) {
+        p.weaponAttachment.update(dt);
+      }
+      if (p.fireCooldown !== undefined && p.fireCooldown > 0) {
+        p.fireCooldown -= dt;
+      }
+
+      const pDx = p.pos.x - this.playerPos.x;
+      const pDz = p.pos.z - this.playerPos.z;
+      const pDistSq = pDx * pDx + pDz * pDz;
+      const farAmbientPed =
+        pDistSq > pedCullSq &&
+        !p.isPolice &&
+        !p.isRobber &&
+        p.alive &&
+        p.state !== 'ragdoll' &&
+        p.state !== 'getUp' &&
+        p.convoPartnerId === null &&
+        p.panicTimer <= 0 &&
+        (p.heartShotTimer ?? 0) <= 0;
+
+      const useUmbrella = Boolean(
+        isRaining &&
+          p.hasUmbrella &&
+          p.alive &&
+          p.state !== 'ragdoll' &&
+          p.state !== 'getUp' &&
+          !p.isPolice &&
+          !p.isRobber &&
+          !p.stationary &&
+          p.panicTimer <= 0 &&
+          (p.startleTimer ?? 0) <= 0 &&
+          !this.isPointIndoors(p.pos.x, p.pos.z),
+      );
+      p.rig.setUmbrella(useUmbrella, p.id);
+      p.rig.setTalkEmotion(p.talkEmotion ?? 'calm');
+
+      if (farAmbientPed) {
+        p.rig.root.visible = false;
+        if (((i + this.frameCounter) & 3) !== 0) {
+          continue;
+        }
+      } else if (p.stationary && pDistSq > 55 * 55 && p.panicTimer <= 0 && p.alive && p.state !== 'ragdoll') {
+        p.rig.root.visible = false;
+        continue;
+      } else {
+        p.rig.root.visible = true;
+      }
+
+      const stepDt = farAmbientPed ? dt * 4 : dt;
+
+      if (p.state === 'ragdoll') {
+        if (!p.alive) {
+          if (!p.deadRagdollFrozen) {
+            const { waterHit } = p.rig.stepRagdoll(dt, w);
+            p.pos.copy(p.rig.ragdollNodes[0].pos);
+            if (waterHit) this.particles.spawnSplash(p.pos, 0.9);
+            if (p.rig.ragdollSettleTime > 0.35 || p.rig.ragdollTotalTime > 2.4) {
+              p.deadRagdollFrozen = true;
+            }
+          }
+          p.respawnTimer = (p.respawnTimer ?? 22) - dt;
+          if (p.respawnTimer <= 0 && p.isPolice) {
+            const dFromPlayer = Math.hypot(p.pos.x - this.playerPos.x, p.pos.z - this.playerPos.z);
+            if (dFromPlayer > 30) {
+              p.alive = true;
+              p.deadRagdollFrozen = false;
+              p.hp = p.maxHp;
+              p.rig.stopRagdoll();
+              const angle = Math.random() * Math.PI * 2;
+              const rx = THREE.MathUtils.clamp(
+                this.playerPos.x + Math.cos(angle) * 58,
+                w.beachLineX + 18,
+                w.worldMaxX - 12,
+              );
+              const rz = THREE.MathUtils.clamp(
+                this.playerPos.z + Math.sin(angle) * 58,
+                w.worldMinZ + 12,
+                w.worldMaxZ - 12,
+              );
+              p.pos.set(rx, w.getGroundHeight(rx, rz), rz);
+              p.state = 'walk';
+              p.rig.root.position.copy(p.pos);
+            }
+          }
+          continue;
+        }
+
+        const { speed, waterHit } = p.rig.stepRagdoll(dt, w);
+        p.pos.copy(p.rig.ragdollNodes[0].pos);
+        if (waterHit) this.particles.spawnSplash(p.pos, 0.9);
+
+        if (
+          (p.rig.ragdollSettleTime > 1.1 || p.rig.ragdollTotalTime > 4.2) &&
+          speed < 1.8
+        ) {
+          const recovered = p.rig.stopRagdoll();
+          const gh = w.getGroundHeight(recovered.x, recovered.z);
+          p.pos.set(recovered.x, gh, recovered.z);
+          p.state = 'getUp';
+          p.getUpTimer = 0.45;
+          if (p.talkCooldown <= 0) {
+            this.speakFromPedestrian(
+              p,
+              p.isPolice ? 'police' : 'recover',
+              p.isPolice ? 'police' : 'angry',
+              false,
+              Boolean(p.isPolice),
+            );
+          }
+        }
+        continue;
+      }
+
+      // Heart-Shot Agony State: clutches chest in pain & bleeds continuously until death
+      if (p.alive && (p.heartShotTimer ?? 0) > 0) {
+        p.heartShotTimer = (p.heartShotTimer ?? 0) - dt;
+        p.bloodDripTimer = (p.bloodDripTimer ?? 0) - dt;
+        p.hp = Math.max(0, p.hp - 36 * dt);
+        const stumbleSpeed = 0.42;
+        const bx = p.pos.x - Math.sin(p.yaw) * stumbleSpeed * dt;
+        const bz = p.pos.z - Math.cos(p.yaw) * stumbleSpeed * dt;
+        if (w.getWaterDepth(bx, bz) <= 0.35 && Math.abs(bx) <= 205 && Math.abs(bz) <= 205) {
+          p.pos.x = bx;
+          p.pos.z = bz;
+        }
+        this.resolveCircleBuildings(p.pos, 0.38);
+        const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+        p.pos.y = gh;
+        if ((p.bloodDripTimer ?? 0) <= 0) {
+          p.bloodDripTimer = 0.18;
+          this.particles.spawnBlood(
+            this._v1.set(
+              p.pos.x + Math.sin(p.yaw) * 0.12,
+              p.pos.y + 1.24,
+              p.pos.z + Math.cos(p.yaw) * 0.12,
+            ),
+            this._v2.set(Math.sin(p.yaw) * 0.5, 0.15, Math.cos(p.yaw) * 0.5),
+            0.75,
+          );
+        }
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        p.rig.updateAnimation(
+          'idle',
+          dt,
+          0,
+          this.elapsed + p.id,
+          0,
+          gh,
+          true,
+          false,
+          true,
+        );
+        if ((p.heartShotTimer ?? 0) <= 0 || p.hp <= 0) {
+          p.heartShotTimer = 0;
+          p.hp = 0;
+          p.alive = false;
+          p.deadRagdollFrozen = false;
+          p.respawnTimer = 22;
+          p.isActivelySpeakingUntil = 0;
+          p.state = 'ragdoll';
+          p.rig.startRagdoll(
+            this._v1.set(-Math.sin(p.yaw) * 1.1, 0.4, -Math.cos(p.yaw) * 1.1),
+            this._v2.set(2.4, 0.5, -1.6),
+          );
+        }
+        continue;
+      }
+
+      if (p.state === 'getUp') {
+        p.getUpTimer -= dt;
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        p.rig.updateAnimation(
+          'getUp',
+          dt,
+          0,
+          this.elapsed + p.id,
+          0,
+          p.pos.y,
+          this.elapsed < p.isActivelySpeakingUntil,
+        );
+        if (p.getUpTimer <= 0) {
+          p.state = 'run';
+          p.panicTimer = 6;
+        }
+        continue;
+      }
+
+      // Walking SPPD Police Officer AI: patrols calmly until crime/wanted, then sprints & shoots!
+      if (p.isPolice && p.alive) {
+        const dxToPlayer = this.playerPos.x - p.pos.x;
+        const dzToPlayer = this.playerPos.z - p.pos.z;
+        const distToPlayer = Math.hypot(dxToPlayer, dzToPlayer);
+
+        // Aiming a firearm directly at a nearby officer triggers a crime response
+        if (
+          this.wantedLevel === 0 &&
+          !this.wasted &&
+          this.isAdsActive() &&
+          distToPlayer < 16
+        ) {
+          const aimDx = Math.sin(this.camYaw);
+          const aimDz = Math.cos(this.camYaw);
+          const dot =
+            ((-dxToPlayer / Math.max(0.1, distToPlayer)) * aimDx +
+              (-dzToPlayer / Math.max(0.1, distToPlayer)) * aimDz);
+          if (dot > 0.85) {
+            this.addWanted(1);
+            this.speakFromPedestrian(p, 'police', 'police', true, true);
+          }
+        }
+
+        const desiredGun: WeaponId = this.wantedLevel >= 3 ? 'rifle' : 'pistol';
+        if (p.equippedGun !== desiredGun && p.weaponAttachment) {
+          p.equippedGun = desiredGun;
+          p.weaponAttachment.setEquipped(desiredGun);
+        }
+        const gunHold = WEAPON_SPECS[p.equippedGun ?? 'pistol'].holdMode;
+
+        if (this.wantedLevel > 0 && !this.wasted && distToPlayer < 82) {
+          p.talkPauseTimer = 0;
+          if (p.convoPartnerId !== null) {
+            this.clearPedConversation(p.id);
+          }
+          p.targetYaw = Math.atan2(dxToPlayer, dzToPlayer);
+          p.yaw = dampAngle(p.yaw, p.targetYaw, 11, dt);
+
+          const copSpeed = distToPlayer > 14 ? 5.9 : distToPlayer > 8.5 ? 2.5 : 0;
+          const cfx = Math.sin(p.yaw);
+          const cfz = Math.cos(p.yaw);
+          if (copSpeed > 0.1) {
+            const nx = p.pos.x + cfx * copSpeed * dt;
+            const nz = p.pos.z + cfz * copSpeed * dt;
+            if (w.getWaterDepth(nx, nz) <= 0.35 && Math.abs(nx) <= 205 && Math.abs(nz) <= 205) {
+              p.pos.x = nx;
+              p.pos.z = nz;
+            }
+          }
+          this.resolveCircleBuildings(p.pos, 0.38);
+          const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+          p.pos.y = gh;
+          p.state = copSpeed > 4.5 ? 'run' : copSpeed > 0.5 ? 'walk' : 'idle';
+
+          const targetY = this.playerVehicle
+            ? this.playerVehicle.pos.y + 0.95
+            : this.playerPos.y + 1.25;
+          const aimPitch = THREE.MathUtils.clamp(
+            -Math.atan2(targetY - (p.pos.y + 1.4), Math.max(1, distToPlayer)),
+            -0.48,
+            0.48,
+          );
+          const aimingNow = distToPlayer < 46;
+          p.rig.setWeaponPose(gunHold, aimingNow, aimPitch, false, 0);
+
+          if (p.talkCooldown <= 0 && distToPlayer < 26) {
+            this.speakFromPedestrian(p, 'police', 'police', false, true);
+          }
+
+          p.rig.root.position.copy(p.pos);
+          p.rig.root.rotation.y = p.yaw;
+          p.rig.updateAnimation(
+            p.state,
+            dt,
+            copSpeed,
+            this.elapsed + p.id,
+            0,
+            gh,
+            this.elapsed < p.isActivelySpeakingUntil,
+          );
+
+          if (aimingNow && (p.fireCooldown ?? 0) <= 0) {
+            const gunType: 'pistol' | 'rifle' =
+              p.equippedGun === 'rifle' ? 'rifle' : 'pistol';
+            p.fireCooldown =
+              (gunType === 'rifle' ? 0.34 : Math.max(0.5, 1.05 - this.wantedLevel * 0.1)) +
+              Math.random() * 0.35;
+            p.rig.triggerRecoil(gunType === 'rifle' ? 0.2 : 0.26);
+            p.rig.root.updateMatrixWorld(true);
+            if (p.weaponAttachment) {
+              p.weaponAttachment.triggerMuzzleFlash(0.95);
+              p.weaponAttachment.getMuzzleWorldPos(this._muzzlePos);
+            } else {
+              this._muzzlePos.set(p.pos.x + cfx * 0.6, p.pos.y + 1.4, p.pos.z + cfz * 0.6);
+            }
+            this._v2.set(this.playerPos.x, targetY, this.playerPos.z);
+            this.firePoliceShot(
+              this._muzzlePos,
+              this._v2,
+              gunType,
+              gunType === 'rifle' ? 0.068 : 0.085,
+              gunType === 'rifle' ? 9 : 8,
+            );
+          }
+          continue;
+        }
+
+        // Calm walking patrol when no active wanted pursuit
+        p.rig.setWeaponPose(gunHold, false, 0, false, 0);
+      }
+
+      if (p.panicTimer > 0) p.panicTimer -= dt;
+      p.wanderTimer -= dt;
+
+      // Avoid fast incoming cars (civilians)
+      if (!p.isPolice && p.panicTimer <= 0 && this.playerVehicle && this.playerVehicle.getSpeed() > 12) {
+        const distToCar = p.pos.distanceTo(this.playerVehicle.pos);
+        if (distToCar < 12) {
+          p.panicTimer = 4.5;
+          p.talkPauseTimer = 0;
+          p.targetYaw = Math.atan2(
+            p.pos.x - this.playerVehicle.pos.x,
+            p.pos.z - this.playerVehicle.pos.z,
+          );
+          if (p.talkCooldown <= 0) {
+            this.speakFromPedestrian(p, 'panic', 'panicked', false);
+          }
+        }
+      }
+
+      if (p.panicTimer > 0 && p.convoPartnerId !== null) {
+        this.clearPedConversation(p.id);
+      }
+
+      // Pause, walk up to conversation partner, and turn toward them or player
+      if (p.talkPauseTimer > 0 && p.panicTimer <= 0) {
+        let lookX = this.playerPos.x;
+        let lookZ = this.playerPos.z;
+        let walkToPartnerSpeed = 0;
+        if (p.convoPartnerId !== null) {
+          const partner = this.pedestrians.find((other) => other.id === p.convoPartnerId);
+          if (partner && partner.state !== 'ragdoll' && partner.panicTimer <= 0) {
+            lookX = partner.pos.x;
+            lookZ = partner.pos.z;
+            const pairDist = Math.hypot(lookX - p.pos.x, lookZ - p.pos.z);
+            if (pairDist > 1.55 && pairDist < 6.5) {
+              walkToPartnerSpeed = p.speed * 0.92;
+            }
+          } else {
+            this.clearPedConversation(p.id);
+          }
+        }
+        p.targetYaw = Math.atan2(lookX - p.pos.x, lookZ - p.pos.z);
+        p.yaw = dampAngle(p.yaw, p.targetYaw, 8, dt);
+        if (walkToPartnerSpeed > 0.1) {
+          const nx = p.pos.x + Math.sin(p.yaw) * walkToPartnerSpeed * dt;
+          const nz = p.pos.z + Math.cos(p.yaw) * walkToPartnerSpeed * dt;
+          if (w.getWaterDepth(nx, nz) <= 0.35 && Math.abs(nx) <= 205 && Math.abs(nz) <= 205) {
+            p.pos.x = nx;
+            p.pos.z = nz;
+          }
+          this.resolveCircleBuildings(p.pos, 0.36);
+        }
+        const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+        p.pos.y = gh;
+        p.state = walkToPartnerSpeed > 0.1 ? 'walk' : 'idle';
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        const activelyTalking = this.elapsed < p.isActivelySpeakingUntil;
+        p.rig.updateAnimation(
+          p.state,
+          dt,
+          walkToPartnerSpeed,
+          this.elapsed + p.id,
+          0,
+          gh,
+          activelyTalking,
+        );
+        continue;
+      }
+
+      // Secret Store Robber AI: keeps it 100% hidden outside, then puts on mask, draws gun, threatens cashier & steals!
+      if (p.isRobber && p.alive) {
+        const zone = this.world.query.interiors.find((z) => z.id === p.robberTargetZoneId);
+        const cashier = this.pedestrians.find((c) => c.id === p.robberCashierId);
+        if (zone) {
+          const outPt = this.getStoreOutsidePoint(zone);
+          const inStore =
+            p.pos.x >= zone.minX + 1.0 &&
+            p.pos.x <= zone.maxX - 1.0 &&
+            p.pos.z >= zone.minZ + 1.0 &&
+            p.pos.z <= zone.maxZ - 1.0;
+
+          if (p.robberPhase === 'approaching') {
+            // Keep disguise & weapon hidden outside!
+            if (p.robberMaskMesh) p.robberMaskMesh.visible = false;
+            if (p.robberBagMesh) p.robberBagMesh.visible = false;
+            if (p.weaponAttachment) p.weaponAttachment.root.visible = false;
+            p.rig.setWeaponPose('none', false, 0, false, 0);
+
+            if (p.talkPauseTimer > 0) {
+              p.yaw = dampAngle(
+                p.yaw,
+                Math.atan2(this.playerPos.x - p.pos.x, this.playerPos.z - p.pos.z),
+                8,
+                dt,
+              );
+              const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+              p.pos.y = gh;
+              p.state = 'idle';
+              p.rig.root.position.copy(p.pos);
+              p.rig.root.rotation.y = p.yaw;
+              p.rig.updateAnimation(
+                'idle',
+                dt,
+                0,
+                this.elapsed + p.id,
+                0,
+                gh,
+                this.elapsed < p.isActivelySpeakingUntil,
+              );
+              continue;
+            }
+
+            const stepTargetX =
+              p.robberWayStep === 0
+                ? outPt.x
+                : zone.doorX + (zone.doorX - outPt.x) * 0.75;
+            const stepTargetZ =
+              p.robberWayStep === 0
+                ? outPt.z
+                : zone.doorZ + (zone.doorZ - outPt.z) * 0.75;
+            const dx = stepTargetX - p.pos.x;
+            const dz = stepTargetZ - p.pos.z;
+            const dStep = Math.hypot(dx, dz);
+            if (p.robberWayStep === 0 && dStep < 1.6) {
+              p.robberWayStep = 1;
+            }
+            p.targetYaw = Math.atan2(dx, dz);
+            p.yaw = dampAngle(p.yaw, p.targetYaw, 8, dt);
+            const rSpeed = p.speed;
+            p.pos.x += Math.sin(p.yaw) * rSpeed * dt;
+            p.pos.z += Math.cos(p.yaw) * rSpeed * dt;
+            this.resolveCircleBuildings(p.pos, 0.36);
+            const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+            p.pos.y = gh;
+            p.state = 'walk';
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.rotation.y = p.yaw;
+            p.rig.updateAnimation(
+              'walk',
+              dt,
+              rSpeed,
+              this.elapsed + p.id,
+              0,
+              gh,
+              this.elapsed < p.isActivelySpeakingUntil,
+            );
+
+            // Moment they step inside the store -> 20% chance to rob, 80% normal customer!
+            if (inStore) {
+              const willRob = Math.random() < 0.2;
+              if (willRob) {
+                p.robberPhase = 'threatening';
+                p.robberPhaseTimer = 5.4;
+                if (p.robberMaskMesh) p.robberMaskMesh.visible = true;
+                if (p.weaponAttachment) p.weaponAttachment.root.visible = true;
+                this.speakFromPedestrian(p, 'robber_threat', 'angry', true, false);
+                if (cashier && cashier.alive && cashier.state !== 'ragdoll') {
+                  cashier.panicTimer = 11;
+                  this.speakFromPedestrian(cashier, 'cashier_fear', 'panicked', true, false);
+                }
+                this.latestRobberyEvent = {
+                  id: `rob-${this.robberySeq++}`,
+                  storeName: zone.name,
+                  robberName: getNpcSpeakerName(p.id, false, p.gender),
+                  phase: 'started',
+                  time: this.lastAtmo?.timeString ?? '10:15 AM',
+                };
+                if (p.pos.distanceTo(this.playerPos) < 42) {
+                  this.showToast(`Robbery in progress at ${zone.name}!`);
+                }
+              } else {
+                p.robberPhase = 'browsing';
+                p.robberPhaseTimer = 5.5 + Math.random() * 4;
+                if (p.pos.distanceTo(this.playerPos) < 16) {
+                  this.speakFromPedestrian(p, 'chat', 'calm', false, false);
+                }
+              }
+            }
+            continue;
+          }
+
+          if (p.robberPhase === 'browsing') {
+            p.robberPhaseTimer = (p.robberPhaseTimer ?? 4) - dt;
+            if (p.robberMaskMesh) p.robberMaskMesh.visible = false;
+            if (p.robberBagMesh) p.robberBagMesh.visible = false;
+            if (p.weaponAttachment) p.weaponAttachment.root.visible = false;
+            p.rig.setWeaponPose('none', false, 0, false, 0);
+
+            const cx = cashier ? cashier.pos.x : zone.doorX;
+            const cz = cashier ? cashier.pos.z : zone.doorZ;
+            const toDoorX = zone.doorX - cx;
+            const toDoorZ = zone.doorZ - cz;
+            const dLen = Math.hypot(toDoorX, toDoorZ) || 1;
+            const standX = cx + (toDoorX / dLen) * 2.5;
+            const standZ = cz + (toDoorZ / dLen) * 2.5;
+            const dxStand = standX - p.pos.x;
+            const dzStand = standZ - p.pos.z;
+            const distStand = Math.hypot(dxStand, dzStand);
+            let rSpeed = 0;
+            if (distStand > 0.6) {
+              rSpeed = 1.65;
+              p.targetYaw = Math.atan2(dxStand, dzStand);
+              p.pos.x += Math.sin(p.targetYaw) * rSpeed * dt;
+              p.pos.z += Math.cos(p.targetYaw) * rSpeed * dt;
+              this.resolveCircleBuildings(p.pos, 0.36);
+            } else {
+              p.targetYaw = Math.atan2(cx - p.pos.x, cz - p.pos.z);
+            }
+            p.yaw = dampAngle(p.yaw, p.targetYaw, 8, dt);
+            const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+            p.pos.y = gh;
+            p.state = rSpeed > 0.2 ? 'walk' : 'idle';
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.rotation.y = p.yaw;
+            p.rig.updateAnimation(
+              p.state,
+              dt,
+              rSpeed,
+              this.elapsed + p.id,
+              0,
+              gh,
+              this.elapsed < p.isActivelySpeakingUntil,
+            );
+            if ((p.robberPhaseTimer ?? 0) <= 0) {
+              p.robberPhase = 'leaving';
+              p.robberPhaseTimer = 14;
+              p.robberWayStep = 0;
+            }
+            continue;
+          }
+
+          if (p.robberPhase === 'leaving') {
+            p.robberPhaseTimer = (p.robberPhaseTimer ?? 10) - dt;
+            if (p.robberMaskMesh) p.robberMaskMesh.visible = false;
+            if (p.robberBagMesh) p.robberBagMesh.visible = false;
+            if (p.weaponAttachment) p.weaponAttachment.root.visible = false;
+            p.rig.setWeaponPose('none', false, 0, false, 0);
+
+            if (p.robberWayStep === 0) {
+              const dx = outPt.x - p.pos.x;
+              const dz = outPt.z - p.pos.z;
+              p.targetYaw = Math.atan2(dx, dz);
+              if (Math.hypot(dx, dz) < 1.8) {
+                p.robberWayStep = 1;
+                p.targetYaw = Math.atan2(outPt.x - zone.doorX, outPt.z - zone.doorZ) + 0.4;
+              }
+            }
+            p.yaw = dampAngle(p.yaw, p.targetYaw, 8, dt);
+            const leaveSpeed = p.speed;
+            const nx = p.pos.x + Math.sin(p.yaw) * leaveSpeed * dt;
+            const nz = p.pos.z + Math.cos(p.yaw) * leaveSpeed * dt;
+            if (w.getWaterDepth(nx, nz) > 0.35 || Math.abs(nx) > 205 || Math.abs(nz) > 205) {
+              p.targetYaw += Math.PI * 0.85;
+            } else {
+              p.pos.x = nx;
+              p.pos.z = nz;
+            }
+            this.resolveCircleBuildings(p.pos, 0.36);
+            const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+            p.pos.y = gh;
+            p.state = 'walk';
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.rotation.y = p.yaw;
+            p.rig.updateAnimation(
+              'walk',
+              dt,
+              leaveSpeed,
+              this.elapsed + p.id,
+              0,
+              gh,
+              this.elapsed < p.isActivelySpeakingUntil,
+            );
+            const distPlayer = Math.hypot(this.playerPos.x - p.pos.x, this.playerPos.z - p.pos.z);
+            if ((p.robberPhaseTimer ?? 0) <= 0 && distPlayer > 28) {
+              p.alive = false;
+              this.scene.remove(p.rig.root);
+              this.scene.remove(p.rig.ragdollGroup);
+              p.weaponAttachment?.dispose();
+              p.rig.dispose();
+              this.pedestrians.splice(i, 1);
+            }
+            continue;
+          }
+
+          if (p.robberPhase === 'threatening' || p.robberPhase === 'grabbing') {
+            p.robberPhaseTimer = (p.robberPhaseTimer ?? 3) - dt;
+            if (p.robberMaskMesh) p.robberMaskMesh.visible = true;
+            if (p.weaponAttachment) p.weaponAttachment.root.visible = true;
+            if (p.robberPhase === 'grabbing' && p.robberBagMesh) {
+              p.robberBagMesh.visible = true;
+            }
+
+            const cx = cashier ? cashier.pos.x : zone.doorX;
+            const cz = cashier ? cashier.pos.z : zone.doorZ;
+            const toDoorX = zone.doorX - cx;
+            const toDoorZ = zone.doorZ - cz;
+            const dLen = Math.hypot(toDoorX, toDoorZ) || 1;
+            const standX = cx + (toDoorX / dLen) * 2.25;
+            const standZ = cz + (toDoorZ / dLen) * 2.25;
+            const dxStand = standX - p.pos.x;
+            const dzStand = standZ - p.pos.z;
+            const distStand = Math.hypot(dxStand, dzStand);
+
+            const dxPlayer = this.playerPos.x - p.pos.x;
+            const dzPlayer = this.playerPos.z - p.pos.z;
+            const distPlayer = Math.hypot(dxPlayer, dzPlayer);
+            const playerThreatening =
+              !this.wasted &&
+              distPlayer < 13 &&
+              (this.isAdsActive() || this.aimHoldTimer > 0 || p.hp < p.maxHp);
+
+            let rSpeed = 0;
+            if (distStand > 0.55) {
+              rSpeed = 3.2;
+              p.targetYaw = Math.atan2(dxStand, dzStand);
+              p.pos.x += Math.sin(p.targetYaw) * rSpeed * dt;
+              p.pos.z += Math.cos(p.targetYaw) * rSpeed * dt;
+              this.resolveCircleBuildings(p.pos, 0.36);
+            } else if (playerThreatening) {
+              p.targetYaw = Math.atan2(dxPlayer, dzPlayer);
+            } else {
+              p.targetYaw = Math.atan2(cx - p.pos.x, cz - p.pos.z);
+            }
+            p.yaw = dampAngle(p.yaw, p.targetYaw, 10, dt);
+            const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+            p.pos.y = gh;
+            p.state = rSpeed > 0.2 ? 'walk' : 'idle';
+            p.rig.setWeaponPose('oneHand', true, 0, false, 0);
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.rotation.y = p.yaw;
+            p.rig.updateAnimation(
+              p.state,
+              dt,
+              rSpeed,
+              this.elapsed + p.id,
+              0,
+              gh,
+              this.elapsed < p.isActivelySpeakingUntil,
+            );
+
+            if (cashier && cashier.alive && cashier.state !== 'ragdoll') {
+              cashier.panicTimer = Math.max(cashier.panicTimer, 4.5);
+              if (cashier.talkCooldown <= 0 && distPlayer < 26) {
+                this.speakFromPedestrian(cashier, 'cashier_fear', 'panicked', false, false);
+              }
+            }
+
+            if (p.talkCooldown <= 0 && distPlayer < 24) {
+              this.speakFromPedestrian(
+                p,
+                p.robberPhase === 'grabbing' ? 'robber_grab' : 'robber_threat',
+                'angry',
+                false,
+                false,
+              );
+            }
+
+            // Robber shoots at player if confronted closely with a weapon or damaged
+            if (playerThreatening && (p.fireCooldown ?? 0) <= 0) {
+              p.fireCooldown = 0.85 + Math.random() * 0.4;
+              p.rig.triggerRecoil(0.24);
+              p.rig.root.updateMatrixWorld(true);
+              if (p.weaponAttachment) {
+                p.weaponAttachment.triggerMuzzleFlash(0.9);
+                p.weaponAttachment.getMuzzleWorldPos(this._muzzlePos);
+              } else {
+                this._muzzlePos.set(p.pos.x, p.pos.y + 1.4, p.pos.z);
+              }
+              this._v2.set(this.playerPos.x, this.playerPos.y + 1.25, this.playerPos.z);
+              this.firePoliceShot(this._muzzlePos, this._v2, 'pistol', 0.095, 7);
+            }
+
+            if ((p.robberPhaseTimer ?? 0) <= 0) {
+              if (p.robberPhase === 'threatening') {
+                p.robberPhase = 'grabbing';
+                p.robberPhaseTimer = 3.0;
+                if (p.robberBagMesh) p.robberBagMesh.visible = true;
+                this.speakFromPedestrian(p, 'robber_grab', 'angry', true, false);
+              } else {
+                p.robberPhase = 'fleeing';
+                p.robberPhaseTimer = 14;
+                p.robberWayStep = 0;
+                this.speakFromPedestrian(p, 'robber_flee', 'angry', true, false);
+              }
+            }
+            continue;
+          }
+
+          if (p.robberPhase === 'fleeing') {
+            p.robberPhaseTimer = (p.robberPhaseTimer ?? 10) - dt;
+            if (p.robberMaskMesh) p.robberMaskMesh.visible = true;
+            if (p.robberBagMesh) p.robberBagMesh.visible = true;
+            if (p.weaponAttachment) p.weaponAttachment.root.visible = true;
+
+            if (p.robberWayStep === 0) {
+              const dx = outPt.x - p.pos.x;
+              const dz = outPt.z - p.pos.z;
+              p.targetYaw = Math.atan2(dx, dz);
+              if (Math.hypot(dx, dz) < 1.8) {
+                p.robberWayStep = 1;
+                p.targetYaw = Math.atan2(outPt.x - zone.doorX, outPt.z - zone.doorZ);
+              }
+            }
+
+            p.yaw = dampAngle(p.yaw, p.targetYaw, 10, dt);
+            const fleeSpeed = 5.6;
+            const nx = p.pos.x + Math.sin(p.yaw) * fleeSpeed * dt;
+            const nz = p.pos.z + Math.cos(p.yaw) * fleeSpeed * dt;
+            if (w.getWaterDepth(nx, nz) > 0.35 || Math.abs(nx) > 205 || Math.abs(nz) > 205) {
+              p.targetYaw += Math.PI * 0.85;
+            } else {
+              p.pos.x = nx;
+              p.pos.z = nz;
+            }
+            this.resolveCircleBuildings(p.pos, 0.36);
+            const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+            p.pos.y = gh;
+            p.state = 'run';
+            p.rig.setWeaponPose('oneHand', false, 0, false, 0);
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.rotation.y = p.yaw;
+            p.rig.updateAnimation(
+              'run',
+              dt,
+              fleeSpeed,
+              this.elapsed + p.id,
+              0,
+              gh,
+              this.elapsed < p.isActivelySpeakingUntil,
+            );
+
+            const distPlayer = Math.hypot(this.playerPos.x - p.pos.x, this.playerPos.z - p.pos.z);
+            if ((p.robberPhaseTimer ?? 0) <= 0 && distPlayer > 34) {
+              p.alive = false;
+              this.scene.remove(p.rig.root);
+              this.scene.remove(p.rig.ragdollGroup);
+              p.weaponAttachment?.dispose();
+              p.rig.dispose();
+              this.pedestrians.splice(i, 1);
+              this.latestRobberyEvent = {
+                id: `rob-${this.robberySeq++}`,
+                storeName: zone.name,
+                robberName: getNpcSpeakerName(p.id, false, p.gender),
+                phase: 'escaped',
+                time: this.lastAtmo?.timeString ?? '10:15 AM',
+              };
+            }
+            continue;
+          }
+        }
+      }
+
+      // Stationary interior staff hold their post calmly (or raise hands if threatened during a robbery!)
+      if (p.stationary) {
+        const dPlayer = Math.hypot(
+          this.playerPos.x - p.pos.x,
+          this.playerPos.z - p.pos.z,
+        );
+        if (p.panicTimer <= 0 && dPlayer < 5.5) {
+          p.targetYaw = Math.atan2(
+            this.playerPos.x - p.pos.x,
+            this.playerPos.z - p.pos.z,
+          );
+        }
+        p.yaw = dampAngle(p.yaw, p.targetYaw, 6, dt);
+        const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+        p.pos.y = gh;
+        p.state = 'idle';
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        const activelyTalking = this.elapsed < p.isActivelySpeakingUntil;
+        p.rig.updateAnimation(
+          'idle',
+          dt,
+          0,
+          this.elapsed + p.id,
+          0,
+          gh,
+          activelyTalking,
+          p.panicTimer > 0,
+        );
+        continue;
+      }
+
+      if (p.wanderTimer <= 0) {
+        p.wanderTimer = 3 + Math.random() * 4;
+        p.targetYaw += (Math.random() - 0.5) * 1.6;
+      }
+
+      p.yaw = dampAngle(p.yaw, p.targetYaw, 6, stepDt);
+      const rainHurry = isRaining && !p.hasUmbrella && !p.isPolice ? 1.32 : 1.0;
+      const moveSpeed = p.panicTimer > 0 && !p.isPolice ? 5.6 : p.speed * rainHurry;
+      const fx = Math.sin(p.yaw);
+      const fz = Math.cos(p.yaw);
+
+      const nextX = p.pos.x + fx * moveSpeed * stepDt;
+      const nextZ = p.pos.z + fz * moveSpeed * stepDt;
+
+      // Turn away from deep water or world edges
+      if (w.getWaterDepth(nextX, nextZ) > 0.35 || Math.abs(nextX) > 205 || Math.abs(nextZ) > 205) {
+        p.targetYaw += Math.PI * 0.85;
+      } else {
+        // Keep calm sidewalk walkers from drifting down the middle of asphalt highways
+        if (
+          !p.isPolice &&
+          !p.isRobber &&
+          p.panicTimer <= 0 &&
+          !farAmbientPed &&
+          this.isPointOnAsphaltRoad(nextX, nextZ) &&
+          !this.isPointOnAsphaltRoad(p.pos.x, p.pos.z)
+        ) {
+          p.targetYaw += (p.id % 2 === 0 ? 1 : -1) * 1.35;
+        } else {
+          p.pos.x = nextX;
+          p.pos.z = nextZ;
+        }
+      }
+
+      if (!farAmbientPed) {
+        this.resolveCircleBuildings(p.pos, 0.38);
+        const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+        p.pos.y = gh;
+        p.state = p.panicTimer > 0 && !p.isPolice ? 'run' : 'walk';
+
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        p.rig.updateAnimation(
+          p.state,
+          stepDt,
+          moveSpeed,
+          this.elapsed + p.id,
+          0,
+          gh,
+          this.elapsed < p.isActivelySpeakingUntil,
+        );
+      }
+    }
+
+    // Periodically send a store visitor (20% chance to rob once inside) if fewer than 3 are active
+    this.robberSpawnTimer -= dt;
+    if (this.robberSpawnTimer <= 0) {
+      this.robberSpawnTimer = 18;
+      const activeRobbers = this.pedestrians.filter((p) => p.isRobber && p.alive).length;
+      if (activeRobbers < 3) {
+        this.spawnSecretRobber();
+      }
+    }
+  }
+
+  private handleRobberStopped(ped: Pedestrian): void {
+    if (ped.robberRewarded) return;
+    ped.robberRewarded = true;
+    this.cash += 450;
+    const zone = this.world.query.interiors.find((z) => z.id === ped.robberTargetZoneId);
+    const storeName = zone ? zone.name : 'the store';
+    this.showToast(`Stopped Store Robber at ${storeName}! +$450 Bounty`);
+    const cashier = this.pedestrians.find((c) => c.id === ped.robberCashierId);
+    if (cashier && cashier.alive && cashier.state !== 'ragdoll') {
+      cashier.panicTimer = 0;
+      this.speakFromPedestrian(cashier, 'hero_praise', 'calm', true, false);
+    }
+    this.latestRobberyEvent = {
+      id: `rob-${this.robberySeq++}`,
+      storeName,
+      robberName: getNpcSpeakerName(ped.id, false, ped.gender),
+      phase: 'stopped',
+      time: this.lastAtmo?.timeString ?? '10:15 AM',
+    };
+  }
+
+  private updateNpcSpeech(dt: number): void {
+    // 0. Validate active Talk Choice menu & deliver delayed NPC replies after player finishes speaking
+    if (this.talkChoicePedId !== null || this.talkChoiceCrewId !== null) {
+      this.talkChoiceTimeout -= dt;
+      let valid =
+        this.talkChoiceTimeout > 0 &&
+        !this.wasted &&
+        !this.phoneOpen &&
+        !this.playerVehicle &&
+        !this.playerAircraft &&
+        this.playerLocomotion !== 'ragdoll';
+      if (valid && this.talkChoiceCrewId) {
+        const st = this.protagonistStates[this.talkChoiceCrewId];
+        if (!st || st.vehicle || st.aircraft) {
+          valid = false;
+        } else {
+          const d = Math.hypot(st.pos.x - this.playerPos.x, st.pos.z - this.playerPos.z);
+          if (d > 6.2) valid = false;
+        }
+      } else if (valid && this.talkChoicePedId !== null) {
+        const ped = this.pedestrians.find((p) => p.id === this.talkChoicePedId);
+        if (!ped || !ped.alive || ped.state === 'ragdoll') {
+          valid = false;
+        } else {
+          const d = Math.hypot(ped.pos.x - this.playerPos.x, ped.pos.z - this.playerPos.z);
+          if (d > 6.2) valid = false;
+        }
+      }
+      if (!valid) {
+        this.closeTalkChoice(false);
+      }
+    }
+
+    if (this.pendingNpcReply) {
+      const reply = this.pendingNpcReply;
+      const readyByTime = this.elapsed >= reply.triggerAt;
+      const voiceClear = !this.audio.isSpeakingVoice() || this.elapsed >= reply.maxWaitAt;
+      if (readyByTime && voiceClear) {
+        this.pendingNpcReply = null;
+        if (reply.crewId) {
+          const st = this.protagonistStates[reply.crewId];
+          if (st) {
+            st.yaw = Math.atan2(this.playerPos.x - st.pos.x, this.playerPos.z - st.pos.z);
+            this.speakProtagonist(
+              reply.crewId,
+              pickProtagonistLine(
+                reply.crewId,
+                reply.mode === 'good' ? 'talkLines' : 'shitTalkLines',
+              ),
+              true,
+              2.6,
+              reply.mode === 'shit' ? 'angry' : 'gangster',
+            );
+          }
+        } else if (reply.pedId !== undefined) {
+          const ped = this.pedestrians.find((p) => p.id === reply.pedId);
+          if (ped && ped.alive && ped.state !== 'ragdoll') {
+            ped.targetYaw = Math.atan2(this.playerPos.x - ped.pos.x, this.playerPos.z - ped.pos.z);
+            ped.talkPauseTimer = 3.2;
+            if (ped.isRobber && ped.robberPhase === 'approaching') {
+              this.speakFromPedestrian(ped, 'robber_secret', 'calm', true, false);
+            } else if (ped.isRobber && this.isActiveRobberPhase(ped.robberPhase)) {
+              this.speakFromPedestrian(ped, 'robber_flee', 'angry', true, false);
+            } else if (reply.mode === 'good') {
+              ped.angryAtPlayerTimer = 0;
+              ped.panicTimer = 0;
+              ped.talkEmotion = 'calm';
+              const cat: NpcDialogueCategory = ped.isPolice
+                ? 'greet'
+                : Math.random() < 0.72
+                  ? 'good_reply'
+                  : 'greet';
+              this.speakFromPedestrian(ped, cat, 'calm', true, Boolean(ped.isPolice));
+            } else {
+              ped.talkEmotion = 'angry';
+              if (ped.isPolice) {
+                if ((ped.angryAtPlayerTimer ?? 0) > 0) {
+                  ped.angryAtPlayerTimer = 20;
+                  this.addWanted(1);
+                  this.speakFromPedestrian(ped, 'police', 'police', true, true);
+                } else {
+                  ped.angryAtPlayerTimer = 18;
+                  this.speakFromPedestrian(ped, 'police_insult_warn', 'angry', true, true);
+                }
+              } else {
+                ped.angryAtPlayerTimer = 18;
+                ped.talkPauseTimer = 3.6;
+                this.speakFromPedestrian(ped, 'insult_angry', 'angry', true, false);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 1. Update live speaker world positions & prune expired speeches
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      const s = this.activeSpeeches[i];
+      if (this.elapsed >= s.expiresAt) {
+        this.activeSpeeches.splice(i, 1);
+        continue;
+      }
+      if (s.speakerId <= -101 && s.speakerId >= -103) {
+        const pid: CharacterId =
+          s.speakerId === -101 ? 'marc' : s.speakerId === -102 ? 'miggy' : 'zach';
+        const pPos =
+          pid === this.activeCharacter
+            ? this.playerPos
+            : this.protagonistStates[pid]?.pos;
+        if (pPos) {
+          s.worldX = pPos.x;
+          s.worldY = pPos.y + 2.08;
+          s.worldZ = pPos.z;
+        }
+      } else if (s.speakerId < 0) {
+        const carId = -s.speakerId;
+        const car = this.vehicles.find((v) => v.id === carId);
+        if (car) {
+          s.worldX = car.pos.x;
+          s.worldY = car.pos.y + car.spec.height + 0.55;
+          s.worldZ = car.pos.z;
+        }
+      } else {
+        const ped = this.pedestrians.find((p) => p.id === s.speakerId);
+        if (ped) {
+          s.worldX = ped.pos.x;
+          s.worldY = ped.pos.y + 2.08;
+          s.worldZ = ped.pos.z;
+        }
+      }
+    }
+
+    const isRaining =
+      this.lastAtmo?.weather === 'rain' || this.lastAtmo?.weather === 'storm';
+
+    // 2. Step active NPC-to-NPC multi-turn conversations
+    for (let i = this.activeConversations.length - 1; i >= 0; i--) {
+      const convo = this.activeConversations[i];
+      const pA = this.pedestrians.find((p) => p.id === convo.pedAId);
+      const pB = this.pedestrians.find((p) => p.id === convo.pedBId);
+      if (
+        !pA ||
+        !pB ||
+        pA.state === 'ragdoll' ||
+        pB.state === 'ragdoll' ||
+        pA.panicTimer > 0 ||
+        pB.panicTimer > 0 ||
+        pA.pos.distanceTo(pB.pos) > 6.8
+      ) {
+        this.clearPedConversation(convo.pedAId);
+        continue;
+      }
+
+      if (this.elapsed >= convo.nextTurnAt) {
+        if (convo.turnIndex >= convo.lines.length) {
+          this.clearPedConversation(convo.pedAId);
+          continue;
+        }
+        const speaker = convo.turnIndex % 2 === 0 ? pA : pB;
+        const line = convo.lines[convo.turnIndex];
+        speaker.lastSpokeText = line;
+        speaker.isActivelySpeakingUntil = this.elapsed + 2.4;
+        speaker.talkEmotion = convo.tone === 'angry' ? 'angry' : 'calm';
+        const distToPlayer = Math.hypot(
+          speaker.pos.x - this.playerPos.x,
+          speaker.pos.z - this.playerPos.z,
+        );
+        this.speakLine(
+          speaker.id,
+          getNpcSpeakerName(speaker.id, false, speaker.gender),
+          line,
+          convo.tone,
+          speaker.pos.x,
+          speaker.pos.y + 2.08,
+          speaker.pos.z,
+          2.9,
+          false,
+          distToPlayer < 18,
+          speaker.gender,
+        );
+        convo.turnIndex++;
+        convo.nextTurnAt =
+          this.elapsed + (convo.turnIndex >= convo.lines.length ? 2.4 : 2.35);
+      }
+    }
+
+    // 3. Pair nearby calm NPCs on sidewalks to walk up, stop, and interact (chat, rain chat, or argue)
+    this.pairCheckTimer -= dt;
+    if (this.pairCheckTimer <= 0) {
+      this.pairCheckTimer = 0.95;
+      if (this.activeConversations.length < 4) {
+        let bestA: Pedestrian | null = null;
+        let bestB: Pedestrian | null = null;
+        let bestPlayerDist = 38;
+        for (let i = 0; i < this.pedestrians.length; i++) {
+          const a = this.pedestrians[i];
+          if (
+            !a.alive ||
+            a.state !== 'walk' ||
+            a.panicTimer > 0 ||
+            a.isPolice ||
+            a.isRobber ||
+            a.convoPartnerId !== null ||
+            a.talkCooldown > 0 ||
+            a.talkPauseTimer > 0 ||
+            this.isPointOnAsphaltRoad(a.pos.x, a.pos.z)
+          ) {
+            continue;
+          }
+          for (let j = i + 1; j < this.pedestrians.length; j++) {
+            const b = this.pedestrians[j];
+            if (
+              !b.alive ||
+              b.state !== 'walk' ||
+              b.panicTimer > 0 ||
+              b.isPolice ||
+              b.isRobber ||
+              b.convoPartnerId !== null ||
+              b.talkCooldown > 0 ||
+              b.talkPauseTimer > 0 ||
+              this.isPointOnAsphaltRoad(b.pos.x, b.pos.z)
+            ) {
+              continue;
+            }
+            const pairDist = a.pos.distanceTo(b.pos);
+            if (pairDist >= 0.8 && pairDist <= 5.6 && Math.abs(a.pos.y - b.pos.y) < 1.2) {
+              const pDist = Math.hypot(
+                a.pos.x - this.playerPos.x,
+                a.pos.z - this.playerPos.z,
+              );
+              if (pDist < bestPlayerDist) {
+                bestPlayerDist = pDist;
+                bestA = a;
+                bestB = b;
+              }
+            }
+          }
+        }
+        if (bestA && bestB) {
+          const { index, lines, tone, kind } = pickNpcConversationScript(
+            this.lastConvoScriptIdx,
+            isRaining,
+          );
+          this.lastConvoScriptIdx = index;
+          bestA.convoPartnerId = bestB.id;
+          bestB.convoPartnerId = bestA.id;
+          bestA.talkEmotion = tone === 'angry' ? 'angry' : 'calm';
+          bestB.talkEmotion = tone === 'angry' ? 'angry' : 'calm';
+          const totalPause = lines.length * 2.5 + 1.8;
+          bestA.talkPauseTimer = totalPause;
+          bestB.talkPauseTimer = totalPause;
+          this.activeConversations.push({
+            pedAId: bestA.id,
+            pedBId: bestB.id,
+            lines,
+            tone,
+            kind,
+            turnIndex: 0,
+            nextTurnAt: this.elapsed + 0.55,
+          });
+        }
+      }
+    }
+
+    // 4. Solo ambient sidewalk chatter & passing sidewalk greetings/bumps near player
+    this.ambientChatTimer -= dt;
+    if (this.ambientChatTimer <= 0) {
+      this.ambientChatTimer = 5.5 + Math.random() * 3.5;
+      const carSpeed = this.playerVehicle ? this.playerVehicle.getSpeed() : 0;
+      if (carSpeed < 9 && this.activeSpeeches.length < 4) {
+        let bestPed: Pedestrian | null = null;
+        let bestD = 12.5;
+        for (let i = 0; i < this.pedestrians.length; i++) {
+          const p = this.pedestrians[i];
+          if (
+            !p.alive ||
+            p.state === 'ragdoll' ||
+            p.state === 'getUp' ||
+            p.convoPartnerId !== null ||
+            p.talkCooldown > 0
+          ) {
+            continue;
+          }
+          const d = Math.hypot(p.pos.x - this.playerPos.x, p.pos.z - this.playerPos.z);
+          if (d < bestD && Math.abs(p.pos.y - this.playerPos.y) < 2.2) {
+            bestD = d;
+            bestPed = p;
+          }
+        }
+        if (bestPed) {
+          const cat: NpcDialogueCategory =
+            bestPed.panicTimer > 0
+              ? 'panic'
+              : isRaining && !bestPed.isPolice && Math.random() < 0.58
+                ? 'rain_chat'
+                : 'chat';
+          this.speakFromPedestrian(
+            bestPed,
+            cat,
+            bestPed.panicTimer > 0 ? 'panicked' : 'calm',
+            false,
+            Boolean(bestPed.isPolice),
+          );
+        }
+      }
+    }
+
+    // 3. Police pursuit megaphone chatter
+    if (this.wantedLevel > 0) {
+      this.policeChatTimer -= dt;
+      if (this.policeChatTimer <= 0) {
+        this.policeChatTimer = 6.2 + Math.random() * 3.0;
+        let closestCop: Vehicle | null = null;
+        let closestD = 42;
+        for (let i = 0; i < this.vehicles.length; i++) {
+          const v = this.vehicles[i];
+          if (v.aiMode !== 'police' || v.waterlogged) continue;
+          const d = Math.hypot(v.pos.x - this.playerPos.x, v.pos.z - this.playerPos.z);
+          if (d < closestD) {
+            closestD = d;
+            closestCop = v;
+          }
+        }
+        if (closestCop) {
+          const line = pickNpcDialogue('police');
+          const copGender: NpcGender =
+            closestCop.npcDriverRig?.gender ??
+            (closestCop.id % 3 === 0 ? 'female' : 'male');
+          this.speakLine(
+            -closestCop.id,
+            'SPPD Cruiser',
+            line,
+            'police',
+            closestCop.pos.x,
+            closestCop.pos.y + closestCop.spec.height + 0.55,
+            closestCop.pos.z,
+            3.6,
+            false,
+            true,
+            copGender,
+          );
+        }
+      }
+    }
+  }
+
+  private updateWantedSystem(dt: number): void {
+    if (this.wantedLevel <= 0) return;
+
+    this.ensurePolicePursuitCount();
+
+    let closestCop = Infinity;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.aiMode === 'police') {
+        const d = v.pos.distanceTo(this.playerPos);
+        if (d < closestCop) closestCop = d;
+      }
+    }
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (p.isPolice && p.alive) {
+        const d = p.pos.distanceTo(this.playerPos);
+        if (d < closestCop) closestCop = d;
+      }
+    }
+
+    if (closestCop > 58) {
+      this.wantedCooldown -= dt;
+      if (this.wantedCooldown <= 0) {
+        this.wantedLevel = 0;
+        this.showToast('Wanted level cleared');
+      }
+    } else {
+      this.wantedCooldown = 14;
+    }
+  }
+
+  private updateAudio(): void {
+    const car = this.playerVehicle;
+    const plane = this.playerAircraft;
+    const speedNorm = plane
+      ? Math.min(1, plane.getSpeed() / plane.spec.maxSpeed)
+      : car
+        ? Math.min(1, car.getSpeed() / car.spec.maxSpeed)
+        : 0;
+    const throttle =
+      (car || plane) && (this.keys['KeyW'] || this.keys['ArrowUp'] || this.virtualThrottle > 0.05)
+        ? 1
+        : 0;
+
+    let sirenIntensity = 0;
+    if (this.wantedLevel > 0) {
+      let minCopDist = 200;
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (v.aiMode === 'police') {
+          const d = v.pos.distanceTo(this.playerPos);
+          if (d < minCopDist) minCopDist = d;
+        }
+      }
+      sirenIntensity = THREE.MathUtils.clamp(1 - minCopDist / 110, 0, 1);
+    }
+
+    const braking = Boolean(
+      car &&
+        (this.keys['KeyS'] ||
+          this.keys['ArrowDown'] ||
+          this.keys['Space'] ||
+          this.virtualThrottle < -0.1 ||
+          this.virtualHandbrake),
+    );
+    const carSurface = car
+      ? this.world.query.getGroundSurface(car.pos.x, car.pos.z)
+      : 'asphalt';
+
+    this.audio.updateContinuous(
+      Boolean(car),
+      speedNorm,
+      throttle,
+      Boolean(car?.isDrifting),
+      sirenIntensity,
+      this.elapsed,
+      plane ? plane.spec.category : 'none',
+      car?.spec.type ?? 'sedan',
+      carSurface,
+      braking,
+    );
+  }
+
+  private updateCamera(dt: number): void {
+    const activeCar =
+      this.playerVehicle ??
+      (this.vehicleTransition && this.vehicleTransition.seatedInCabin
+        ? this.vehicleTransition.vehicle
+        : null);
+    const inCar = Boolean(activeCar);
+    const inPlane = Boolean(this.playerAircraft);
+    const car = activeCar;
+    const plane = this.playerAircraft;
+    const w = this.world.query;
+
+    // Detect whether player is currently inside a walk-in building interior
+    let activeInterior = null;
+    for (let i = 0; i < w.interiors.length; i++) {
+      const z = w.interiors[i];
+      if (
+        this.playerPos.x >= z.minX &&
+        this.playerPos.x <= z.maxX &&
+        this.playerPos.z >= z.minZ &&
+        this.playerPos.z <= z.maxZ
+      ) {
+        activeInterior = z;
+        break;
+      }
+    }
+
+    const isGunEquipped = WEAPON_SPECS[this.equippedWeapon].category !== 'melee';
+    const isDriveByAds = inCar && isGunEquipped && this.isAdsActive();
+    const isDriveByActive =
+      inCar && isGunEquipped && (this.isAdsActive() || this.aimHoldTimer > 0);
+    const isAds = !inCar && !inPlane && isGunEquipped && this.isAdsActive();
+
+    const useFirstPerson =
+      this.firstPerson &&
+      !this.introActive &&
+      !this.wasted &&
+      this.playerLocomotion !== 'ragdoll' &&
+      this.exerciseTimer <= 0;
+    this.playerRig.setFirstPersonHidden(useFirstPerson);
+    const desiredNear = useFirstPerson ? 0.12 : 0.2;
+    if (Math.abs(this.camera.near - desiredNear) > 0.005) {
+      this.camera.near = desiredNear;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Gentle auto-align behind car or airplane unless drive-by aiming or actively orbiting mouse
+    if (
+      !useFirstPerson &&
+      inPlane &&
+      plane &&
+      this.elapsed - this.lastMouseLookTime > 1.2 &&
+      !this.mouseDragActive
+    ) {
+      this.camYaw = dampAngle(this.camYaw, plane.yaw, 3.2, dt);
+      const targetFlightPitch = THREE.MathUtils.clamp(-plane.pitch * 0.55 + 0.2, -0.1, 0.72);
+      this.camPitch = THREE.MathUtils.damp(this.camPitch, targetFlightPitch, 2.5, dt);
+    } else if (
+      inCar &&
+      car &&
+      !isDriveByActive &&
+      this.elapsed - this.lastMouseLookTime > 1.2 &&
+      !this.mouseDragActive
+    ) {
+      const speed = car.getForwardSpeed();
+      const targetYaw = speed >= -1.5 ? car.yaw : car.yaw + Math.PI;
+      this.camYaw = dampAngle(this.camYaw, targetYaw, 2.6, dt);
+    }
+
+    if (useFirstPerson) {
+      if (inPlane && plane) {
+        if (
+          this.elapsed - this.lastMouseLookTime > 1.2 &&
+          !this.mouseDragActive
+        ) {
+          this.camYaw = dampAngle(this.camYaw, plane.yaw, 5.0, dt);
+          this.camPitch = THREE.MathUtils.damp(this.camPitch, -plane.pitch, 5.0, dt);
+        }
+        plane.cockpitCameraAnchor.getWorldPosition(this.camPos);
+        this._v3
+          .set(0, 1, 0)
+          .applyQuaternion(plane.bodyPivot.getWorldQuaternion(this._q1));
+        this.camera.up.lerp(this._v3, 1 - Math.exp(-12 * dt)).normalize();
+      } else {
+        this.camera.up.set(0, 1, 0);
+        if (inCar && car) {
+          car.driverSeat.getWorldPosition(this._v1);
+          const fpOffY = car.spec.type === 'sportbike' ? 0.6 : car.spec.type === 'chopper' ? 0.72 : 0.72;
+          const fpOffZ = car.spec.type === 'sportbike' ? 0.26 : 0.14;
+          this._v2.set(0, fpOffY, fpOffZ).applyQuaternion(car.root.quaternion);
+          this.camPos.copy(this._v1).add(this._v2);
+        } else {
+          const swimming =
+            this.playerLocomotion === 'swim' ||
+            this.playerLocomotion === 'swimSprint' ||
+            this.playerLocomotion === 'treadWater';
+          const eyeY = swimming
+            ? Math.max(this.playerPos.y + 0.62, w.waterLevel + 0.36)
+            : this.crouched || this.playerLocomotion === 'crouch'
+              ? this.playerPos.y + 0.98
+              : this.playerPos.y + 1.56;
+          const fwdOffset = isAds ? 0.14 : 0.18;
+          this.camPos.set(
+            this.playerPos.x + Math.sin(this.camYaw) * fwdOffset,
+            eyeY,
+            this.playerPos.z + Math.cos(this.camYaw) * fwdOffset,
+          );
+        }
+      }
+
+      const cosP = Math.cos(this.camPitch);
+      const sinP = Math.sin(this.camPitch);
+      this.camTarget.set(
+        this.camPos.x + Math.sin(this.camYaw) * cosP * 14,
+        this.camPos.y - sinP * 14,
+        this.camPos.z + Math.cos(this.camYaw) * cosP * 14,
+      );
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camTarget);
+
+      const fpTargetFov = isAds
+        ? 52
+        : inPlane && plane
+          ? 76 + Math.min(14, plane.getSpeed() * 0.18)
+          : inCar && car
+            ? (car.isMotorcycle ? 80 : 76) + Math.min(12, car.getSpeed() * 0.28)
+            : 74;
+      if (Math.abs(this.camera.fov - fpTargetFov) > 0.05) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fpTargetFov, 12, dt);
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    this.camera.up.set(0, 1, 0);
+    const onBike = Boolean(inCar && car?.isMotorcycle);
+    const focusY = inPlane && plane
+      ? plane.spec.height * 0.42
+      : inCar
+        ? (onBike ? (isDriveByAds ? 1.32 : 1.18) : isDriveByAds ? 1.52 : 1.35) +
+          (car ? car.suspOffsetY * 0.4 : 0)
+        : this.playerLocomotion === 'swim' || this.playerLocomotion === 'treadWater'
+          ? 0.65
+          : this.playerLocomotion === 'crouch'
+            ? (isAds ? 1.04 : 0.94)
+            : isAds
+              ? 1.54
+              : 1.45;
+    const shoulderOffset = isAds
+      ? 0.56
+      : isDriveByAds
+        ? 0.42
+        : !inCar && !inPlane && isGunEquipped
+          ? 0.28
+          : 0;
+    const rightX = -Math.cos(this.camYaw) * shoulderOffset;
+    const rightZ = Math.sin(this.camYaw) * shoulderOffset;
+    this._v1.set(
+      this.playerPos.x + rightX,
+      this.playerPos.y + focusY,
+      this.playerPos.z + rightZ,
+    );
+
+    const dist = activeInterior
+      ? inCar
+        ? isDriveByAds
+          ? 3.9
+          : 4.4
+        : isAds
+          ? 2.05
+          : 2.85
+      : inPlane && plane
+        ? plane.spec.cameraDistance
+        : inCar
+          ? onBike
+            ? isDriveByAds
+              ? 4.4
+              : 5.4
+            : isDriveByAds
+              ? 5.8
+              : 7.6
+          : isAds
+            ? 2.75
+            : 4.6;
+    const effPitch = activeInterior
+      ? THREE.MathUtils.clamp(this.camPitch, -0.05, 0.32)
+      : this.camPitch;
+    const horiz = Math.cos(effPitch) * dist;
+    const vert =
+      Math.sin(effPitch) * dist +
+      (activeInterior
+        ? 0.25
+        : inPlane
+          ? 1.25
+          : inCar
+            ? onBike
+              ? isDriveByAds
+                ? 0.38
+                : 0.56
+              : isDriveByAds
+                ? 0.48
+                : 0.8
+            : isAds
+              ? 0.12
+              : 0.45);
+
+    this._v2.set(
+      this._v1.x - Math.sin(this.camYaw) * horiz,
+      this._v1.y + vert,
+      this._v1.z - Math.cos(this.camYaw) * horiz,
+    );
+
+    if (activeInterior && this._v2.y > activeInterior.ceilingY - 0.38) {
+      this._v2.y = activeInterior.ceilingY - 0.38;
+    }
+
+    for (let step = 1; step <= 8; step++) {
+      const t = step / 8;
+      const sx = THREE.MathUtils.lerp(this._v1.x, this._v2.x, t);
+      const sy = THREE.MathUtils.lerp(this._v1.y, this._v2.y, t);
+      const sz = THREE.MathUtils.lerp(this._v1.z, this._v2.z, t);
+      let blocked = false;
+      for (let bIdx = 0; bIdx < w.buildings.length; bIdx++) {
+        const b = w.buildings[bIdx];
+        if (sy > b.height + 0.15) continue;
+        if (
+          sx >= b.minX - 0.24 &&
+          sx <= b.maxX + 0.24 &&
+          sz >= b.minZ - 0.24 &&
+          sz <= b.maxZ + 0.24
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) {
+        const safeT = Math.max(0.18, (step - 1) / 8);
+        this._v2.set(
+          THREE.MathUtils.lerp(this._v1.x, this._v2.x, safeT),
+          THREE.MathUtils.lerp(this._v1.y, this._v2.y, safeT),
+          THREE.MathUtils.lerp(this._v1.z, this._v2.z, safeT),
+        );
+        break;
+      }
+    }
+
+    const camGround = Math.max(
+      w.getGroundHeight(this._v2.x, this._v2.z),
+      w.waterLevel,
+    );
+    if (this._v2.y < camGround + 0.55) {
+      this._v2.y = camGround + 0.55;
+    }
+
+    const camLambda = inPlane ? 9.5 : inCar ? 11 : isAds ? 20 : 14;
+    this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this._v2.x, camLambda, dt);
+    this.camPos.y = THREE.MathUtils.damp(this.camPos.y, this._v2.y, camLambda, dt);
+    this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this._v2.z, camLambda, dt);
+
+    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, this._v1.x, 18, dt);
+    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, this._v1.y, 18, dt);
+    this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, this._v1.z, 18, dt);
+
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+
+    const targetFov =
+      inPlane && plane
+        ? 62 + Math.min(20, plane.getSpeed() * 0.26)
+        : inCar && car
+          ? isDriveByAds
+            ? 56
+            : 62 + Math.min(18, car.getSpeed() * 0.46)
+          : isAds
+            ? 52
+            : 62;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, dt);
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private emitHud(): void {
+    const car = this.playerVehicle;
+    const plane = this.playerAircraft;
+    const speedKmh = plane
+      ? Math.round(plane.getSpeed() * 3.6)
+      : car
+        ? Math.round(car.getSpeed() * 3.6)
+        : 0;
+    const altitudeMeters = plane
+      ? Math.max(0, Math.round(plane.pos.y - this.world.query.getGroundHeight(plane.pos.x, plane.pos.z)))
+      : 0;
+    const gear = car
+      ? Math.min(5, Math.max(1, Math.ceil((speedKmh + 1) / 28)))
+      : 1;
+
+    let actionPrompt: string | null = null;
+    let actionDanger = false;
+    let canTalkNpc = false;
+    const nearGym = this.findNearestGymStation();
+    const nearGymStation = this.exerciseTimer <= 0 && nearGym ? nearGym.label : null;
+    if (plane) {
+      if (plane.airborne || altitudeMeters > 2) {
+        actionPrompt = '[F] Eject (Parachute Ragdoll)';
+        actionDanger = true;
+      } else {
+        actionPrompt = '[F] Exit Aircraft · Space Takeoff';
+      }
+    } else if (car) {
+      if (car.getSpeed() > 6.5) {
+        actionPrompt = '[F] Bail Out (Ragdoll)';
+        actionDanger = true;
+      } else {
+        actionPrompt = car.isMotorcycle ? '[F] Dismount Bike' : '[F] Exit Vehicle';
+      }
+    } else if (this.vehicleTransition) {
+      actionPrompt = null;
+    } else if (this.exerciseTimer > 0 && this.exerciseKind) {
+      actionPrompt = 'Working out... building abs & punch power!';
+    } else if (this.playerLocomotion !== 'ragdoll' && !this.wasted) {
+      const nearPlane = this.findNearestEnterableAircraft();
+      const nearCar = this.findNearestStealableVehicle();
+      const nearCrew = this.findNearestTalkableCrew(4.6);
+      const nearPed = this.findNearestTalkablePedestrian(4.6);
+      canTalkNpc = Boolean(nearCrew || nearPed);
+      const talkTargetName = nearCrew
+        ? CHARACTER_SPECS[nearCrew].name
+        : nearPed
+          ? getNpcSpeakerName(nearPed.id, Boolean(nearPed.isPolice), nearPed.gender)
+          : null;
+      const enterVerb = nearCar?.isMotorcycle ? 'Ride' : 'Drive';
+      if (nearGymStation) {
+        actionPrompt = `[E] Exercise · ${nearGymStation}`;
+      } else if (nearPlane && (!nearCar || nearPlane.pos.distanceTo(this.playerPos) <= nearCar.pos.distanceTo(this.playerPos) + 1.5)) {
+        actionPrompt = `[F] Fly ${nearPlane.spec.label}`;
+      } else if (nearCar && talkTargetName) {
+        actionPrompt =
+          nearCar.driver && nearCar.driver !== 'crew'
+            ? `[F] Steal ${nearCar.spec.label} · [T] Talk`
+            : `[F] ${enterVerb} ${nearCar.spec.label} · [T] Talk`;
+      } else if (nearCar) {
+        actionPrompt =
+          nearCar.driver && nearCar.driver !== 'crew'
+            ? `[F] Steal ${nearCar.spec.label}`
+            : `[F] ${enterVerb} ${nearCar.spec.label}`;
+      } else if (talkTargetName) {
+        actionPrompt = `[T] Talk to ${talkTargetName}`;
+      }
+    }
+
+    // Project active NPC speech bubbles into viewport percentages
+    this.speechBubblesCache.length = 0;
+    let activeSubtitle: { speakerName: string; text: string; tone: string } | null = null;
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      const s = this.activeSpeeches[i];
+      const dist = Math.hypot(
+        s.worldX - this.playerPos.x,
+        s.worldZ - this.playerPos.z,
+      );
+      if (dist > 34) continue;
+      if (!activeSubtitle) {
+        activeSubtitle = {
+          speakerName: s.speakerName,
+          text: s.text,
+          tone: s.tone,
+        };
+      }
+      if (dist <= 24 && this.speechBubblesCache.length < 3) {
+        this._projVec.set(s.worldX, s.worldY, s.worldZ).project(this.camera);
+        if (this._projVec.z > -1 && this._projVec.z < 1) {
+          const sx = (this._projVec.x * 0.5 + 0.5) * 100;
+          const sy = (-this._projVec.y * 0.5 + 0.5) * 100;
+          if (sx >= 6 && sx <= 94 && sy >= 8 && sy <= 82) {
+            const fade = Math.min(1, Math.max(0, (s.expiresAt - this.elapsed) / 0.45));
+            this.speechBubblesCache.push({
+              id: s.speakerId,
+              speakerName: s.speakerName,
+              text: s.text,
+              tone: s.tone,
+              screenX: sx,
+              screenY: sy,
+              opacity: fade,
+            });
+          }
+        }
+      }
+    }
+
+    this.blipsCache.length = 0;
+    this.blipsCache.push({ x: 315, z: 162, kind: 'airport' });
+    for (let i = 0; i < this.airplanes.length; i++) {
+      const a = this.airplanes[i];
+      if (a === plane) continue;
+      this.blipsCache.push({
+        x: a.pos.x,
+        z: a.pos.z,
+        kind: 'plane',
+        heading: a.yaw,
+      });
+    }
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v === car) continue;
+      this.blipsCache.push({
+        x: v.pos.x,
+        z: v.pos.z,
+        kind:
+          this.wantedLevel > 0 && v.spec.type === 'police' && v.driver === 'police'
+            ? 'police'
+            : 'car',
+        heading: v.yaw,
+      });
+    }
+    if (this.wantedLevel > 0) {
+      for (let i = 0; i < this.pedestrians.length; i++) {
+        const p = this.pedestrians[i];
+        if (p.isPolice && p.alive) {
+          this.blipsCache.push({
+            x: p.pos.x,
+            z: p.pos.z,
+            kind: 'police',
+          });
+        }
+      }
+    }
+    for (let i = 0; i < this.world.query.ramps.length; i++) {
+      const r = this.world.query.ramps[i];
+      this.blipsCache.push({ x: r.x, z: r.z, kind: 'ramp' });
+    }
+    for (let i = 0; i < this.world.query.interiors.length; i++) {
+      const z = this.world.query.interiors[i];
+      this.blipsCache.push({
+        x: z.doorX,
+        z: z.doorZ,
+        kind: z.id === 'gym' ? 'gym' : 'interior',
+      });
+    }
+    if (!this.introActive) {
+      for (const id of CHARACTER_ORDER) {
+        if (id === this.activeCharacter) continue;
+        const st = this.protagonistStates[id];
+        const cp = st.vehicle ? st.vehicle.pos : st.aircraft ? st.aircraft.pos : st.pos;
+        this.blipsCache.push({
+          x: cp.x,
+          z: cp.z,
+          kind: 'crew',
+          color: CHARACTER_SPECS[id].accentColor,
+        });
+      }
+    }
+    for (let i = 0; i < this.characterProfilesCache.length; i++) {
+      const prof = this.characterProfilesCache[i];
+      const liveDistrict = this.introActive
+        ? CHARACTER_SPECS[prof.id].homeDistrict
+        : this.getProtagonistDistrict(prof.id);
+      if (prof.district !== liveDistrict) {
+        this.characterProfilesCache[i] = { ...prof, district: liveDistrict };
+      }
+    }
+
+    this.weaponSlotsCache.length = 0;
+    for (let i = 0; i < WEAPON_ORDER.length; i++) {
+      const id = WEAPON_ORDER[i];
+      const spec = WEAPON_SPECS[id];
+      const ammo = this.weaponAmmo[id];
+      this.weaponSlotsCache.push({
+        id,
+        name: spec.name,
+        shortName: spec.shortName,
+        category: spec.category,
+        clipAmmo: ammo.clip,
+        maxClip: spec.clipSize,
+        reserveAmmo: ammo.reserve,
+        infiniteAmmo: spec.infiniteAmmo,
+        damageStat: spec.damageStat,
+        fireRateStat: spec.fireRateStat,
+        rangeStat: spec.rangeStat,
+      });
+    }
+
+    let activeRobberyStore: string | null = null;
+    let nearbyRobberyActive = false;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (p.isRobber && p.alive && this.isActiveRobberPhase(p.robberPhase)) {
+        const zone = this.world.query.interiors.find((z) => z.id === p.robberTargetZoneId);
+        activeRobberyStore = zone ? zone.name : 'Store';
+        if (p.pos.distanceTo(this.playerPos) < 36) {
+          nearbyRobberyActive = true;
+        }
+        break;
+      }
+    }
+
+    let talkChoiceTarget: { name: string; isPolice: boolean; isCrew: boolean } | null = null;
+    if (this.talkChoiceCrewId) {
+      talkChoiceTarget = {
+        name: CHARACTER_SPECS[this.talkChoiceCrewId].name,
+        isPolice: false,
+        isCrew: true,
+      };
+    } else if (this.talkChoicePedId !== null) {
+      const targetPed = this.pedestrians.find((p) => p.id === this.talkChoicePedId);
+      if (targetPed && targetPed.alive) {
+        talkChoiceTarget = {
+          name: getNpcSpeakerName(targetPed.id, Boolean(targetPed.isPolice), targetPed.gender),
+          isPolice: Boolean(targetPed.isPolice),
+          isCrew: false,
+        };
+      }
+    }
+    if (talkChoiceTarget) {
+      actionPrompt = null;
+    }
+
+    const activeCraft = car ?? plane;
+    this.onHudUpdate({
+      health: Math.round(this.health),
+      maxHealth: this.maxHealth,
+      stamina: Math.round(this.stamina),
+      cash: this.cash,
+      wantedLevel: this.wantedLevel,
+      wantedFlashing: this.wantedLevel > 0 && this.wantedCooldown < 10,
+      locomotion: this.playerLocomotion,
+      inVehicle: Boolean(activeCraft),
+      inAircraft: Boolean(plane),
+      aircraftAirborne: Boolean(plane?.airborne),
+      altitudeMeters,
+      vehicleName: plane ? plane.spec.label : car ? car.spec.label : '',
+      speedKmh,
+      gear,
+      isDrifting: Boolean(car?.isDrifting),
+      actionPrompt,
+      actionDanger,
+      canTalkNpc,
+      talkChoiceTarget,
+      speechBubbles: this.speechBubblesCache,
+      activeSubtitle,
+      wasted: this.wasted,
+      district: this.world.getDistrictName(this.playerPos.x, this.playerPos.z),
+      playerX: this.playerPos.x,
+      playerZ: this.playerPos.z,
+      playerHeading: this.playerYaw,
+      blips: this.blipsCache,
+      toastMessage: this.toastMessage,
+      timeString: this.lastAtmo?.timeString ?? '10:15 AM',
+      timePhase: this.lastAtmo?.timePhase ?? 'Morning',
+      isNight: this.lastAtmo?.isNight ?? false,
+      weather: this.lastAtmo?.weather ?? 'clear',
+      weatherLabel: this.lastAtmo?.weatherLabel ?? 'Clear Skies',
+      equippedWeapon: this.equippedWeapon,
+      weapons: this.weaponSlotsCache,
+      weaponWheelOpen: this.weaponWheelOpen,
+      isAiming: this.isAdsActive(),
+      reloading: this.reloadTimer > 0,
+      hitMarkerActive: this.hitMarkerTimer > 0,
+      activeCharacter: this.activeCharacter,
+      activeCharacterName: CHARACTER_SPECS[this.activeCharacter].name,
+      characters: this.characterProfilesCache,
+      characterWheelOpen: this.characterWheelOpen,
+      phoneOpen: this.phoneOpen,
+      activeRobberyStore,
+      nearbyRobberyActive,
+      latestRobberyEvent: this.latestRobberyEvent,
+      fitnessLevel: this.characterFitness[this.activeCharacter],
+      punchPowerMultiplier: Number(this.getPunchPowerMultiplier(this.activeCharacter).toFixed(2)),
+      nearGymStation,
+      isExercising: this.exerciseTimer > 0,
+      radioStation: activeCraft ? activeCraft.radioStation : 'off',
+      radioBannerVisible: Boolean(activeCraft && this.radioBannerTimer > 0),
+      crouched: this.crouched,
+      firstPerson: this.firstPerson,
+      introActive: this.introActive,
+      introFadeOpacity: this.introFadeOpacity,
+      introCanSkip: this.introActive,
+    });
+  }
+
+  private isPlayerInInterior(): boolean {
+    const zones = this.world.query.interiors;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (
+        this.playerPos.x >= z.minX &&
+        this.playerPos.x <= z.maxX &&
+        this.playerPos.z >= z.minZ &&
+        this.playerPos.z <= z.maxZ
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.timer.disconnect();
+    this.timer.dispose();
+    this.cleanupListeners();
+    this.audio.dispose();
+    this.weaponAttachment.dispose();
+    this.introMiggyWeapon?.dispose();
+    this.introZachWeapon?.dispose();
+    if (this.introCar) {
+      this.introCar.dispose();
+      this.introCar = null;
+    }
+    for (const atk of this.introAttackers) {
+      atk.weapon.dispose();
+      atk.rig.dispose();
+    }
+    this.introAttackers = [];
+    for (const d of this.introDisposables) d.dispose();
+    this.introDisposables = [];
+    this.tracers.dispose();
+    for (const id of CHARACTER_ORDER) {
+      this.characterRigs[id].dispose();
+    }
+    for (const gun of this.policeCarWeapons.values()) gun.dispose();
+    this.policeCarWeapons.clear();
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        // Ignore recorder cleanup errors on unmount
+      }
+    }
+    this.mediaRecorder = null;
+    this.videoRecordCanvas = null;
+    this.videoRecordCtx = null;
+    for (const d of this.robberDisposables) d.dispose();
+    this.robberDisposables = [];
+    for (const v of this.vehicles) v.dispose();
+    for (const a of this.airplanes) a.dispose();
+    for (const p of this.pedestrians) {
+      p.weaponAttachment?.dispose();
+      p.rig.dispose();
+    }
+    this.atmosphere.dispose();
+    this.world.dispose();
+    this.particles.dispose();
+    this.textures.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
+
+function normalizeAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  const diff = normalizeAngle(target - current);
+  return current + diff * (1 - Math.exp(-lambda * dt));
+}
+
+function intersectRayAABB(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number,
+): number | null {
+  let tmin = -Infinity;
+  let tmax = Infinity;
+
+  if (Math.abs(dx) > 1e-6) {
+    const tx1 = (minX - ox) / dx;
+    const tx2 = (maxX - ox) / dx;
+    tmin = Math.max(tmin, Math.min(tx1, tx2));
+    tmax = Math.min(tmax, Math.max(tx1, tx2));
+  } else if (ox < minX || ox > maxX) {
+    return null;
+  }
+
+  if (Math.abs(dy) > 1e-6) {
+    const ty1 = (minY - oy) / dy;
+    const ty2 = (maxY - oy) / dy;
+    tmin = Math.max(tmin, Math.min(ty1, ty2));
+    tmax = Math.min(tmax, Math.max(ty1, ty2));
+  } else if (oy < minY || oy > maxY) {
+    return null;
+  }
+
+  if (Math.abs(dz) > 1e-6) {
+    const tz1 = (minZ - oz) / dz;
+    const tz2 = (maxZ - oz) / dz;
+    tmin = Math.max(tmin, Math.min(tz1, tz2));
+    tmax = Math.min(tmax, Math.max(tz1, tz2));
+  } else if (oz < minZ || oz > maxZ) {
+    return null;
+  }
+
+  if (tmax >= Math.max(0, tmin)) {
+    return tmin >= 0 ? tmin : tmax;
+  }
+  return null;
+}

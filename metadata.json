@@ -1,0 +1,8 @@
+{
+  "name": "San Palma Bay",
+  "description": "Open-world 3D coastal crime sandbox with vehicle hijacking, articulated physics ragdolls, realistic walk/run/swim kinematics, traffic AI, and police chases.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
