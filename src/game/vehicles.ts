@@ -605,111 +605,128 @@ export class Vehicle {
       this.rearPassengerSeat2.position.copy(this.passengerSeat.position);
       this.bodyPivot.add(this.rearPassengerSeat2);
 
-      // 3. Steerable Front Fork, Handlebars, Headlight & Gauge Pod
+      // 3. Steerable Front Fork (tilted steering head -> coaxial steer pivot -> fork legs, fender, bars & front wheel)
       const forkHeadY = isChopper ? 0.84 : 0.76;
       const forkHeadZ = isChopper ? 0.46 : 0.48;
-      const forkPivot = new THREE.Group();
-      forkPivot.position.set(0, forkHeadY, forkHeadZ);
-      this.bodyPivot.add(forkPivot);
-      this.bikeForkSteerPivot = forkPivot;
-
       const dyAxle = s.wheelRadius - forkHeadY;
       const dzAxle = frontZ - forkHeadZ;
       const forkLen = Math.hypot(dyAxle, dzAxle);
       const rakeAngle = -Math.atan2(dzAxle, -dyAxle);
 
-      const forkRakeGroup = new THREE.Group();
-      forkRakeGroup.rotation.x = rakeAngle;
-      forkPivot.add(forkRakeGroup);
+      const forkHeadTiltGroup = new THREE.Group();
+      forkHeadTiltGroup.position.set(0, forkHeadY, forkHeadZ);
+      forkHeadTiltGroup.rotation.x = rakeAngle;
+      this.bodyPivot.add(forkHeadTiltGroup);
 
-      // Triple tree clamp + twin fork tubes
-      addBox(0.24, 0.045, 0.09, chromeMat, 0, 0, 0, 0, 0, 0, false, forkRakeGroup);
+      const forkPivot = new THREE.Group();
+      forkHeadTiltGroup.add(forkPivot);
+      this.bikeForkSteerPivot = forkPivot;
+
+      // Triple tree clamp + twin fork tubes aligned along the steering axis
+      addBox(0.26, 0.045, 0.09, chromeMat, 0, 0, 0, 0, 0, 0, false, forkPivot);
       for (const sx of [-1, 1]) {
         const tube = addPart(
           SHARED_BIKE_FORK_TUBE_GEO,
           chromeMat,
-          sx * 0.095,
+          sx * 0.11,
           -forkLen * 0.5,
           0,
           0,
           0,
           0,
           true,
-          forkRakeGroup,
+          forkPivot,
         );
         tube.scale.set(1, forkLen / 0.48, 1);
       }
-      // Front fender above front tire
+
+      // Front fender level above the front tire crown inside the steered fork
+      const frontFenderMount = new THREE.Group();
+      frontFenderMount.position.set(0, -forkLen, 0);
+      frontFenderMount.rotation.x = -rakeAngle;
+      forkPivot.add(frontFenderMount);
       addBox(
-        0.16,
+        0.18,
         0.04,
-        0.34,
+        0.36,
         paintMat,
         0,
-        -forkLen + s.wheelRadius + 0.04,
+        s.wheelRadius + 0.048,
         0.02,
         0.22,
         0,
         0,
         true,
-        forkRakeGroup,
+        frontFenderMount,
       );
 
-      // Handlebars, grips, gauges & headlight
+      // Handlebars, grips, gauges & headlight (counter-raked so controls sit level at zero steer)
+      const forkTopMount = new THREE.Group();
+      forkTopMount.rotation.x = -rakeAngle;
+      forkPivot.add(forkTopMount);
+
       if (isChopper) {
         // Tall risers + high swept cruiser bar + round chrome headlamp
         for (const sx of [-1, 1]) {
-          addBox(0.03, 0.24, 0.03, chromeMat, sx * 0.08, 0.14, -0.05, -0.25, 0, 0, false, forkPivot);
-          addPart(SHARED_BIKE_GRIP_GEO, darkTrimMat, sx * 0.31, 0.26, -0.1, 0, sx * 0.22, 0, false, forkPivot);
+          addBox(0.03, 0.24, 0.03, chromeMat, sx * 0.08, 0.14, -0.05, -0.25, 0, 0, false, forkTopMount);
+          addPart(SHARED_BIKE_GRIP_GEO, darkTrimMat, sx * 0.31, 0.26, -0.1, 0, sx * 0.22, 0, false, forkTopMount);
         }
-        addPart(SHARED_BIKE_HANDLEBAR_GEO, chromeMat, 0, 0.26, -0.08, 0, 0, 0, false, forkPivot).scale.set(1.12, 1, 1);
-        addPart(SHARED_BIKE_HEADLIGHT_GEO, chromeMat, 0, 0.02, 0.12, 0, 0, 0, false, forkPivot);
-        addBox(0.11, 0.11, 0.03, this.headlightMat, 0, 0.02, 0.165, 0, 0, 0, false, forkPivot);
-        addBox(0.08, 0.04, 0.08, dashGaugeMat, 0, 0.14, 0.02, -0.5, 0, 0, false, forkPivot);
+        addPart(SHARED_BIKE_HANDLEBAR_GEO, chromeMat, 0, 0.26, -0.08, 0, 0, 0, false, forkTopMount).scale.set(1.12, 1, 1);
+        addPart(SHARED_BIKE_HEADLIGHT_GEO, chromeMat, 0, 0.02, 0.12, 0, 0, 0, false, forkTopMount);
+        addBox(0.11, 0.11, 0.03, this.headlightMat, 0, 0.02, 0.165, 0, 0, 0, false, forkTopMount);
+        addBox(0.08, 0.04, 0.08, dashGaugeMat, 0, 0.14, 0.02, -0.5, 0, 0, false, forkTopMount);
       } else {
         // Sportbike clip-on bars, aerodynamic nose fairing, windscreen & digital dash
-        addBox(0.32, 0.22, 0.34, paintMat, 0, 0.03, 0.1, 0.26, 0, 0, true, forkPivot);
-        addBox(0.26, 0.18, 0.03, glassMat, 0, 0.21, 0.12, -0.78, 0, 0, false, forkPivot);
-        addBox(0.16, 0.07, 0.03, dashGaugeMat, 0, 0.12, 0.03, -0.65, 0, 0, false, forkPivot);
-        addBox(0.22, 0.065, 0.035, this.headlightMat, 0, 0.02, 0.27, 0.22, 0, 0, false, forkPivot);
-        addPart(SHARED_BIKE_HANDLEBAR_GEO, darkTrimMat, 0, 0.09, -0.04, 0, 0, 0, false, forkPivot).scale.set(0.92, 1, 1);
+        addBox(0.32, 0.22, 0.34, paintMat, 0, 0.03, 0.1, 0.26, 0, 0, true, forkTopMount);
+        addBox(0.26, 0.18, 0.03, glassMat, 0, 0.21, 0.12, -0.78, 0, 0, false, forkTopMount);
+        addBox(0.16, 0.07, 0.03, dashGaugeMat, 0, 0.12, 0.03, -0.65, 0, 0, false, forkTopMount);
+        addBox(0.22, 0.065, 0.035, this.headlightMat, 0, 0.02, 0.27, 0.22, 0, 0, false, forkTopMount);
+        addPart(SHARED_BIKE_HANDLEBAR_GEO, darkTrimMat, 0, 0.09, -0.04, 0, 0, 0, false, forkTopMount).scale.set(0.92, 1, 1);
         for (const sx of [-1, 1]) {
-          addPart(SHARED_BIKE_GRIP_GEO, darkTrimMat, sx * 0.27, 0.09, -0.05, 0, sx * 0.18, -sx * 0.1, false, forkPivot);
+          addPart(SHARED_BIKE_GRIP_GEO, darkTrimMat, sx * 0.27, 0.09, -0.05, 0, sx * 0.18, -sx * 0.1, false, forkTopMount);
         }
       }
 
       // Single central headlight beam cone (mounted on steering fork)
       this.headlightBeamGroup.visible = false;
-      forkPivot.add(this.headlightBeamGroup);
+      forkTopMount.add(this.headlightBeamGroup);
       const bikeCone = new THREE.Mesh(SHARED_BEAM_CONE_GEO, this.headlightBeamMat);
       bikeCone.position.set(0, 0.02, isChopper ? 0.18 : 0.28);
       bikeCone.rotation.x = 0.08;
       this.headlightBeamGroup.add(bikeCone);
 
-      // 4. Two centered motorcycle wheels (Front steerable, Rear fixed)
-      const bikeWheels: [number, number, boolean][] = [
-        [0, frontZ, true],
-        [0, rearZ, false],
-      ];
-      for (const [wx, wz, isFront] of bikeWheels) {
-        const steerPivot = new THREE.Group();
-        steerPivot.position.set(wx, s.wheelRadius, wz);
-        this.root.add(steerPivot);
+      // 4. Two centered motorcycle wheels moving & leaning cleanly with the fork and swingarm
+      const frontWheelCarrier = new THREE.Group();
+      frontWheelCarrier.position.set(0, -forkLen, 0);
+      forkPivot.add(frontWheelCarrier);
+      const frontSpinGroup = new THREE.Group();
+      const frontTire = new THREE.Mesh(wheelGeo, tireMat);
+      frontTire.castShadow = castShadows;
+      this.shadowMeshes.push(frontTire);
+      frontSpinGroup.add(
+        frontTire,
+        new THREE.Mesh(rimGeo, chromeMat),
+        new THREE.Mesh(hubGeo, darkTrimMat),
+      );
+      frontWheelCarrier.add(frontSpinGroup);
+      this.wheelSpinMeshes.push(frontSpinGroup);
+      this.wheelLocalOffsets.push([0, frontZ]);
 
-        const spinGroup = new THREE.Group();
-        const tire = new THREE.Mesh(wheelGeo, tireMat);
-        tire.castShadow = castShadows;
-        this.shadowMeshes.push(tire);
-        const rim = new THREE.Mesh(rimGeo, chromeMat);
-        const spoke = new THREE.Mesh(hubGeo, darkTrimMat);
-        spinGroup.add(tire, rim, spoke);
-        steerPivot.add(spinGroup);
-
-        if (isFront) this.wheelSteerPivots.push(steerPivot);
-        this.wheelSpinMeshes.push(spinGroup);
-        this.wheelAllPivots.push(steerPivot);
-        this.wheelLocalOffsets.push([wx, wz]);
-      }
+      const rearWheelMount = new THREE.Group();
+      rearWheelMount.position.set(0, s.wheelRadius, rearZ);
+      this.bodyPivot.add(rearWheelMount);
+      const rearSpinGroup = new THREE.Group();
+      const rearTire = new THREE.Mesh(wheelGeo, tireMat);
+      rearTire.castShadow = castShadows;
+      this.shadowMeshes.push(rearTire);
+      rearSpinGroup.add(
+        rearTire,
+        new THREE.Mesh(rimGeo, chromeMat),
+        new THREE.Mesh(hubGeo, darkTrimMat),
+      );
+      rearWheelMount.add(rearSpinGroup);
+      this.wheelSpinMeshes.push(rearSpinGroup);
+      this.wheelLocalOffsets.push([0, rearZ]);
       return;
     }
 
@@ -1475,13 +1492,13 @@ export class Vehicle {
       this.wheelSteerPivots[i].rotation.y = this.currentSteer * 0.44;
     }
     if (this.bikeForkSteerPivot) {
-      this.bikeForkSteerPivot.rotation.y = this.currentSteer * 0.44;
+      this.bikeForkSteerPivot.rotation.y = this.currentSteer * 0.42;
     } else {
       this.steeringWheelSpin.rotation.y = this.currentSteer * 1.5;
     }
 
-    // Each wheel sits on its own ground patch (within suspension travel limits)
-    for (let wi = 0; wi < numWheels; wi++) {
+    // Each car wheel sits on its own ground patch (motorcycle wheels lean with bodyPivot)
+    for (let wi = 0; wi < this.wheelAllPivots.length; wi++) {
       const targetWheelOffset = this.grounded
         ? THREE.MathUtils.clamp(postGrounds[wi] - this.pos.y, -0.14, 0.2)
         : -0.12;
