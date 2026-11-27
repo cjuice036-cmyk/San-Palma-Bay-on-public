@@ -56,10 +56,11 @@ export interface InteriorBuildContext {
   shadowMeshes?: THREE.Mesh[];
   lowShader?: boolean;
   castShadows?: boolean;
+  onSavePoint?: (point: { x: number; y: number; z: number }, pivot: THREE.Group) => void;
 }
 
 export interface EnterableSpec {
-  id: 'cafe' | 'bank' | 'showroom' | 'mart' | 'gym';
+  id: 'cafe' | 'bank' | 'showroom' | 'mart' | 'gym' | 'safehouse';
   name: string;
   bx: number;
   bz: number;
@@ -140,13 +141,15 @@ export function buildEnterableBuilding(
     color:
       id === 'cafe'
         ? 0xfef3c7
-        : id === 'bank'
-          ? 0xe2e8f0
-          : id === 'showroom'
-            ? 0x334155
-            : id === 'gym'
-              ? 0x1e293b
-              : 0xf1f5f9,
+        : id === 'safehouse'
+          ? 0xfaf5ef
+          : id === 'bank'
+            ? 0xe2e8f0
+            : id === 'showroom'
+              ? 0x334155
+              : id === 'gym'
+                ? 0x1e293b
+                : 0xf1f5f9,
     roughness: 0.85,
     metalness: 0.04,
   });
@@ -169,7 +172,7 @@ export function buildEnterableBuilding(
 
   // 1. Interior Floor & Ground Ceiling Slab
   const floorMat = new THREE.MeshStandardMaterial({
-    map: id === 'cafe' ? textures.floorWood : textures.floorTile,
+    map: id === 'cafe' || id === 'safehouse' ? textures.floorWood : textures.floorTile,
     color:
       id === 'bank'
         ? 0xf8fafc
@@ -185,29 +188,42 @@ export function buildEnterableBuilding(
   addBox(bw - 0.2, 0.04, bd - 0.2, bx, baseY + 0.02, bz, floorMat, false, true);
   addBox(bw - 0.1, 0.22, bd - 0.1, bx, baseY + groundH - 0.11, bz, innerWallMat, true, true);
 
-  // 2. Upper Stories (above ground floor ceiling) + Rooftop Penthouse
-  const upperH = Math.max(2, totalH - groundH);
-  const upperMesh = new THREE.Mesh(SHARED_UNIT_BOX, [
-    upperTowerMat,
-    upperTowerMat,
-    roofMat,
-    innerWallMat,
-    upperTowerMat,
-    upperTowerMat,
-  ]);
-  upperMesh.scale.set(bw, upperH, bd);
-  upperMesh.position.set(bx, baseY + groundH + upperH * 0.5, bz);
-  upperMesh.castShadow = allowShadows;
-  upperMesh.receiveShadow = true;
-  if (ctx.shadowMeshes) ctx.shadowMeshes.push(upperMesh);
-  group.add(upperMesh);
+  // 2. Upper Stories (for multi-story buildings) OR Cozy Residential Roof (for safehouse)
+  if (totalH > groundH + 0.5) {
+    const upperH = Math.max(2, totalH - groundH);
+    const upperMesh = new THREE.Mesh(SHARED_UNIT_BOX, [
+      upperTowerMat,
+      upperTowerMat,
+      roofMat,
+      innerWallMat,
+      upperTowerMat,
+      upperTowerMat,
+    ]);
+    upperMesh.scale.set(bw, upperH, bd);
+    upperMesh.position.set(bx, baseY + groundH + upperH * 0.5, bz);
+    upperMesh.castShadow = allowShadows;
+    upperMesh.receiveShadow = true;
+    if (ctx.shadowMeshes) ctx.shadowMeshes.push(upperMesh);
+    group.add(upperMesh);
 
-  const pent = new THREE.Mesh(SHARED_UNIT_BOX, roofMat);
-  pent.scale.set(bw * 0.42, 1.6, bd * 0.42);
-  pent.position.set(bx, baseY + totalH + 0.8, bz);
-  pent.castShadow = allowShadows;
-  if (ctx.shadowMeshes) ctx.shadowMeshes.push(pent);
-  group.add(pent);
+    const pent = new THREE.Mesh(SHARED_UNIT_BOX, roofMat);
+    pent.scale.set(bw * 0.42, 1.6, bd * 0.42);
+    pent.position.set(bx, baseY + totalH + 0.8, bz);
+    pent.castShadow = allowShadows;
+    if (ctx.shadowMeshes) ctx.shadowMeshes.push(pent);
+    group.add(pent);
+  } else {
+    const terracottaMat = new THREE.MeshStandardMaterial({
+      color: 0x9a3412,
+      roughness: 0.78,
+      metalness: 0.06,
+    });
+    disposables.push(terracottaMat);
+    // Stepped coastal terracotta roof cap + eaves
+    addBox(bw + 1.2, 0.35, bd + 1.2, bx, baseY + groundH + 0.18, bz, terracottaMat, true, true);
+    addBox(bw * 0.78, 0.9, bd * 0.78, bx, baseY + groundH + 0.78, bz, terracottaMat, true, true);
+    addBox(bw * 0.48, 0.8, bd * 0.48, bx, baseY + groundH + 1.55, bz, terracottaMat, true, true);
+  }
 
   // 3. Exterior Ground-Floor Shell (3 solid walls + 1 storefront wall with open doorway + display windows)
   const buildSolidWallNS = (zPos: number, isOuterNorth: boolean) => {
@@ -294,13 +310,15 @@ export function buildEnterableBuilding(
   const signColor =
     id === 'cafe'
       ? 0x2dd4bf
-      : id === 'bank'
-        ? 0xfacc15
-        : id === 'showroom'
-          ? 0x38bdf8
-          : id === 'gym'
-            ? 0xf97316
-            : 0x4ade80;
+      : id === 'safehouse'
+        ? 0x38bdf8
+        : id === 'bank'
+          ? 0xfacc15
+          : id === 'showroom'
+            ? 0x38bdf8
+            : id === 'gym'
+              ? 0xf97316
+              : 0x4ade80;
   const signMat = new THREE.MeshStandardMaterial({
     color: signColor,
     emissive: signColor,
@@ -683,6 +701,138 @@ export function buildEnterableBuilding(
     addBox(4.4, 1.04, 1.15, recX, baseY + 0.52, recZ, woodCounterMat);
     addBox(4.6, 0.08, 1.3, recX, baseY + 1.07, recZ, steelMat);
     addWallCollider(recX - 2.3, recX + 2.3, recZ - 0.7, recZ + 0.7, baseY + 1.25);
+  } else if (id === 'safehouse') {
+    const sofaMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.78,
+      metalness: 0.05,
+    });
+    const cushionMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.74,
+    });
+    const rugMat = new THREE.MeshStandardMaterial({
+      color: 0x7c2d12,
+      roughness: 0.92,
+    });
+    const bedSheetMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      roughness: 0.82,
+    });
+    const blanketMat = new THREE.MeshStandardMaterial({
+      color: 0x0369a1,
+      roughness: 0.85,
+    });
+    const tvScreenMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      emissive: 0x1e293b,
+      emissiveIntensity: 0.8,
+      roughness: 0.18,
+    });
+    const saveFloppyMat = new THREE.MeshStandardMaterial({
+      color: 0x0284c7,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.95,
+      roughness: 0.25,
+      metalness: 0.35,
+    });
+    const saveRingMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    disposables.push(
+      sofaMat,
+      cushionMat,
+      rugMat,
+      bedSheetMat,
+      blanketMat,
+      tvScreenMat,
+      saveFloppyMat,
+      saveRingMat,
+    );
+
+    // Living Room Rug & Sofa + Coffee Table + TV Console (North side)
+    addBox(6.8, 0.03, 5.2, bx - 1.5, baseY + 0.04, bz - 3.8, rugMat, false, true);
+    // Sofa facing North wall TV
+    addBox(3.8, 0.45, 1.1, bx - 1.5, baseY + 0.24, bz - 2.3, sofaMat);
+    addBox(3.8, 0.55, 0.32, bx - 1.5, baseY + 0.65, bz - 1.85, sofaMat);
+    addBox(0.32, 0.55, 1.1, bx - 3.25, baseY + 0.45, bz - 2.3, sofaMat);
+    addBox(0.32, 0.55, 1.1, bx + 0.25, baseY + 0.45, bz - 2.3, sofaMat);
+    addBox(0.6, 0.25, 0.25, bx - 2.6, baseY + 0.58, bz - 2.15, cushionMat);
+    addBox(0.6, 0.25, 0.25, bx - 0.4, baseY + 0.58, bz - 2.15, cushionMat);
+    addWallCollider(bx - 3.5, bx + 0.5, bz - 2.95, bz - 1.65, baseY + 1.0);
+
+    // Coffee Table
+    addBox(2.2, 0.08, 1.0, bx - 1.5, baseY + 0.42, bz - 4.0, woodCounterMat);
+    addBox(0.12, 0.4, 0.12, bx - 2.4, baseY + 0.2, bz - 4.35, trimDarkMat);
+    addBox(0.12, 0.4, 0.12, bx - 0.6, baseY + 0.2, bz - 4.35, trimDarkMat);
+    addBox(0.12, 0.4, 0.12, bx - 2.4, baseY + 0.2, bz - 3.65, trimDarkMat);
+    addBox(0.12, 0.4, 0.12, bx - 0.6, baseY + 0.2, bz - 3.65, trimDarkMat);
+    addWallCollider(bx - 2.65, bx - 0.35, bz - 4.55, bz - 3.45, baseY + 0.6);
+
+    // TV Credenza + Widescreen TV against North wall (bz - bd*0.5 + 1.1)
+    const tvZ = bz - bd * 0.5 + 1.15;
+    addBox(3.4, 0.65, 0.75, bx - 1.5, baseY + 0.33, tvZ, woodCounterMat);
+    addBox(2.6, 1.35, 0.14, bx - 1.5, baseY + 1.48, tvZ - 0.12, trimDarkMat);
+    addBox(2.4, 1.18, 0.16, bx - 1.5, baseY + 1.48, tvZ - 0.09, tvScreenMat, false, false);
+    addWallCollider(bx - 3.3, bx + 0.3, tvZ - 0.45, tvZ + 0.45, baseY + 2.2);
+
+    // Kitchenette Counter + Fridge + Dining Table (South-West & South-Center)
+    const kitZ = bz + bd * 0.5 - 1.25;
+    addBox(5.6, 0.96, 1.15, bx - 2.2, baseY + 0.48, kitZ, woodCounterMat);
+    addBox(5.7, 0.08, 1.25, bx - 2.2, baseY + 0.99, kitZ, steelMat);
+    addBox(1.25, 2.25, 1.2, bx - 6.0, baseY + 1.13, kitZ, steelMat);
+    addWallCollider(bx - 6.7, bx + 0.7, kitZ - 0.7, kitZ + 0.7, baseY + 2.3);
+
+    // Dining Table & 2 Chairs
+    addBox(2.0, 0.08, 1.3, bx + 0.5, baseY + 0.78, bz + 3.4, woodCounterMat);
+    addBox(0.16, 0.76, 0.16, bx + 0.5, baseY + 0.38, bz + 3.4, trimDarkMat);
+    addBox(0.55, 0.46, 0.55, bx - 0.85, baseY + 0.23, bz + 3.4, cushionMat);
+    addBox(0.55, 0.46, 0.55, bx + 1.85, baseY + 0.23, bz + 3.4, cushionMat);
+    addWallCollider(bx - 0.6, bx + 1.6, bz + 2.7, bz + 4.1, baseY + 1.0);
+
+    // Bedroom Area (East wing): Double Bed, Pillows & Nightstand
+    const bedX = bx + 6.4;
+    const bedZ = bz - 3.0;
+    addBox(2.9, 0.44, 3.6, bedX, baseY + 0.22, bedZ, woodCounterMat);
+    addBox(2.7, 0.28, 3.4, bedX, baseY + 0.56, bedZ, bedSheetMat);
+    addBox(2.72, 0.29, 2.2, bedX, baseY + 0.58, bedZ + 0.55, blanketMat);
+    addBox(2.95, 1.1, 0.22, bedX, baseY + 0.7, bedZ - 1.75, woodCounterMat);
+    addBox(0.95, 0.18, 0.55, bedX - 0.65, baseY + 0.76, bedZ - 1.25, bedSheetMat);
+    addBox(0.95, 0.18, 0.55, bedX + 0.65, baseY + 0.76, bedZ - 1.25, bedSheetMat);
+    addBox(0.8, 0.62, 0.8, bedX - 2.15, baseY + 0.31, bedZ - 1.35, woodCounterMat);
+    addBox(0.32, 0.38, 0.32, bedX - 2.15, baseY + 0.82, bedZ - 1.35, warmCeilingMat, false, false);
+    addWallCollider(bedX - 1.6, bedX + 1.6, bedZ - 1.9, bedZ + 1.9, baseY + 1.2);
+
+    // Floating Rotating 3D Save Icon (Floppy Diskette + Glowing Floor Ring) in Central Living Area
+    const saveX = bx - 5.2;
+    const saveZ = bz - 0.2;
+    const ringGeo = new THREE.RingGeometry(0.68, 0.88, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMesh = new THREE.Mesh(ringGeo, saveRingMat);
+    ringMesh.position.set(saveX, baseY + 0.06, saveZ);
+    group.add(ringMesh);
+    disposables.push(ringGeo);
+
+    const savePivot = new THREE.Group();
+    savePivot.position.set(saveX, baseY + 1.28, saveZ);
+    group.add(savePivot);
+
+    const diskBodyGeo = new THREE.BoxGeometry(0.64, 0.68, 0.09);
+    const diskShutterGeo = new THREE.BoxGeometry(0.34, 0.22, 0.105);
+    const diskLabelGeo = new THREE.BoxGeometry(0.46, 0.28, 0.102);
+    disposables.push(diskBodyGeo, diskShutterGeo, diskLabelGeo);
+
+    const diskBody = new THREE.Mesh(diskBodyGeo, saveFloppyMat);
+    const diskShutter = new THREE.Mesh(diskShutterGeo, steelMat);
+    diskShutter.position.set(0.03, 0.21, 0);
+    const diskLabel = new THREE.Mesh(diskLabelGeo, bedSheetMat);
+    diskLabel.position.set(0, -0.14, 0);
+    savePivot.add(diskBody, diskShutter, diskLabel);
+
+    ctx.onSavePoint?.({ x: saveX, y: baseY + 1.28, z: saveZ }, savePivot);
   }
 
   const zone: InteriorZone = {

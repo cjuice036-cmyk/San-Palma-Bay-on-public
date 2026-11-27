@@ -1,6 +1,6 @@
-import { ArrowLeft, Play, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, FolderOpen, Play, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
-import type { QualityPreset, ResolvedQualityTier } from '../game/types';
+import type { QualityPreset, ResolvedQualityTier, SanPalmaSaveData } from '../game/types';
 
 const MENU_HERO_IMG = '/src/assets/images/menu_san_palma_hero_1795597472999.jpg';
 
@@ -23,7 +23,9 @@ interface MainMenuProps {
   touchControls: boolean;
   qualityPreset: QualityPreset;
   resolvedQualityTier: ResolvedQualityTier;
+  savedGame: SanPalmaSaveData | null;
   onPlay: () => void;
+  onLoadSave: () => void;
   onChangeVolume: (volume: number) => void;
   onToggleMute: () => void;
   onTestVolume: () => void;
@@ -37,7 +39,9 @@ export function MainMenu({
   touchControls,
   qualityPreset,
   resolvedQualityTier,
+  savedGame,
   onPlay,
+  onLoadSave,
   onChangeVolume,
   onToggleMute,
   onTestVolume,
@@ -94,14 +98,43 @@ export function MainMenu({
             </p>
 
             <div className="mt-8 flex flex-col items-start gap-4">
-              <button
-                type="button"
-                onClick={onPlay}
-                className="flex min-h-[48px] items-center gap-2.5 rounded-lg bg-amber-500 px-8 py-3 text-base font-bold text-slate-950 shadow-xl transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
-              >
-                <Play className="h-4 w-4 fill-slate-950" />
-                <span>Play</span>
-              </button>
+              {savedGame ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={onLoadSave}
+                      className="flex min-h-[48px] items-center gap-2.5 rounded-lg bg-amber-500 px-7 py-3 text-base font-bold text-slate-950 shadow-xl transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
+                    >
+                      <FolderOpen className="h-4 w-4" />
+                      <span>Load Saved Game</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onPlay}
+                      className="flex min-h-[48px] items-center gap-2 rounded-lg border border-white/25 bg-slate-900/80 px-6 py-3 text-base font-semibold text-white shadow-lg transition-colors hover:border-amber-400/70 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
+                    >
+                      <Play className="h-4 w-4" />
+                      <span>New Game</span>
+                    </button>
+                  </div>
+
+                  <p className="text-xs font-medium text-slate-300 tabular-nums">
+                    Saved: {savedGame.activeCharacter.toUpperCase()} · {savedGame.district} · $
+                    {savedGame.cash.toLocaleString()} · Respect {savedGame.respect}
+                  </p>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onPlay}
+                  className="flex min-h-[48px] items-center gap-2.5 rounded-lg bg-amber-500 px-8 py-3 text-base font-bold text-slate-950 shadow-xl transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
+                >
+                  <Play className="h-4 w-4 fill-slate-950" />
+                  <span>Play</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -274,7 +307,7 @@ export function MainMenu({
       {/* Quiet Footer */}
       <footer className="relative z-10 flex items-center justify-between px-6 pb-5 text-xs text-slate-400 sm:px-12 sm:pb-7">
         <span>Marc · Miggy · Zach</span>
-        <span>Press Play to begin</span>
+        <span>{savedGame ? 'Load Saved Game or start New Game' : 'Press Play to begin'}</span>
       </footer>
     </div>
   );

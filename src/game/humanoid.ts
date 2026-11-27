@@ -121,6 +121,7 @@ export class HumanoidRig {
   public punchDuration = 0.34;
   public punchSide: 1 | -1 = -1;
   private doorReach = 0;
+  private carjackGrab = 0;
   private umbrellaGroup: THREE.Group | null = null;
   private umbrellaCanopy: THREE.Mesh | null = null;
   private umbrellaActive = false;
@@ -1169,6 +1170,10 @@ export class HumanoidRig {
     this.doorReach = THREE.MathUtils.clamp(amount, 0, 1);
   }
 
+  public setCarjackGrab(amount: number): void {
+    this.carjackGrab = THREE.MathUtils.clamp(amount, 0, 1);
+  }
+
   public setTalkEmotion(emotion: 'calm' | 'angry'): void {
     this.talkEmotion = emotion;
   }
@@ -1345,6 +1350,7 @@ export class HumanoidRig {
     chestClutch = false,
     exerciseKind: 'curls' | 'bag' | 'situps' | null = null,
     driveStyle: 'car' | 'sportbike' | 'chopper' = 'car',
+    isHugging = false,
   ): void {
     if (this.ragdollActive) return;
 
@@ -1424,6 +1430,27 @@ export class HumanoidRig {
       tRHipX = -0.16;
       tRKneeX = 0.34;
       blendRate = 20;
+    } else if (isHugging) {
+      // Warm friendly embrace: lean chest gently forward and wrap both arms around friend
+      const pat = Math.sin(elapsed * 5.2) * 0.06;
+      tPelvisY = 0.91;
+      tTorsoX = 0.15;
+      tHeadX = 0.08;
+      tHeadY = 0.16;
+
+      tLShX = -1.32 + pat;
+      tLShY = 0.32;
+      tLShZ = -0.44;
+      tLElX = -1.02 - pat * 0.5;
+
+      tRShX = -1.32 - pat;
+      tRShY = -0.32;
+      tRShZ = 0.44;
+      tRElX = -1.02 + pat * 0.5;
+
+      tLHipZ = 0.05;
+      tRHipZ = -0.05;
+      blendRate = 13;
     } else if (exerciseKind) {
       if (exerciseKind === 'curls') {
         const repL = Math.sin(elapsed * 5.2);
@@ -1840,6 +1867,21 @@ export class HumanoidRig {
       tLShZ = THREE.MathUtils.lerp(tLShZ, 0.24, dr);
       tLElX = THREE.MathUtils.lerp(tLElX, -0.45, dr);
       blendRate = Math.max(blendRate, 18);
+    }
+
+    if (this.carjackGrab > 0.01) {
+      const cg = this.carjackGrab;
+      tTorsoX += 0.28 * cg;
+      tTorsoY -= 0.42 * cg;
+      tHeadX -= 0.1 * cg;
+      tHeadY += 0.22 * cg;
+      tLShX = THREE.MathUtils.lerp(tLShX, -1.48, cg);
+      tLShZ = THREE.MathUtils.lerp(tLShZ, 0.05, cg);
+      tLElX = THREE.MathUtils.lerp(tLElX, -0.82, cg);
+      tRShX = THREE.MathUtils.lerp(tRShX, -1.42, cg);
+      tRShZ = THREE.MathUtils.lerp(tRShZ, -0.08, cg);
+      tRElX = THREE.MathUtils.lerp(tRElX, -0.78, cg);
+      blendRate = Math.max(blendRate, 24);
     }
 
     // Startle flinch overlay (reacting to loud horns, revving engines, tire screeches, crashes)

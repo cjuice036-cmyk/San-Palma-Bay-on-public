@@ -32,7 +32,13 @@ export interface ActiveNpcSpeech {
   worldX: number;
   worldY: number;
   worldZ: number;
+  visible: boolean;
+  durationSec: number;
+  startedAt: number;
+  fallbackAt: number;
   expiresAt: number;
+  utteranceActive: boolean;
+  voiceProfile?: 'marc' | 'miggy' | 'zach';
 }
 
 export interface ProjectedSpeechBubble {

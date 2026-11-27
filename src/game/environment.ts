@@ -363,6 +363,19 @@ export class AtmosphereSystem {
     return { weather: next, label: WEATHER_LABELS[next] };
   }
 
+  public setTimeAndWeather(timeOfDay: number, weather: WeatherType): void {
+    this.timeOfDay = ((timeOfDay % 24) + 24) % 24;
+    this.weather = WEATHER_ORDER.includes(weather) ? weather : 'clear';
+    this.weatherChangeTimer = 55;
+    if (this.weather === 'rain' || this.weather === 'storm') {
+      this.rainIntensity = this.weather === 'storm' ? 0.95 : 0.65;
+      this.wetness = 0.7;
+    } else {
+      this.rainIntensity = 0;
+      this.wetness = 0;
+    }
+  }
+
   private pickNextDynamicWeather(): void {
     const roll = Math.random();
     if (this.weather === 'clear') {

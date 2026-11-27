@@ -75,11 +75,64 @@ export class SoundEngine {
   private masterVolume = 0.72;
   private initialized = false;
   private lastVoiceMs = 0;
+  private cachedVoices: SpeechSynthesisVoice[] = [];
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private pendingSpeakTimer: number | null = null;
+  private voiceSafetyTimer: number | null = null;
+  private voiceToken = 0;
+  private ttsActive = false;
+  private voicesListenerAttached = false;
+
+  private refreshVoices(): SpeechSynthesisVoice[] {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return [];
+    }
+    try {
+      const synth = window.speechSynthesis;
+      if (!this.voicesListenerAttached) {
+        this.voicesListenerAttached = true;
+        synth.addEventListener?.('voiceschanged', () => {
+          try {
+            const updated = synth.getVoices();
+            if (updated.length > 0) this.cachedVoices = updated;
+          } catch {
+            // Ignore voiceschanged error
+          }
+        });
+      }
+      const live = synth.getVoices();
+      if (live.length > 0) {
+        this.cachedVoices = live;
+      }
+      return this.cachedVoices;
+    } catch {
+      return this.cachedVoices;
+    }
+  }
+
+  public stopAllVoice(): void {
+    this.voiceToken++;
+    this.ttsActive = false;
+    this.activeUtterance = null;
+    if (this.pendingSpeakTimer !== null) {
+      window.clearTimeout(this.pendingSpeakTimer);
+      this.pendingSpeakTimer = null;
+    }
+    if (this.voiceSafetyTimer !== null) {
+      window.clearTimeout(this.voiceSafetyTimer);
+      this.voiceSafetyTimer = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore TTS cancel errors
+      }
+    }
+  }
 
   public unlock(): void {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.getVoices();
-    }
+    this.refreshVoices();
     if (this.initialized) {
       if (this.ctx && this.ctx.state === 'suspended') {
         void this.ctx.resume();
@@ -336,12 +389,8 @@ export class SoundEngine {
 
   public setMuted(mute: boolean): void {
     this.muted = mute;
-    if (mute && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore TTS cancel errors
-      }
+    if (mute) {
+      this.stopAllVoice();
     }
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(
@@ -370,6 +419,89 @@ export class SoundEngine {
         gain.connect(this.masterGain);
         osc.start(t + idx * 0.055);
         osc.stop(t + idx * 0.055 + 0.15);
+      });
+    } catch {
+      // Ignore WebAudio error
+    }
+  }
+
+  public playSaveConfirm(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted || this.masterVolume <= 0.01) return;
+    try {
+      const t = this.ctx.currentTime;
+      const notes = [587.33, 880, 1174.66];
+      notes.forEach((f, idx) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        const start = t + idx * 0.07;
+        osc.frequency.setValueAtTime(f, start);
+        gain.gain.setValueAtTime(0.16, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(start);
+        osc.stop(start + 0.25);
+      });
+    } catch {
+      // Ignore WebAudio error
+    }
+  }
+
+  public playCheckpointChime(isLapComplete = false): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted || this.masterVolume <= 0.01) return;
+    try {
+      const t = this.ctx.currentTime;
+      const notes = isLapComplete ? [523.25, 659.25, 783.99, 1046.5] : [659.25, 880];
+      notes.forEach((f, idx) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        const start = t + idx * 0.06;
+        osc.frequency.setValueAtTime(f, start);
+        gain.gain.setValueAtTime(0.14, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(start);
+        osc.stop(start + 0.19);
+      });
+    } catch {
+      // Ignore WebAudio error
+    }
+  }
+
+  public playMissionPassed(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted || this.masterVolume <= 0.01) return;
+    try {
+      const t = this.ctx.currentTime;
+      const melody: [number, number, number][] = [
+        [392.0, 0, 0.18],
+        [493.88, 0.12, 0.18],
+        [587.33, 0.24, 0.22],
+        [783.99, 0.38, 0.65],
+        [392.0, 0.38, 0.65],
+        [493.88, 0.38, 0.65],
+      ];
+      melody.forEach(([freq, offset, dur]) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        const start = t + offset;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.14, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(start);
+        osc.stop(start + dur + 0.02);
       });
     } catch {
       // Ignore WebAudio error
@@ -892,6 +1024,63 @@ export class SoundEngine {
     gain.connect(this.masterGain);
     osc.start(t + 0.01);
     osc.stop(t + 0.095);
+  }
+
+  public playCarBreakIn(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    // Elbow thump + glass/lock pop
+    if (this.noiseBuffer) {
+      const nSrc = this.ctx.createBufferSource();
+      nSrc.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3400, t + 0.02);
+      bp.frequency.exponentialRampToValueAtTime(1400, t + 0.14);
+      bp.Q.value = 1.6;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.24, t + 0.02);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+      nSrc.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(this.masterGain);
+      nSrc.start(t + 0.02);
+      nSrc.stop(t + 0.16);
+    }
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, t);
+    osc.frequency.exponentialRampToValueAtTime(48, t + 0.1);
+    gain.gain.setValueAtTime(0.26, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.12);
+  }
+
+  public playDrinkLemonade(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    // Ice clinks + refreshing chime
+    for (const [offset, freq] of [
+      [0, 1480],
+      [0.075, 1920],
+      [0.16, 1046.5],
+      [0.24, 1318.5],
+    ] as const) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = offset < 0.15 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t + offset);
+      gain.gain.setValueAtTime(offset < 0.15 ? 0.11 : 0.14, t + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.18);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t + offset);
+      osc.stop(t + offset + 0.19);
+    }
   }
 
   public playBikeKickstand(): void {
@@ -1676,10 +1865,11 @@ export class SoundEngine {
     text: string,
     urgent = true,
     distanceMeters = 0,
-  ): void {
+    callbacks?: { onStart?: () => void; onEnd?: () => void },
+  ): boolean {
     const speakerId =
       characterId === 'marc' ? -101 : characterId === 'miggy' ? -102 : -103;
-    this.speakNpcLine(
+    return this.speakNpcLine(
       text,
       speakerId,
       'gangster',
@@ -1687,6 +1877,7 @@ export class SoundEngine {
       urgent,
       'male',
       characterId,
+      callbacks,
     );
   }
 
@@ -1698,28 +1889,45 @@ export class SoundEngine {
     urgent = false,
     gender: 'male' | 'female' = 'male',
     voiceProfile?: 'marc' | 'miggy' | 'zach',
-  ): void {
-    if (this.muted) return;
+    callbacks?: { onStart?: () => void; onEnd?: () => void },
+  ): boolean {
+    if (this.muted) return false;
     const now = performance.now();
-    if (!urgent && now - this.lastVoiceMs < 2100) return;
-    if (urgent && now - this.lastVoiceMs < 550) return;
+    if (!urgent && now - this.lastVoiceMs < 2100) return false;
+    if (urgent && now - this.lastVoiceMs < 550) return false;
     this.lastVoiceMs = now;
 
     if (tone === 'police') {
       this.playPoliceRadioChirp();
     }
 
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return false;
+    }
     try {
       const synth = window.speechSynthesis;
-      if (urgent) {
-        synth.cancel();
-      } else if (synth.speaking) {
-        return;
+      if (
+        !urgent &&
+        (synth.speaking ||
+          synth.pending ||
+          this.pendingSpeakTimer !== null ||
+          this.ttsActive)
+      ) {
+        return false;
       }
 
+      if (this.pendingSpeakTimer !== null) {
+        window.clearTimeout(this.pendingSpeakTimer);
+        this.pendingSpeakTimer = null;
+      }
+      if (this.voiceSafetyTimer !== null) {
+        window.clearTimeout(this.voiceSafetyTimer);
+        this.voiceSafetyTimer = null;
+      }
+
+      const token = ++this.voiceToken;
       const utter = new SpeechSynthesisUtterance(text);
-      const voices = synth.getVoices();
+      const voices = this.refreshVoices();
       const englishVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
       const pool = englishVoices.length > 0 ? englishVoices : voices;
 
@@ -1807,18 +2015,83 @@ export class SoundEngine {
       utter.pitch = Math.max(0.52, Math.min(1.45, pitchBase));
       utter.rate = Math.max(0.75, Math.min(1.3, rateBase));
 
-      synth.speak(utter);
+      let started = false;
+      let ended = false;
+      const handleStart = () => {
+        if (token !== this.voiceToken || started) return;
+        started = true;
+        this.ttsActive = true;
+        callbacks?.onStart?.();
+      };
+      const handleEnd = () => {
+        if (ended) return;
+        ended = true;
+        if (this.voiceSafetyTimer !== null) {
+          window.clearTimeout(this.voiceSafetyTimer);
+          this.voiceSafetyTimer = null;
+        }
+        if (token === this.voiceToken) {
+          this.ttsActive = false;
+          this.activeUtterance = null;
+        }
+        callbacks?.onEnd?.();
+      };
+
+      utter.onstart = handleStart;
+      utter.onend = handleEnd;
+      utter.onerror = handleEnd;
+
+      // Retain strong reference so Android WebView GC doesn't drop onstart/onend callbacks
+      this.activeUtterance = utter;
+      this.ttsActive = true;
+
+      // Safety timeout in case a restricted WebView fails to emit onend
+      const maxVoiceMs = Math.max(4800, text.length * 115 + 2600);
+      this.voiceSafetyTimer = window.setTimeout(() => {
+        if (token === this.voiceToken) {
+          handleEnd();
+        }
+      }, maxVoiceMs);
+
+      const startSpeaking = () => {
+        if (token !== this.voiceToken) return;
+        try {
+          if (synth.paused) synth.resume();
+          synth.speak(utter);
+        } catch {
+          handleEnd();
+        }
+      };
+
+      // Android WebView drops or stalls utterances if cancel() + speak() happen synchronously
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+        this.pendingSpeakTimer = window.setTimeout(() => {
+          this.pendingSpeakTimer = null;
+          startSpeaking();
+        }, 55);
+      } else {
+        startSpeaking();
+      }
+      return true;
     } catch {
-      // Ignore speechSynthesis errors on restricted platforms
+      this.ttsActive = false;
+      this.activeUtterance = null;
+      return false;
     }
   }
 
   public isSpeakingVoice(): boolean {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
     try {
-      return Boolean(window.speechSynthesis.speaking);
+      return Boolean(
+        this.ttsActive ||
+          this.pendingSpeakTimer !== null ||
+          window.speechSynthesis.speaking ||
+          window.speechSynthesis.pending,
+      );
     } catch {
-      return false;
+      return this.ttsActive || this.pendingSpeakTimer !== null;
     }
   }
 
@@ -2250,9 +2523,7 @@ export class SoundEngine {
   public dispose(): void {
     try {
       this.stopRadioLoop();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      this.stopAllVoice();
       this.engineSubOsc?.stop();
       this.engineOsc1?.stop();
       this.engineOsc2?.stop();

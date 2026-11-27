@@ -96,7 +96,21 @@ export interface RoadSegment {
 export interface MinimapBlip {
   x: number;
   z: number;
-  kind: 'car' | 'police' | 'ped' | 'ramp' | 'interior' | 'gym' | 'plane' | 'airport' | 'crew';
+  kind:
+    | 'car'
+    | 'police'
+    | 'ped'
+    | 'ramp'
+    | 'interior'
+    | 'gym'
+    | 'plane'
+    | 'airport'
+    | 'crew'
+    | 'safehouse'
+    | 'mission'
+    | 'check'
+    | 'enemy'
+    | 'lemonade';
   heading?: number;
   color?: string;
 }
@@ -108,6 +122,15 @@ export interface GymStation {
   x: number;
   z: number;
   yaw: number;
+}
+
+export interface LemonadeStandInfo {
+  x: number;
+  y: number;
+  z: number;
+  vendorX: number;
+  vendorZ: number;
+  vendorYaw: number;
 }
 
 export interface InteriorZone {
@@ -312,6 +335,47 @@ export interface HudSnapshot {
   introActive: boolean;
   introFadeOpacity: number;
   introCanSkip: boolean;
+  respect: number;
+  missionTitle: string | null;
+  missionObjective: string | null;
+  missionCutsceneActive: boolean;
+  missionCanSkip: boolean;
+  missionRewardBanner: {
+    title: string;
+    respectText: string;
+    cashBonus: number;
+  } | null;
+  nearSavePoint: boolean;
+  nearLemonadeStand: boolean;
+}
+
+export interface SanPalmaSaveData {
+  version: 1;
+  savedAt: string;
+  activeCharacter: CharacterId;
+  district: string;
+  cash: number;
+  respect: number;
+  equippedWeapon: WeaponId;
+  weaponAmmo: Record<WeaponId, { clip: number; reserve: number }>;
+  characterFitness: Record<CharacterId, number>;
+  protagonists: Record<
+    CharacterId,
+    {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      health: number;
+      stamina: number;
+      equippedWeapon: WeaponId;
+    }
+  >;
+  timeOfDay: number;
+  weather: WeatherType;
+  industrialTourCompleted: boolean;
+  corruptionCompleted?: boolean;
+  kirsMet?: boolean;
 }
 
 export type GroundSurface =
@@ -334,6 +398,8 @@ export interface WorldQuery {
   ramps: RampCollider[];
   interiors: InteriorZone[];
   gymStations: GymStation[];
+  savePoint: { x: number; y: number; z: number } | null;
+  lemonadeStand: LemonadeStandInfo | null;
   roadCoordsX: number[];
   roadCoordsZ: number[];
   airportBounds: {

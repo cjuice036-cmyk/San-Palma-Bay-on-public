@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Car,
   Crosshair,
+  CupSoda,
   Dumbbell,
   Focus,
   Footprints,
@@ -15,6 +16,7 @@ import {
   PersonStanding,
   Plane,
   RotateCw,
+  Save,
   Swords,
   Users,
 } from 'lucide-react';
@@ -32,6 +34,8 @@ interface MobileControlsProps {
   crouched: boolean;
   activeCharacterName: string;
   nearGymStation: string | null;
+  nearSavePoint: boolean;
+  nearLemonadeStand: boolean;
   onJoystickChange: (x: number, y: number) => void;
   onSprintChange: (active: boolean) => void;
   onFireChange: (active: boolean) => void;
@@ -43,6 +47,8 @@ interface MobileControlsProps {
   onJump: () => void;
   onInteractCar: () => void;
   onExercise: () => void;
+  onSaveGame: () => void;
+  onBuyLemonade: () => void;
   onRagdollDive: () => void;
   onDriveInputChange: (throttle: number, steer: number, handbrake: boolean) => void;
   onFlightPitchChange: (pitch: number) => void;
@@ -61,6 +67,8 @@ export function MobileControls({
   crouched,
   activeCharacterName,
   nearGymStation,
+  nearSavePoint,
+  nearLemonadeStand,
   onJoystickChange,
   onSprintChange,
   onFireChange,
@@ -72,6 +80,8 @@ export function MobileControls({
   onJump,
   onInteractCar,
   onExercise,
+  onSaveGame,
+  onBuyLemonade,
   onRagdollDive,
   onDriveInputChange,
   onFlightPitchChange,
@@ -604,6 +614,34 @@ export function MobileControls({
                 >
                   <Dumbbell className="h-3.5 w-3.5" />
                   <span>TRAIN</span>
+                </button>
+              )}
+              {nearSavePoint && (
+                <button
+                  type="button"
+                  aria-label="Save Game Progress"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onSaveGame();
+                  }}
+                  className="flex h-10 items-center gap-1 rounded-full border border-cyan-400 bg-cyan-500/40 px-3 text-[10px] font-extrabold text-cyan-100 shadow-lg active:scale-95"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>SAVE</span>
+                </button>
+              )}
+              {nearLemonadeStand && (
+                <button
+                  type="button"
+                  aria-label="Buy Lemonade from Kirs"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onBuyLemonade();
+                  }}
+                  className="flex h-10 items-center gap-1 rounded-full border border-yellow-400 bg-yellow-500/40 px-3 text-[10px] font-extrabold text-yellow-100 shadow-lg active:scale-95"
+                >
+                  <CupSoda className="h-3.5 w-3.5" />
+                  <span>BUY $5</span>
                 </button>
               )}
               <button

@@ -342,6 +342,7 @@ export class Vehicle {
   public readonly driverSeat = new THREE.Group();
   public readonly passengerSeat = new THREE.Group();
   public readonly rearPassengerSeat = new THREE.Group();
+  public readonly rearPassengerSeat2 = new THREE.Group();
   private shadowMeshes: THREE.Mesh[] = [];
 
   private wheelSteerPivots: THREE.Group[] = [];
@@ -601,6 +602,8 @@ export class Vehicle {
       this.bodyPivot.add(this.passengerSeat);
       this.rearPassengerSeat.position.copy(this.passengerSeat.position);
       this.bodyPivot.add(this.rearPassengerSeat);
+      this.rearPassengerSeat2.position.copy(this.passengerSeat.position);
+      this.bodyPivot.add(this.rearPassengerSeat2);
 
       // 3. Steerable Front Fork, Handlebars, Headlight & Gauge Pod
       const forkHeadY = isChopper ? 0.84 : 0.76;
@@ -920,6 +923,8 @@ export class Vehicle {
     this.bodyPivot.add(this.passengerSeat);
     this.rearPassengerSeat.position.set(-0.36, clearance + 0.12, cabinZ - 0.62);
     this.bodyPivot.add(this.rearPassengerSeat);
+    this.rearPassengerSeat2.position.set(0.36, clearance + 0.12, cabinZ - 0.62);
+    this.bodyPivot.add(this.rearPassengerSeat2);
 
     const wheelY = Math.min(dashY + 0.035, clearance + 0.6);
     const wheelZ = Math.min(dashZ - 0.2, cabinZ + 0.6);
@@ -983,6 +988,10 @@ export class Vehicle {
     for (let i = 0; i < this.shadowMeshes.length; i++) {
       this.shadowMeshes[i].castShadow = enabled;
     }
+  }
+
+  public hasRearSeats(): boolean {
+    return !this.isMotorcycle && this.spec.type !== 'sports';
   }
 
   public setDriverDoorAngle(targetAngle: number): void {

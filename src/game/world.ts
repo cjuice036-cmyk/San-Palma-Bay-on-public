@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { buildEnterableBuilding, InteriorLightEntry } from './interiors';
 import { ProceduralTexturePack } from './textures';
-import { BuildingCollider, GroundSurface, GymStation, InteriorZone, RampCollider, WorldQuery } from './types';
+import { BuildingCollider, GroundSurface, GymStation, InteriorZone, LemonadeStandInfo, RampCollider, WorldQuery } from './types';
 
 const SHARED_WORLD_UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 
@@ -59,6 +59,9 @@ export function buildSanPalmaWorld(
   const buildings: BuildingCollider[] = [];
   const interiors: InteriorZone[] = [];
   const gymStations: GymStation[] = [];
+  let savePoint: { x: number; y: number; z: number } | null = null;
+  let saveIconPivot: THREE.Group | null = null;
+  let lemonadeStand: LemonadeStandInfo | null = null;
   const ramps: RampCollider[] = [
     // 1. Harbor Pier Stunt Ramp launching west into the bay
     {
@@ -622,11 +625,12 @@ export function buildSanPalmaWorld(
         // Landmark buildings get full walk-in 3D interiors & open storefronts
         const isCafe = cx === -30 && cz === -30 && bi === 0;
         const isGym = cx === -30 && cz === -90 && bi === 0;
+        const isSafehouse = cx === -30 && cz === -150 && bi === 0;
         const isBank = cx === 30 && cz === -30 && bi === 0;
         const isShowroom = cx === -30 && cz === 90 && bi === 0;
         const isMart = cx === 30 && cz === 90 && bi === 0;
 
-        if (isCafe || isGym || isBank || isShowroom || isMart) {
+        if (isCafe || isGym || isSafehouse || isBank || isShowroom || isMart) {
           const interiorSpec = isCafe
             ? {
                 id: 'cafe' as const,
@@ -651,41 +655,53 @@ export function buildSanPalmaWorld(
                   doorWidth: 4.4,
                   doorHeight: 3.4,
                 }
-              : isBank
+              : isSafehouse
                 ? {
-                    id: 'bank' as const,
-                    name: 'San Palma National Bank',
-                    bw: 16,
-                    bd: 26,
-                    groundH: 5.0,
-                    totalH: 29,
+                    id: 'safehouse' as const,
+                    name: "Marc's Safehouse",
+                    bw: 20,
+                    bd: 18,
+                    groundH: 4.2,
+                    totalH: 4.2,
                     doorSide: 'W' as const,
-                    doorWidth: 3.8,
-                    doorHeight: 3.6,
+                    doorWidth: 3.6,
+                    doorHeight: 3.1,
                   }
-                : isShowroom
+                : isBank
                   ? {
-                      id: 'showroom' as const,
-                      name: 'Bay Motors Showroom',
-                      bw: 26,
-                      bd: 24,
+                      id: 'bank' as const,
+                      name: 'San Palma National Bank',
+                      bw: 16,
+                      bd: 26,
                       groundH: 5.0,
-                      totalH: 12,
-                      doorSide: 'S' as const,
-                      doorWidth: 5.4,
-                      doorHeight: 3.8,
-                    }
-                  : {
-                      id: 'mart' as const,
-                      name: 'Palma 24/7 Mart',
-                      bw: 17,
-                      bd: 24,
-                      groundH: 4.4,
-                      totalH: 14,
-                      doorSide: 'S' as const,
+                      totalH: 29,
+                      doorSide: 'W' as const,
                       doorWidth: 3.8,
-                      doorHeight: 3.4,
-                    };
+                      doorHeight: 3.6,
+                    }
+                  : isShowroom
+                    ? {
+                        id: 'showroom' as const,
+                        name: 'Bay Motors Showroom',
+                        bw: 26,
+                        bd: 24,
+                        groundH: 5.0,
+                        totalH: 12,
+                        doorSide: 'S' as const,
+                        doorWidth: 5.4,
+                        doorHeight: 3.8,
+                      }
+                    : {
+                        id: 'mart' as const,
+                        name: 'Palma 24/7 Mart',
+                        bw: 17,
+                        bd: 24,
+                        groundH: 4.4,
+                        totalH: 14,
+                        doorSide: 'S' as const,
+                        doorWidth: 3.8,
+                        doorHeight: 3.4,
+                      };
 
           buildEnterableBuilding(
             {
@@ -700,6 +716,10 @@ export function buildSanPalmaWorld(
               shadowMeshes,
               lowShader,
               castShadows,
+              onSavePoint: (pt, pivot) => {
+                savePoint = pt;
+                saveIconPivot = pivot;
+              },
             },
             {
               ...interiorSpec,
@@ -748,6 +768,211 @@ export function buildSanPalmaWorld(
         palmPositions.push([cx - 20, cz + 18], [cx + 20, cz + 18]);
       }
     }
+  }
+
+  // Kirs's Lemonade Stand on the Eastside Industrial South Sidewalk (x: 144, z: 109.2, facing South +Z)
+  {
+    const standX = 144;
+    const standY = 0.14;
+    const standZ = 109.2;
+    const standGroup = new THREE.Group();
+    standGroup.position.set(standX, standY, standZ);
+    group.add(standGroup);
+
+    const yellowWoodMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.72,
+    });
+    const creamWoodMat = new THREE.MeshStandardMaterial({
+      color: 0xfef9c3,
+      roughness: 0.68,
+    });
+    const timberPostMat = new THREE.MeshStandardMaterial({
+      color: 0x92400e,
+      roughness: 0.82,
+    });
+    const glassPitcherMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      roughness: 0.2,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const cupMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      roughness: 0.55,
+    });
+    const strawMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      roughness: 0.45,
+    });
+    const lemonMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.48,
+    });
+
+    // Painted front counter sign ("KIRS'S LEMONADE · $5")
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 192;
+    const sCtx = signCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.fillStyle = '#fef08a';
+      sCtx.fillRect(0, 0, 512, 192);
+      sCtx.strokeStyle = '#ca8a04';
+      sCtx.lineWidth = 10;
+      sCtx.strokeRect(8, 8, 496, 176);
+      sCtx.fillStyle = '#854d0e';
+      sCtx.font = 'bold 42px system-ui, sans-serif';
+      sCtx.textAlign = 'center';
+      sCtx.fillText("KIRS'S LEMONADE", 256, 78);
+      sCtx.fillStyle = '#15803d';
+      sCtx.font = 'bold 34px system-ui, sans-serif';
+      sCtx.fillText('FRESH & ICE COLD · $5', 256, 136);
+    }
+    const signTex = new THREE.CanvasTexture(signCanvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      roughness: 0.5,
+    });
+
+    // Striped canopy awning texture
+    const awningCanvas = document.createElement('canvas');
+    awningCanvas.width = 256;
+    awningCanvas.height = 64;
+    const aCtx = awningCanvas.getContext('2d');
+    if (aCtx) {
+      for (let i = 0; i < 8; i++) {
+        aCtx.fillStyle = i % 2 === 0 ? '#facc15' : '#fef9c3';
+        aCtx.fillRect(i * 32, 0, 32, 64);
+      }
+    }
+    const awningTex = new THREE.CanvasTexture(awningCanvas);
+    awningTex.colorSpace = THREE.SRGBColorSpace;
+    const awningMat = new THREE.MeshStandardMaterial({
+      map: awningTex,
+      roughness: 0.65,
+    });
+
+    const signGeo = new THREE.PlaneGeometry(1.96, 0.72);
+    const pitcherGeo = new THREE.CylinderGeometry(0.12, 0.14, 0.34, 12);
+    const cupGeo = new THREE.CylinderGeometry(0.055, 0.042, 0.13, 10);
+    const strawGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.17, 6);
+    const lemonGeo = new THREE.SphereGeometry(0.055, 10, 8);
+
+    disposables.push(
+      yellowWoodMat,
+      creamWoodMat,
+      timberPostMat,
+      glassPitcherMat,
+      cupMat,
+      strawMat,
+      lemonMat,
+      signTex,
+      signMat,
+      awningTex,
+      awningMat,
+      signGeo,
+      pitcherGeo,
+      cupGeo,
+      strawGeo,
+      lemonGeo,
+    );
+
+    // Base counter
+    const baseMesh = markShadowCaster(new THREE.Mesh(SHARED_WORLD_UNIT_BOX, yellowWoodMat));
+    baseMesh.scale.set(2.2, 0.96, 1.0);
+    baseMesh.position.set(0, 0.48, 0);
+    baseMesh.receiveShadow = true;
+    standGroup.add(baseMesh);
+
+    // Countertop slab
+    const topMesh = markShadowCaster(new THREE.Mesh(SHARED_WORLD_UNIT_BOX, creamWoodMat));
+    topMesh.scale.set(2.34, 0.08, 1.12);
+    topMesh.position.set(0, 1.0, 0);
+    topMesh.receiveShadow = true;
+    standGroup.add(topMesh);
+
+    // Front sign facing South (+Z)
+    const signMesh = new THREE.Mesh(signGeo, signMat);
+    signMesh.position.set(0, 0.48, 0.51);
+    standGroup.add(signMesh);
+
+    // Timber corner posts & striped canopy awning
+    for (const px of [-1.02, 1.02]) {
+      const post = markShadowCaster(new THREE.Mesh(SHARED_WORLD_UNIT_BOX, timberPostMat));
+      post.scale.set(0.09, 2.28, 0.09);
+      post.position.set(px, 1.14, 0.42);
+      standGroup.add(post);
+    }
+
+    const awning = markShadowCaster(new THREE.Mesh(SHARED_WORLD_UNIT_BOX, awningMat));
+    awning.scale.set(2.5, 0.12, 1.55);
+    awning.position.set(0, 2.32, 0.06);
+    awning.rotation.x = 0.1;
+    standGroup.add(awning);
+
+    // Top marquee header
+    const header = new THREE.Mesh(signGeo, signMat);
+    header.scale.set(1.05, 0.46, 1);
+    header.position.set(0, 2.15, 0.84);
+    standGroup.add(header);
+
+    // Glass lemonade pitcher
+    const pitcher = new THREE.Mesh(pitcherGeo, glassPitcherMat);
+    pitcher.position.set(-0.48, 1.21, 0.1);
+    standGroup.add(pitcher);
+
+    // Four paper cups with red straws
+    for (let ci = 0; ci < 4; ci++) {
+      const cxCup = -0.05 + ci * 0.18;
+      const czCup = ci % 2 === 0 ? 0.16 : -0.04;
+      const cup = new THREE.Mesh(cupGeo, cupMat);
+      cup.position.set(cxCup, 1.105, czCup);
+      standGroup.add(cup);
+
+      const straw = new THREE.Mesh(strawGeo, strawMat);
+      straw.position.set(cxCup + 0.012, 1.15, czCup);
+      straw.rotation.z = -0.22;
+      standGroup.add(straw);
+    }
+
+    // Wooden lemon crate + fresh lemons on right end of counter
+    const crate = new THREE.Mesh(SHARED_WORLD_UNIT_BOX, timberPostMat);
+    crate.scale.set(0.42, 0.14, 0.34);
+    crate.position.set(0.78, 1.11, 0.06);
+    standGroup.add(crate);
+
+    const lemonOffsets: [number, number, number][] = [
+      [0.7, 1.2, 0.02],
+      [0.8, 1.2, 0.1],
+      [0.87, 1.2, 0.01],
+      [0.76, 1.26, 0.05],
+    ];
+    for (const [lx, ly, lz] of lemonOffsets) {
+      const lemon = new THREE.Mesh(lemonGeo, lemonMat);
+      lemon.scale.set(1.22, 0.92, 0.92);
+      lemon.position.set(lx, ly, lz);
+      standGroup.add(lemon);
+    }
+
+    buildings.push({
+      minX: standX - 1.15,
+      maxX: standX + 1.15,
+      minZ: standZ - 0.56,
+      maxZ: standZ + 0.56,
+      height: 2.5,
+    });
+
+    lemonadeStand = {
+      x: standX,
+      y: standY,
+      z: standZ + 1.7,
+      vendorX: standX,
+      vendorZ: standZ - 1.05,
+      vendorYaw: 0,
+    };
   }
 
   // Coastal Ocean Boulevard Palm Trees (extended north & south)
@@ -1289,7 +1514,7 @@ export function buildSanPalmaWorld(
     for (let i = 0; i < interiors.length; i++) {
       const zone = interiors[i];
       if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) {
-        return zone.id === 'cafe' ? 'wood' : 'tile';
+        return zone.id === 'cafe' || zone.id === 'safehouse' ? 'wood' : 'tile';
       }
     }
 
@@ -1370,6 +1595,8 @@ export function buildSanPalmaWorld(
       ramps,
       interiors,
       gymStations,
+      savePoint,
+      lemonadeStand,
       roadCoordsX,
       roadCoordsZ,
       airportBounds: AIRPORT_BOUNDS,
@@ -1388,6 +1615,10 @@ export function buildSanPalmaWorld(
       beaconMat.emissiveIntensity = 0.6 + Math.max(0, Math.sin(elapsed * 4.5)) * 2.2;
       windsockPivot.rotation.y = 0.25 + Math.sin(elapsed * 1.8) * 0.14;
       windsockPivot.rotation.z = -0.06 + Math.sin(elapsed * 3.1) * 0.05;
+      if (saveIconPivot && savePoint) {
+        saveIconPivot.rotation.y = elapsed * 1.85;
+        saveIconPivot.position.y = savePoint.y + Math.sin(elapsed * 2.8) * 0.14;
+      }
     },
     updateAtmosphere: (
       nightFactor: number,

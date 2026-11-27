@@ -70,6 +70,9 @@ interface GameHUDProps {
   onToggleCrouch: () => void;
   onToggleFirstPerson: () => void;
   onSkipIntro: () => void;
+  onSkipMissionCutscene: () => void;
+  onSaveGame: () => void;
+  onBuyLemonade: () => void;
 }
 
 const LOCOMOTION_LABELS: Record<LocomotionState, string> = {
@@ -134,6 +137,9 @@ export function GameHUD({
   onToggleCrouch,
   onToggleFirstPerson,
   onSkipIntro,
+  onSkipMissionCutscene,
+  onSaveGame,
+  onBuyLemonade,
 }: GameHUDProps) {
   const [controlsOpen, setControlsOpen] = useState(true);
   const activeWeapon =
@@ -146,7 +152,13 @@ export function GameHUD({
     Math.min(100, (hud.health / Math.max(1, hud.maxHealth)) * 100),
   );
 
-  if (hud.introActive) {
+  if (hud.introActive || hud.missionCutsceneActive) {
+    const isIntro = hud.introActive;
+    const canSkip = isIntro ? hud.introCanSkip : hud.missionCanSkip;
+    const cutsceneSubtitle = isIntro
+      ? 'Ocean Ave Ambush'
+      : hud.missionTitle ?? 'Eastside Reunion';
+
     return (
       <>
         {/* Top Letterbox Bar */}
@@ -159,17 +171,17 @@ export function GameHUD({
               San Palma Bay
             </span>
             <span className="text-[11px] font-medium tracking-wider uppercase text-amber-300/90">
-              Ocean Ave Ambush
+              {cutsceneSubtitle}
             </span>
           </div>
         </div>
 
         {/* Top-Right Skip Button */}
-        {hud.introCanSkip && (
+        {canSkip && (
           <button
             type="button"
-            onClick={onSkipIntro}
-            aria-label="Skip intro cutscene"
+            onClick={isIntro ? onSkipIntro : onSkipMissionCutscene}
+            aria-label="Skip cutscene"
             className="pointer-events-auto fixed top-3 right-3 sm:top-4 sm:right-5 z-30 flex items-center gap-1.5 rounded-lg border border-white/25 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white shadow-lg transition-colors hover:border-amber-400/75 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-amber-400"
             style={{ backgroundColor: 'rgba(15, 23, 42, 0.92)' }}
           >
@@ -399,6 +411,23 @@ export function GameHUD({
             </div>
           </div>
 
+          {/* Active Mission Objective Banner */}
+          {hud.missionObjective && !hud.wasted && (
+            <div
+              className="pointer-events-none max-w-xs sm:max-w-sm rounded-xl border border-amber-400/45 px-3.5 py-2 shadow-lg"
+              style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
+            >
+              {hud.missionTitle && (
+                <div className="text-[10px] font-bold tracking-wider uppercase text-amber-300">
+                  {hud.missionTitle}
+                </div>
+              )}
+              <div className="mt-0.5 text-xs sm:text-[13px] font-semibold text-white leading-snug">
+                {hud.missionObjective}
+              </div>
+            </div>
+          )}
+
           {/* In Mobile/Touch mode, place radar minimap under top-left header like GTA SA Mobile */}
           {touchControls && (
             <div className="shrink-0">
@@ -474,9 +503,12 @@ export function GameHUD({
               })}
             </div>
 
-            {/* Cash */}
+            {/* Cash & Respect */}
             <div className="font-display text-lg sm:text-xl font-bold tracking-tight text-emerald-400 tabular-nums leading-none">
               ${hud.cash.toLocaleString()}
+            </div>
+            <div className="text-[10px] font-bold tracking-wider uppercase text-amber-300 tabular-nums leading-none">
+              Respect {hud.respect}
             </div>
 
             {/* Health & Stamina Bars */}
@@ -756,6 +788,30 @@ export function GameHUD({
         />
       )}
 
+      {/* Mission Passed Reward Banner (Respect + Cash Bonus) */}
+      {hud.missionRewardBanner && !hud.wasted && (
+        <div className="pointer-events-none fixed inset-x-0 top-24 sm:top-28 z-30 flex justify-center px-4">
+          <div
+            className="flex flex-col items-center rounded-2xl border border-amber-400/75 px-7 py-4 sm:px-10 sm:py-5 text-center shadow-2xl"
+            style={{ backgroundColor: 'rgba(9, 13, 22, 0.94)' }}
+          >
+            <div className="font-display text-2xl sm:text-3xl font-extrabold tracking-widest uppercase text-amber-400">
+              Mission Passed
+            </div>
+            <div className="mt-1 text-xs sm:text-sm font-semibold text-white">
+              {hud.missionRewardBanner.title}
+            </div>
+            <div className="mt-2.5 flex items-center gap-4 text-sm sm:text-base font-extrabold tracking-wide tabular-nums">
+              <span className="text-amber-300">{hud.missionRewardBanner.respectText}</span>
+              <span className="text-slate-500">·</span>
+              <span className="text-emerald-400">
+                +${hud.missionRewardBanner.cashBonus} Bonus
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Wasted Respawn Modal */}
       {hud.wasted && (
         <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-black/60">
@@ -864,6 +920,24 @@ export function GameHUD({
                   type="button"
                   onClick={onExercise}
                   className="pointer-events-auto rounded-lg border border-orange-400/70 px-4 py-2 text-sm font-semibold text-orange-200 shadow-lg transition-colors hover:bg-orange-500/25 focus-visible:outline-2 focus-visible:outline-orange-400"
+                  style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                >
+                  {hud.actionPrompt}
+                </button>
+              ) : hud.nearSavePoint ? (
+                <button
+                  type="button"
+                  onClick={onSaveGame}
+                  className="pointer-events-auto rounded-lg border border-cyan-400/75 px-4 py-2 text-sm font-semibold text-cyan-200 shadow-lg transition-colors hover:bg-cyan-500/25 focus-visible:outline-2 focus-visible:outline-cyan-400"
+                  style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                >
+                  {hud.actionPrompt}
+                </button>
+              ) : hud.nearLemonadeStand ? (
+                <button
+                  type="button"
+                  onClick={onBuyLemonade}
+                  className="pointer-events-auto rounded-lg border border-yellow-400/80 px-4 py-2 text-sm font-semibold text-yellow-200 shadow-lg transition-colors hover:bg-yellow-500/25 focus-visible:outline-2 focus-visible:outline-yellow-400"
                   style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                 >
                   {hud.actionPrompt}
@@ -997,6 +1071,10 @@ export function GameHUD({
                       <span aria-hidden="true">·</span>
                       <span>
                         <strong className="font-semibold text-white">U / I</strong> Time / Weather
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        <strong className="font-semibold text-cyan-300">E</strong> Gym / Save
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
@@ -1159,16 +1237,36 @@ export function GameHUD({
               )}
 
               {hud.actionPrompt && (
-                <div
-                  className={`rounded-lg border px-3.5 py-1.5 text-xs font-semibold shadow-lg whitespace-nowrap ${
-                    hud.actionDanger
-                      ? 'border-amber-400/60 text-amber-300'
-                      : 'border-cyan-400/45 text-white'
-                  }`}
-                  style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
-                >
-                  {hud.actionPrompt}
-                </div>
+                hud.nearSavePoint ? (
+                  <button
+                    type="button"
+                    onClick={onSaveGame}
+                    className="pointer-events-auto rounded-lg border border-cyan-400/75 px-3.5 py-1.5 text-xs font-semibold text-cyan-200 shadow-lg whitespace-nowrap"
+                    style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                  >
+                    {hud.actionPrompt}
+                  </button>
+                ) : hud.nearLemonadeStand ? (
+                  <button
+                    type="button"
+                    onClick={onBuyLemonade}
+                    className="pointer-events-auto rounded-lg border border-yellow-400/80 px-3.5 py-1.5 text-xs font-semibold text-yellow-200 shadow-lg whitespace-nowrap"
+                    style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                  >
+                    {hud.actionPrompt}
+                  </button>
+                ) : (
+                  <div
+                    className={`rounded-lg border px-3.5 py-1.5 text-xs font-semibold shadow-lg whitespace-nowrap ${
+                      hud.actionDanger
+                        ? 'border-amber-400/60 text-amber-300'
+                        : 'border-cyan-400/45 text-white'
+                    }`}
+                    style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                  >
+                    {hud.actionPrompt}
+                  </div>
+                )
               )}
             </div>
           )}
@@ -1185,6 +1283,8 @@ export function GameHUD({
               crouched={hud.crouched}
               activeCharacterName={hud.activeCharacterName}
               nearGymStation={hud.nearGymStation}
+              nearSavePoint={hud.nearSavePoint}
+              nearLemonadeStand={hud.nearLemonadeStand}
               onJoystickChange={onJoystickChange}
               onSprintChange={onSprintChange}
               onFireChange={onFireChange}
@@ -1196,6 +1296,8 @@ export function GameHUD({
               onJump={onJump}
               onInteractCar={onInteractCar}
               onExercise={onExercise}
+              onSaveGame={onSaveGame}
+              onBuyLemonade={onBuyLemonade}
               onRagdollDive={onRagdollDive}
               onDriveInputChange={onDriveInputChange}
               onFlightPitchChange={onFlightPitchChange}

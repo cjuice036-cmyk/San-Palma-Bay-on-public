@@ -7,6 +7,7 @@ import { CHARACTER_SPECS, toCharacterHudProfiles } from './game/characters';
 import {
   resolveQualityPreset,
   SanPalmaEngine,
+  SAVE_STORAGE_KEY,
 } from './game/engine';
 import type { RadioStationId } from './game/radio';
 import {
@@ -17,6 +18,7 @@ import {
   HudSnapshot,
   QualityPreset,
   ResolvedQualityTier,
+  SanPalmaSaveData,
   SocialAppId,
   SocialPost,
   WeaponId,
@@ -97,6 +99,14 @@ const INITIAL_HUD: HudSnapshot = {
   introActive: true,
   introFadeOpacity: 0,
   introCanSkip: true,
+  respect: 0,
+  missionTitle: null,
+  missionObjective: null,
+  missionCutsceneActive: false,
+  missionCanSkip: false,
+  missionRewardBanner: null,
+  nearSavePoint: false,
+  nearLemonadeStand: false,
 };
 
 const INITIAL_SOCIAL_POSTS: SocialPost[] = [
@@ -287,6 +297,21 @@ function loadInitialQualityPreset(): QualityPreset {
   return 'auto';
 }
 
+function readSavedGame(): SanPalmaSaveData | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SanPalmaSaveData>;
+    if (parsed && parsed.version === 1 && parsed.protagonists) {
+      return parsed as SanPalmaSaveData;
+    }
+  } catch {
+    // Ignore storage/parse errors
+  }
+  return null;
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SanPalmaEngine | null>(null);
@@ -296,6 +321,8 @@ export default function App() {
   const [resolvedQualityTier, setResolvedQualityTier] = useState<ResolvedQualityTier>(() =>
     resolveQualityPreset(loadInitialQualityPreset()),
   );
+  const [savedGame, setSavedGame] = useState<SanPalmaSaveData | null>(readSavedGame);
+  const pendingLoadSaveRef = useRef<SanPalmaSaveData | null>(null);
   const initialVolumeRef = useRef(volume);
   const initialQualityRef = useRef(qualityPreset);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
@@ -752,16 +779,45 @@ export default function App() {
 
   const handlePlayFromMenu = useCallback(() => {
     engineRef.current?.audio.unlock();
+    pendingLoadSaveRef.current = null;
+    setScreen('loading');
+  }, []);
+
+  const handleLoadSavedGame = useCallback(() => {
+    const latest = readSavedGame();
+    if (!latest) return;
+    engineRef.current?.audio.unlock();
+    pendingLoadSaveRef.current = latest;
     setScreen('loading');
   }, []);
 
   const handleLoadingComplete = useCallback(() => {
-    engineRef.current?.beginFromMenu();
+    const pendingSave = pendingLoadSaveRef.current;
+    pendingLoadSaveRef.current = null;
+    if (pendingSave) {
+      engineRef.current?.beginFromSavedGame(pendingSave);
+    } else {
+      engineRef.current?.beginFromMenu();
+    }
     setScreen('playing');
   }, []);
 
   const handleSkipIntro = useCallback(() => {
     engineRef.current?.skipIntroCutscene();
+  }, []);
+
+  const handleSkipMissionCutscene = useCallback(() => {
+    engineRef.current?.skipReunionCutscene();
+  }, []);
+
+  const handleSaveGame = useCallback(() => {
+    if (engineRef.current?.saveGameAtSafehouse()) {
+      setSavedGame(readSavedGame());
+    }
+  }, []);
+
+  const handleBuyLemonade = useCallback(() => {
+    engineRef.current?.interactLemonadeStand();
   }, []);
 
   return (
@@ -790,7 +846,9 @@ export default function App() {
               touchControls={touchControls}
               qualityPreset={qualityPreset}
               resolvedQualityTier={resolvedQualityTier}
+              savedGame={savedGame}
               onPlay={handlePlayFromMenu}
+              onLoadSave={handleLoadSavedGame}
               onChangeVolume={handleChangeVolume}
               onToggleMute={handleToggleMute}
               onTestVolume={handleTestVolume}
@@ -842,9 +900,12 @@ export default function App() {
                 onToggleCrouch={handleToggleCrouch}
                 onToggleFirstPerson={handleToggleFirstPerson}
                 onSkipIntro={handleSkipIntro}
+                onSkipMissionCutscene={handleSkipMissionCutscene}
+                onSaveGame={handleSaveGame}
+                onBuyLemonade={handleBuyLemonade}
               />
 
-              {hud.phoneOpen && !hud.wasted && !hud.introActive && (
+              {hud.phoneOpen && !hud.wasted && !hud.introActive && !hud.missionCutsceneActive && (
                 <PhoneOverlay
                   hud={hud}
                   photos={photos}

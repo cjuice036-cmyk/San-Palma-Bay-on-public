@@ -39,6 +39,7 @@ import {
   QualityPreset,
   ResolvedQualityTier,
   RobberyEventFeedItem,
+  SanPalmaSaveData,
   VehicleType,
   WeaponHudSlot,
   WeaponId,
@@ -105,6 +106,8 @@ interface Pedestrian {
   startleTimer?: number;
   angryAtPlayerTimer?: number;
   talkEmotion?: 'calm' | 'angry';
+  isCorruptedAttacker?: boolean;
+  corruptionStage?: 'ambush' | 'patrol';
 }
 
 interface NpcConversation {
@@ -154,6 +157,20 @@ const CAR_COLORS = [
   0x1e293b, // Obsidian
   0x7c3aed, // Midnight Violet
   0xf97316, // Tangerine
+];
+
+export const SAVE_STORAGE_KEY = 'san_palma_save_v1';
+
+const INDUSTRIAL_MISSION_POS = { x: 148, z: 148 };
+const SKYLINE_MISSION_POS = { x: 89.5, z: -195.0 };
+
+const TOUR_CHECKPOINTS: { x: number; z: number; label: string }[] = [
+  { x: 180, z: 60, label: 'Eastside Industrial' },
+  { x: 240, z: -180, label: 'Eastside Heights' },
+  { x: 60, z: -180, label: 'Uptown Skyline' },
+  { x: -60, z: -120, label: 'North Ocean Beach' },
+  { x: -60, z: 120, label: 'South Harbor & Pier' },
+  { x: 120, z: 180, label: 'Midtown Industrial' },
 ];
 
 export function detectRecommendedQualityTier(): ResolvedQualityTier {
@@ -253,6 +270,7 @@ export class SanPalmaEngine {
   private introShotMarc = 0;
   private introShotMiggy = 0;
   private introShotZach = 0;
+  private introBeatTriggeredAt = 0;
   private introDisposables: { dispose: () => void }[] = [];
 
   // Player state & Protagonist Crew (Marc, Miggy, Zach)
@@ -275,7 +293,7 @@ export class SanPalmaEngine {
   private playerVehicle: Vehicle | null = null;
   private playerAircraft: Airplane | null = null;
   private vehicleTransition: {
-    phase: 'entering' | 'exiting';
+    phase: 'entering' | 'carjack' | 'parked_steal' | 'exiting';
     vehicle: Vehicle;
     timer: number;
     duration: number;
@@ -284,7 +302,10 @@ export class SanPalmaEngine {
     doorOpenedPlayed: boolean;
     doorClosedPlayed: boolean;
     seatedInCabin: boolean;
+    hijackPulledDriver?: boolean;
+    breakInPlayed?: boolean;
   } | null = null;
+  private ownedVehicleIds = new Set<number>();
   private bailDoorTimers = new Map<Vehicle, number>();
   private playerGetUpTimer = 0;
   private footstepTimer = 0.82;
@@ -303,6 +324,7 @@ export class SanPalmaEngine {
   private exerciseKind: 'curls' | 'bag' | 'situps' | null = null;
   private exerciseRepTimer = 0;
   private cash = 500;
+  private respect = 0;
   private wantedLevel = 0;
   private wantedCooldown = 0;
   private wasted = false;
@@ -312,6 +334,73 @@ export class SanPalmaEngine {
   private radioBannerTimer = 0;
   private lastActiveRadioStation: RadioStationId = 'synthwave';
   private menuHolding = false;
+
+  // Industrial Reunion Mission & 2-Lap City Tour + Safehouse Save Point
+  private industrialTourPhase: 'available' | 'cutscene' | 'tour' | 'finish' | 'completed' = 'available';
+  private reunionCutsceneTime = 0;
+  private reunionBeat1 = false;
+  private reunionBeat2 = false;
+  private reunionBeat3 = false;
+  private reunionBeat4 = false;
+  private reunionBeat5 = false;
+  private reunionBeatTriggeredAt = 0;
+  private reunionHugDone = false;
+  private reunionTalkDone = false;
+  private reunionBoardStart = 10.3;
+  private reunionHugActive = false;
+  private reunionMiggySeated = false;
+  private reunionZachSeated = false;
+  private reunionMarcSeated = false;
+  private tourLap = 1;
+  private tourCheckpointIdx = 0;
+  private tourVehicle: Vehicle | null = null;
+  private missionRewardBanner: { title: string; respectText: string; cashBonus: number } | null = null;
+  private missionRewardTimer = 0;
+  private nearSavePoint = false;
+  private missionMarkerGroup!: THREE.Group;
+  private missionMarkerRing!: THREE.Mesh;
+  private tourCheckpointGroup!: THREE.Group;
+  private tourCheckpointRing!: THREE.Mesh;
+  private tourCheckpointMat!: THREE.MeshBasicMaterial;
+  private tourCheckpointRingMat!: THREE.MeshBasicMaterial;
+  private missionMarkerDisposables: { dispose: () => void }[] = [];
+
+  // Kirs & Industrial Sidewalks Lemonade Stand
+  private kirsRig: HumanoidRig | null = null;
+  private kirsPos = new THREE.Vector3(144, 0.14, 108.15);
+  private kirsYaw = 0;
+  private kirsTalkUntil = 0;
+  private kirsMetBefore = false;
+  private kirsDialoguePhase: 'idle' | 'beat1' | 'beat2' | 'beat3' = 'idle';
+  private kirsDialogueTimer = 0;
+  private kirsDialogueBeatAt = 0;
+  private nearLemonadeStand = false;
+
+  // Mission: "corruption starts..." (Uptown Skyline Ambush -> Miggy Shootout -> Drive-By Hunt)
+  private corruptionPhase:
+    | 'available'
+    | 'cutscene'
+    | 'ambush_fight'
+    | 'driveby_hunt'
+    | 'done_marker'
+    | 'completed' = 'available';
+  private corruptionCar: Vehicle | null = null;
+  private skylineCrewStaged = true;
+  private corruptionCutsceneTime = 0;
+  private corruptionBeat1 = false;
+  private corruptionBeatTriggeredAt = 0;
+  private corruptionAmbushElapsed = 0;
+  private corruptionAmbushMarcSpoke = false;
+  private corruptionTransitionTimer = 0;
+  private corruptionMarcFireCooldown = 0;
+  private corruptionZachFireCooldown = 0;
+  private corruptionDrivebyCooldown = 0;
+  private corruptionMarcWeapon: WeaponRigAttachment | null = null;
+  private corruptionZachWeapon: WeaponRigAttachment | null = null;
+  private corruptionMiggyWeapon: WeaponRigAttachment | null = null;
+  private nextCorruptedId = 900;
+  private skylineMarkerGroup!: THREE.Group;
+  private skylineMarkerRing!: THREE.Mesh;
 
   // World entities
   private vehicles: Vehicle[] = [];
@@ -592,6 +681,19 @@ export class SanPalmaEngine {
     this.tracers = new TracerPool(36);
     this.scene.add(this.tracers.group);
 
+    // 6b. 3D Mission Markers & Tour Checkpoint Beacon
+    this.initMissionMarkers();
+
+    this.corruptionMarcWeapon = new WeaponRigAttachment();
+    this.corruptionMarcWeapon.setEquipped('rifle');
+    this.corruptionMarcWeapon.root.visible = false;
+    this.corruptionZachWeapon = new WeaponRigAttachment();
+    this.corruptionZachWeapon.setEquipped('smg');
+    this.corruptionZachWeapon.root.visible = false;
+    this.corruptionMiggyWeapon = new WeaponRigAttachment();
+    this.corruptionMiggyWeapon.setEquipped('rifle');
+    this.corruptionMiggyWeapon.root.visible = false;
+
     // 7. Spawn Parked Hero Vehicles + AI Traffic + Pedestrians
     this.spawnInitialWorldPopulation();
 
@@ -855,11 +957,13 @@ export class SanPalmaEngine {
     this.spawnVehicle('taxi', 0xfacc15, 244, 67, Math.PI * 0.5, 'parked');
     this.spawnVehicle('sports', 0x10b981, 268, 67, Math.PI * 0.5, 'parked');
     this.spawnVehicle('sportbike', 0xf97316, 255, 67, Math.PI * 0.5, 'parked');
-    // Eastside Industrial (near Miggy) & Uptown Skyline (near Zach) parked rides
+    // Eastside Industrial (near Miggy & Reunion Mission) + Uptown Skyline (near Zach) parked rides
     this.spawnVehicle('muscle', 0xf97316, 124, 24, 0, 'parked');
     this.spawnVehicle('chopper', 0x0f172a, 118, 18, Math.PI * 0.25, 'parked');
-    this.spawnVehicle('sports', 0x7c3aed, 82, -184, Math.PI * 0.5, 'parked');
-    this.spawnVehicle('sportbike', 0x10b981, 76, -184, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('suv', 0x1e293b, 158, 144, -Math.PI * 0.5, 'parked');
+    this.spawnVehicle('sports', 0x7c3aed, 72, -184, Math.PI * 0.5, 'parked');
+    this.spawnVehicle('sportbike', 0x10b981, 66, -184, Math.PI * 0.5, 'parked');
+    this.corruptionCar = this.spawnVehicle('suv', 0x0f172a, 90, -193, Math.PI * 0.5, 'parked');
 
     // Parked & Runway-Ready Aircraft Fleet at San Palma Int'l Airport (SPX)
     // 1. Cessna 172 Skyhawk inside Hangar 1 (facing South out onto the Apron)
@@ -1055,6 +1159,29 @@ export class SanPalmaEngine {
     // Spawn 2 Secret Store Robbers keeping it hidden outside until they enter their target stores
     this.spawnSecretRobber('cafe', true);
     this.spawnSecretRobber('mart', false);
+
+    // Spawn Kirs behind her Eastside Industrial Lemonade Stand
+    const stand = this.world.query.lemonadeStand;
+    if (stand) {
+      this.kirsRig = new HumanoidRig(
+        {
+          skinColor: 0xf1c27d,
+          shirtColor: 0xfacc15,
+          pantsColor: 0x1d4ed8,
+          shoeColor: 0xf8fafc,
+          hairColor: 0x3b2314,
+          gender: 'female',
+          hairStyle: 'ponytail',
+        },
+        this.textures.contactShadow,
+        false,
+      );
+      this.kirsPos.set(stand.vendorX, stand.y, stand.vendorZ);
+      this.kirsYaw = stand.vendorYaw;
+      this.kirsRig.root.position.copy(this.kirsPos);
+      this.kirsRig.root.rotation.set(0, this.kirsYaw, 0);
+      this.scene.add(this.kirsRig.root);
+    }
   }
 
   private getStoreOutsidePoint(zone: {
@@ -1257,6 +1384,12 @@ export class SanPalmaEngine {
           }
           return;
         }
+        if (this.industrialTourPhase === 'cutscene' || this.corruptionPhase === 'cutscene') {
+          if (e.code === 'Escape') {
+            this.skipReunionCutscene();
+          }
+          return;
+        }
         if (e.code === 'KeyP') {
           this.setPhoneOpen(!this.phoneOpen);
         } else if (e.code === 'KeyQ' || e.code === 'Tab') {
@@ -1326,6 +1459,10 @@ export class SanPalmaEngine {
         } else if (e.code === 'KeyE' && !this.phoneOpen) {
           if (this.playerAircraft) {
             // Reserved for Pitch Down (Dive) while flying; use [F] to exit/eject
+          } else if (!this.playerVehicle && this.nearSavePoint) {
+            this.saveGameAtSafehouse();
+          } else if (!this.playerVehicle && this.nearLemonadeStand) {
+            this.interactLemonadeStand();
           } else if (!this.playerVehicle && this.findNearestGymStation()) {
             this.triggerGymExercise();
           } else {
@@ -1593,6 +1730,7 @@ export class SanPalmaEngine {
     this.virtualFire = false;
     this.reloadTimer = 0;
     this.crouched = false;
+    this.kirsDialoguePhase = 'idle';
     this.cancelVehicleTransition();
     this.bailDoorTimers.clear();
     if (this.playerVehicle) {
@@ -1625,7 +1763,16 @@ export class SanPalmaEngine {
     this.camYaw = spec.homeYaw;
     this.camPitch = this.firstPerson ? 0.04 : 0.28;
     this.snapCameraToPlayer();
-    this.showToast(`${spec.name} recovered in ${spec.homeDistrict}`);
+    if (
+      this.corruptionPhase === 'ambush_fight' ||
+      this.corruptionPhase === 'driveby_hunt' ||
+      this.corruptionPhase === 'done_marker'
+    ) {
+      this.resetCorruptionMissionToAvailable();
+      this.showToast('Mission failed — return to Uptown Skyline marker to retry');
+    } else {
+      this.showToast(`${spec.name} recovered in ${spec.homeDistrict}`);
+    }
   }
 
   private showToast(msg: string): void {
@@ -1754,15 +1901,23 @@ export class SanPalmaEngine {
       this.scene.add(this.playerRig.root);
     }
     if (tr.vehicle.driver === 'player' && this.playerVehicle !== tr.vehicle) {
-      tr.vehicle.driver = null;
+      if (tr.phase === 'carjack' && !tr.hijackPulledDriver && tr.vehicle.npcDriverRig) {
+        tr.vehicle.driver = tr.vehicle.spec.type === 'police' ? 'police' : 'npc';
+        tr.vehicle.aiMode = tr.vehicle.spec.type === 'police' ? 'police' : 'traffic';
+      } else {
+        tr.vehicle.driver = null;
+      }
     }
     this.playerRig.setDoorReach(0);
+    this.playerRig.setCarjackGrab(0);
     this.vehicleTransition = null;
   }
 
   private handleInteractVehicle(): void {
     if (
       this.introActive ||
+      this.industrialTourPhase === 'cutscene' ||
+      this.corruptionPhase === 'cutscene' ||
       this.wasted ||
       this.playerLocomotion === 'ragdoll' ||
       this.vehicleTransition
@@ -1858,6 +2013,7 @@ export class SanPalmaEngine {
         this.playerYaw = car.yaw;
         car.driver = null;
         this.playerVehicle = null;
+        this.ownedVehicleIds.add(car.id);
         if (car.isMotorcycle) {
           this.audio.playBikeKickstand();
         } else {
@@ -1886,6 +2042,7 @@ export class SanPalmaEngine {
         // Animated exit: push door open (or kick stand down on bike), step out, close door
         car.driver = null;
         this.playerVehicle = null;
+        this.ownedVehicleIds.add(car.id);
         if (car.isMotorcycle) {
           this.audio.playBikeKickstand();
         } else {
@@ -1948,6 +2105,7 @@ export class SanPalmaEngine {
     const wasCrewOwned = target.driver === 'crew';
     if (wasCrewOwned) {
       this.vacateCrewFromCraft(target, null);
+      this.ownedVehicleIds.add(target.id);
     }
 
     this.virtualMoveX = 0;
@@ -1956,123 +2114,16 @@ export class SanPalmaEngine {
     this.crouched = false;
     this.bailDoorTimers.delete(target);
 
-    // Eject & ragdoll NPC driver (+ police passenger if present) if occupied!
-    if (target.npcDriverRig) {
-      const npcRig = target.npcDriverRig;
-      const wasPolice = target.spec.type === 'police' || target.driver === 'police';
-      const doorPos = target.getExitPosition(1);
-      target.driverSeat.remove(npcRig.root);
-      this.scene.add(npcRig.root);
-      npcRig.root.position.set(doorPos.x, doorPos.y + 0.2, doorPos.z);
-      npcRig.root.rotation.set(0, target.yaw, 0);
+    const hasNpcDriver = Boolean(target.npcDriverRig);
+    const needsBreakIn =
+      !hasNpcDriver && !wasCrewOwned && !this.ownedVehicleIds.has(target.id);
 
-      const sideX = Math.cos(target.yaw) * 5.2;
-      const sideZ = -Math.sin(target.yaw) * 5.2;
-      npcRig.startRagdoll(
-        new THREE.Vector3(target.vel.x * 0.65 + sideX, 2.8, target.vel.z * 0.65 + sideZ),
-        new THREE.Vector3(4, 3, -4),
-      );
-
-      let driverWeaponAttach: WeaponRigAttachment | null = null;
-      if (wasPolice) {
-        driverWeaponAttach = new WeaponRigAttachment();
-        driverWeaponAttach.setEquipped('pistol');
-        npcRig.weaponMount.add(driverWeaponAttach.root);
-      }
-
-      // Register ejected driver as a panicked pedestrian (or armed foot cop!) so they recover
-      const pedId = 900 + target.id * 2;
-      const hijackedPed: Pedestrian = {
-        id: pedId,
-        rig: npcRig,
-        gender: npcRig.gender,
-        pos: doorPos.clone(),
-        vel: new THREE.Vector3(),
-        yaw: target.yaw,
-        targetYaw: target.yaw + Math.PI,
-        speed: wasPolice ? 1.85 : 1.9,
-        state: 'ragdoll',
-        panicTimer: 12,
-        wanderTimer: 3,
-        getUpTimer: 0,
-        alive: true,
-        hitCooldown: 1.0,
-        talkCooldown: 3.5,
-        talkPauseTimer: 0,
-        convoPartnerId: null,
-        isActivelySpeakingUntil: 0,
-        isPolice: wasPolice,
-        hp: wasPolice ? 100 : 60,
-        maxHp: wasPolice ? 100 : 60,
-        weaponAttachment: driverWeaponAttach,
-        equippedGun: wasPolice ? 'pistol' : undefined,
-        fireCooldown: 0.7,
-      };
-      this.pedestrians.push(hijackedPed);
-      this.speakFromPedestrian(
-        hijackedPed,
-        wasPolice ? 'police' : 'carjack',
-        wasPolice ? 'police' : 'angry',
-        true,
-        wasPolice,
-      );
-
-      target.npcDriverRig = null;
-
-      // Also eject riding police passenger with their pistol!
-      if (target.npcPassengerRig) {
-        const passRig = target.npcPassengerRig;
-        const passDoorPos = target.getExitPosition(-1);
-        target.passengerSeat.remove(passRig.root);
-        this.scene.add(passRig.root);
-        passRig.root.position.set(passDoorPos.x, passDoorPos.y + 0.2, passDoorPos.z);
-        passRig.root.rotation.set(0, target.yaw, 0);
-        passRig.startRagdoll(
-          new THREE.Vector3(target.vel.x * 0.65 - sideX, 2.8, target.vel.z * 0.65 - sideZ),
-          new THREE.Vector3(-4, 3, 4),
-        );
-        const existingGun = this.policeCarWeapons.get(target.id) ?? null;
-        this.policeCarWeapons.delete(target.id);
-        this.policeCarFireTimers.delete(target.id);
-
-        this.pedestrians.push({
-          id: pedId + 1,
-          rig: passRig,
-          gender: passRig.gender,
-          pos: passDoorPos.clone(),
-          vel: new THREE.Vector3(),
-          yaw: target.yaw,
-          targetYaw: target.yaw + Math.PI,
-          speed: 1.85,
-          state: 'ragdoll',
-          panicTimer: 12,
-          wanderTimer: 3,
-          getUpTimer: 0,
-          alive: true,
-          hitCooldown: 1.0,
-          talkCooldown: 4.5,
-          talkPauseTimer: 0,
-          convoPartnerId: null,
-          isActivelySpeakingUntil: 0,
-          isPolice: true,
-          hp: 100,
-          maxHp: 100,
-          weaponAttachment: existingGun,
-          equippedGun: 'pistol',
-          fireCooldown: 0.85,
-        });
-        target.npcPassengerRig = null;
-      }
-
-      this.cash += wasPolice ? 500 : 250;
-      this.addWanted(wasPolice ? 2 : 1);
-      this.audio.playImpact(0.45);
-      this.showToast(`Hijacked ${target.spec.label}!`);
-    } else if (wasCrewOwned) {
+    if (wasCrewOwned) {
       this.showToast(`Took the wheel of ${target.spec.label}`);
-    } else {
-      if (target.spec.type === 'police') this.addWanted(1);
+    } else if (!hasNpcDriver && !needsBreakIn) {
       this.showToast(`${target.isMotorcycle ? 'Mounted' : 'Entered'} ${target.spec.label}`);
+    } else if (needsBreakIn && target.spec.type === 'police') {
+      this.addWanted(1);
     }
 
     target.driver = 'player';
@@ -2084,19 +2135,149 @@ export class SanPalmaEngine {
     this.playerRig.setWeaponPose('none', false, 0, false, 0);
     this.playerVel.set(0, 0, 0);
 
-    // Start animated door open / saddle mount sequence
+    const transitionPhase: 'entering' | 'carjack' | 'parked_steal' = hasNpcDriver
+      ? 'carjack'
+      : needsBreakIn
+        ? 'parked_steal'
+        : 'entering';
+    const transitionDuration = hasNpcDriver
+      ? target.isMotorcycle
+        ? 0.96
+        : 1.38
+      : needsBreakIn
+        ? target.isMotorcycle
+          ? 0.78
+          : 1.18
+        : target.isMotorcycle
+          ? 0.62
+          : 0.95;
+
+    // Start animated steal (carjack / window break-in) or normal entry sequence
     this.vehicleTransition = {
-      phase: 'entering',
+      phase: transitionPhase,
       vehicle: target,
       timer: 0,
-      duration: target.isMotorcycle ? 0.62 : 0.95,
+      duration: transitionDuration,
       startPos: this.playerPos.clone(),
       startYaw: this.playerYaw,
       doorOpenedPlayed: false,
       doorClosedPlayed: false,
       seatedInCabin: false,
+      hijackPulledDriver: false,
+      breakInPlayed: false,
     };
     this.emitHud();
+  }
+
+  private executeCarjackEjection(target: Vehicle): void {
+    if (!target.npcDriverRig) return;
+    const npcRig = target.npcDriverRig;
+    const wasPolice = target.spec.type === 'police' || target.driver === 'police';
+    const doorPos = target.getExitPosition(1);
+    target.driverSeat.remove(npcRig.root);
+    this.scene.add(npcRig.root);
+    npcRig.root.position.set(doorPos.x, doorPos.y + 0.2, doorPos.z);
+    npcRig.root.rotation.set(0, target.yaw, 0);
+
+    const sideX = Math.cos(target.yaw) * 5.6;
+    const sideZ = -Math.sin(target.yaw) * 5.6;
+    npcRig.startRagdoll(
+      new THREE.Vector3(target.vel.x * 0.65 + sideX, 2.9, target.vel.z * 0.65 + sideZ),
+      new THREE.Vector3(4.5, 3.2, -4.5),
+    );
+
+    let driverWeaponAttach: WeaponRigAttachment | null = null;
+    if (wasPolice) {
+      driverWeaponAttach = new WeaponRigAttachment();
+      driverWeaponAttach.setEquipped('pistol');
+      npcRig.weaponMount.add(driverWeaponAttach.root);
+    }
+
+    const pedId = 900 + target.id * 2;
+    const hijackedPed: Pedestrian = {
+      id: pedId,
+      rig: npcRig,
+      gender: npcRig.gender,
+      pos: doorPos.clone(),
+      vel: new THREE.Vector3(),
+      yaw: target.yaw,
+      targetYaw: target.yaw + Math.PI,
+      speed: wasPolice ? 1.85 : 1.9,
+      state: 'ragdoll',
+      panicTimer: 12,
+      wanderTimer: 3,
+      getUpTimer: 0,
+      alive: true,
+      hitCooldown: 1.0,
+      talkCooldown: 3.5,
+      talkPauseTimer: 0,
+      convoPartnerId: null,
+      isActivelySpeakingUntil: 0,
+      isPolice: wasPolice,
+      hp: wasPolice ? 100 : 60,
+      maxHp: wasPolice ? 100 : 60,
+      weaponAttachment: driverWeaponAttach,
+      equippedGun: wasPolice ? 'pistol' : undefined,
+      fireCooldown: 0.7,
+    };
+    this.pedestrians.push(hijackedPed);
+    this.speakFromPedestrian(
+      hijackedPed,
+      wasPolice ? 'police' : 'carjack',
+      wasPolice ? 'police' : 'angry',
+      true,
+      wasPolice,
+    );
+    target.npcDriverRig = null;
+
+    if (target.npcPassengerRig) {
+      const passRig = target.npcPassengerRig;
+      const passDoorPos = target.getExitPosition(-1);
+      target.passengerSeat.remove(passRig.root);
+      this.scene.add(passRig.root);
+      passRig.root.position.set(passDoorPos.x, passDoorPos.y + 0.2, passDoorPos.z);
+      passRig.root.rotation.set(0, target.yaw, 0);
+      passRig.startRagdoll(
+        new THREE.Vector3(target.vel.x * 0.65 - sideX, 2.8, target.vel.z * 0.65 - sideZ),
+        new THREE.Vector3(-4, 3, 4),
+      );
+      const existingGun = this.policeCarWeapons.get(target.id) ?? null;
+      this.policeCarWeapons.delete(target.id);
+      this.policeCarFireTimers.delete(target.id);
+
+      this.pedestrians.push({
+        id: pedId + 1,
+        rig: passRig,
+        gender: passRig.gender,
+        pos: passDoorPos.clone(),
+        vel: new THREE.Vector3(),
+        yaw: target.yaw,
+        targetYaw: target.yaw + Math.PI,
+        speed: 1.85,
+        state: 'ragdoll',
+        panicTimer: 12,
+        wanderTimer: 3,
+        getUpTimer: 0,
+        alive: true,
+        hitCooldown: 1.0,
+        talkCooldown: 4.5,
+        talkPauseTimer: 0,
+        convoPartnerId: null,
+        isActivelySpeakingUntil: 0,
+        isPolice: true,
+        hp: 100,
+        maxHp: 100,
+        weaponAttachment: existingGun,
+        equippedGun: 'pistol',
+        fireCooldown: 0.85,
+      });
+      target.npcPassengerRig = null;
+    }
+
+    this.cash += wasPolice ? 500 : 250;
+    this.addWanted(wasPolice ? 2 : 1);
+    this.audio.playImpact(0.55);
+    this.showToast(`Hijacked ${target.spec.label}!`);
   }
 
   private handleManualRagdoll(): void {
@@ -2207,7 +2388,6 @@ export class SanPalmaEngine {
       id === this.activeCharacter
         ? this.playerPos
         : this.protagonistStates[id]?.pos ?? this.playerPos;
-    this.protagonistTalkUntil[id] = this.elapsed + durationSec;
     if (id === this.activeCharacter) {
       this.playerRig.setTalkEmotion(tone === 'angry' ? 'angry' : 'calm');
     } else {
@@ -2227,6 +2407,77 @@ export class SanPalmaEngine {
       'male',
       id,
     );
+  }
+
+  private activateSpeechMouth(s: ActiveNpcSpeech, duration: number): void {
+    if (s.voiceProfile) {
+      this.protagonistTalkUntil[s.voiceProfile] = Math.max(
+        this.protagonistTalkUntil[s.voiceProfile],
+        this.elapsed + duration,
+      );
+      if (s.speakerName === 'Miggy & Zach') {
+        const other: CharacterId = s.voiceProfile === 'miggy' ? 'zach' : 'miggy';
+        this.protagonistTalkUntil[other] = Math.max(
+          this.protagonistTalkUntil[other],
+          this.elapsed + duration,
+        );
+      }
+    } else if (s.speakerId === -404) {
+      this.kirsTalkUntil = Math.max(this.kirsTalkUntil, this.elapsed + duration);
+    } else if (s.speakerId > 0) {
+      const ped = this.pedestrians.find((p) => p.id === s.speakerId);
+      if (ped) {
+        ped.isActivelySpeakingUntil = Math.max(
+          ped.isActivelySpeakingUntil,
+          this.elapsed + duration,
+        );
+      }
+    }
+  }
+
+  private clampSpeechMouthEnd(s: ActiveNpcSpeech): void {
+    if (s.voiceProfile) {
+      this.protagonistTalkUntil[s.voiceProfile] = Math.min(
+        this.protagonistTalkUntil[s.voiceProfile],
+        this.elapsed + 0.12,
+      );
+      if (s.speakerName === 'Miggy & Zach') {
+        const other: CharacterId = s.voiceProfile === 'miggy' ? 'zach' : 'miggy';
+        this.protagonistTalkUntil[other] = Math.min(
+          this.protagonistTalkUntil[other],
+          this.elapsed + 0.12,
+        );
+      }
+    } else if (s.speakerId === -404) {
+      this.kirsTalkUntil = Math.min(this.kirsTalkUntil, this.elapsed + 0.12);
+    } else if (s.speakerId > 0) {
+      const ped = this.pedestrians.find((p) => p.id === s.speakerId);
+      if (ped) {
+        ped.isActivelySpeakingUntil = Math.min(
+          ped.isActivelySpeakingUntil,
+          this.elapsed + 0.12,
+        );
+      }
+    }
+  }
+
+  private stepSpeechEntry(s: ActiveNpcSpeech): boolean {
+    let becameVisible = false;
+    if (!s.visible && this.elapsed >= s.fallbackAt) {
+      s.visible = true;
+      s.startedAt = this.elapsed;
+      s.expiresAt = this.elapsed + s.durationSec;
+      this.activateSpeechMouth(s, s.durationSec);
+      becameVisible = true;
+    }
+    if (s.visible && s.utteranceActive && s.expiresAt < this.elapsed + 0.55) {
+      s.expiresAt = Math.min(s.startedAt + 12, this.elapsed + 0.55);
+      this.activateSpeechMouth(s, 0.45);
+    }
+    if (becameVisible) {
+      this.emitHud();
+    }
+    return this.elapsed >= s.expiresAt;
   }
 
   private speakLine(
@@ -2249,7 +2500,8 @@ export class SanPalmaEngine {
         this.activeSpeeches.splice(i, 1);
       }
     }
-    this.activeSpeeches.push({
+
+    const speech: ActiveNpcSpeech = {
       speakerId,
       speakerName,
       text,
@@ -2257,17 +2509,43 @@ export class SanPalmaEngine {
       worldX,
       worldY,
       worldZ,
-      expiresAt: this.elapsed + durationSec,
-    });
+      visible: false,
+      durationSec,
+      startedAt: this.elapsed,
+      fallbackAt: this.elapsed + 1.45,
+      expiresAt: this.elapsed + 1.65 + durationSec,
+      utteranceActive: false,
+      voiceProfile,
+    };
+    this.activeSpeeches.push(speech);
     if (this.activeSpeeches.length > 6) {
       this.activeSpeeches.shift();
     }
+
+    const revealSpeech = (fromVoiceStart: boolean) => {
+      if (!this.activeSpeeches.includes(speech)) return;
+      if (!speech.visible) {
+        speech.visible = true;
+        speech.startedAt = this.elapsed;
+        speech.expiresAt = this.elapsed + speech.durationSec;
+      } else if (fromVoiceStart) {
+        speech.startedAt = this.elapsed;
+        speech.expiresAt = Math.max(
+          speech.expiresAt,
+          this.elapsed + speech.durationSec,
+        );
+      }
+      this.activateSpeechMouth(speech, speech.durationSec);
+      this.emitHud();
+    };
+
+    let voiceQueued = false;
     if (audible) {
       const dist = Math.hypot(
         worldX - this.playerPos.x,
         worldZ - this.playerPos.z,
       );
-      this.audio.speakNpcLine(
+      voiceQueued = this.audio.speakNpcLine(
         text,
         speakerId,
         tone,
@@ -2275,7 +2553,30 @@ export class SanPalmaEngine {
         urgent,
         gender,
         voiceProfile,
+        {
+          onStart: () => {
+            speech.utteranceActive = true;
+            revealSpeech(true);
+          },
+          onEnd: () => {
+            speech.utteranceActive = false;
+            if (!this.activeSpeeches.includes(speech)) return;
+            if (!speech.visible) {
+              revealSpeech(false);
+              return;
+            }
+            speech.expiresAt = Math.max(
+              this.elapsed + 0.45,
+              speech.startedAt + Math.min(1.15, speech.durationSec),
+            );
+            this.clampSpeechMouthEnd(speech);
+          },
+        },
       );
+    }
+
+    if (!voiceQueued) {
+      revealSpeech(false);
     }
   }
 
@@ -2453,6 +2754,10 @@ export class SanPalmaEngine {
 
   public triggerTalkNpc(): void {
     this.audio.unlock();
+    if (!this.playerVehicle && !this.playerAircraft && this.nearLemonadeStand) {
+      this.interactLemonadeStand();
+      return;
+    }
     if (this.talkChoicePedId !== null || this.talkChoiceCrewId !== null) {
       this.closeTalkChoice();
       this.emitHud();
@@ -2523,8 +2828,8 @@ export class SanPalmaEngine {
       this.pendingNpcReply = {
         crewId,
         mode,
-        triggerAt: this.elapsed + 1.65,
-        maxWaitAt: this.elapsed + 3.8,
+        triggerAt: this.elapsed + 1.15,
+        maxWaitAt: this.elapsed + 6.0,
       };
       this.emitHud();
       return;
@@ -2542,7 +2847,7 @@ export class SanPalmaEngine {
       this.playerYaw = Math.atan2(ped.pos.x - this.playerPos.x, ped.pos.z - this.playerPos.z);
       ped.targetYaw = Math.atan2(this.playerPos.x - ped.pos.x, this.playerPos.z - ped.pos.z);
       ped.panicTimer = 0;
-      ped.talkPauseTimer = 4.8;
+      ped.talkPauseTimer = 5.6;
 
       const playerLine = pickProtagonistLine(
         this.activeCharacter,
@@ -2558,8 +2863,8 @@ export class SanPalmaEngine {
       this.pendingNpcReply = {
         pedId: ped.id,
         mode,
-        triggerAt: this.elapsed + 1.65,
-        maxWaitAt: this.elapsed + 3.8,
+        triggerAt: this.elapsed + 1.15,
+        maxWaitAt: this.elapsed + 6.0,
       };
       this.emitHud();
     }
@@ -2721,6 +3026,191 @@ export class SanPalmaEngine {
     this.introElapsed = 0;
     this.emitHud();
     this.startLoop();
+  }
+
+  public beginFromSavedGame(save: SanPalmaSaveData): void {
+    if (!this.menuHolding || this.disposed) return;
+    this.menuHolding = false;
+    this.audio.unlock();
+    this.finishIntroCutscene();
+
+    this.cash = typeof save.cash === 'number' ? save.cash : 500;
+    this.respect = typeof save.respect === 'number' ? save.respect : 0;
+    this.industrialTourPhase = save.industrialTourCompleted ? 'completed' : 'available';
+    this.clearCorruptedAttackers();
+    this.corruptionPhase = save.corruptionCompleted ? 'completed' : 'available';
+    this.skylineCrewStaged = this.corruptionPhase === 'available';
+    this.kirsMetBefore = Boolean(save.kirsMet);
+    this.kirsDialoguePhase = 'idle';
+    this.ownedVehicleIds.clear();
+
+    if (save.characterFitness) {
+      for (const id of CHARACTER_ORDER) {
+        if (typeof save.characterFitness[id] === 'number') {
+          this.characterFitness[id] = THREE.MathUtils.clamp(save.characterFitness[id], 0, 100);
+        }
+      }
+    }
+    if (save.weaponAmmo) {
+      for (const wId of WEAPON_ORDER) {
+        const entry = save.weaponAmmo[wId];
+        if (entry && typeof entry.clip === 'number' && typeof entry.reserve === 'number') {
+          this.weaponAmmo[wId] = { clip: entry.clip, reserve: entry.reserve };
+        }
+      }
+    }
+
+    if (typeof save.timeOfDay === 'number' && save.weather) {
+      this.atmosphere.setTimeAndWeather(save.timeOfDay, save.weather);
+    }
+
+    const w = this.world.query;
+    for (const id of CHARACTER_ORDER) {
+      const savedP = save.protagonists?.[id];
+      const st = this.protagonistStates[id];
+      const rig = this.characterRigs[id];
+      rig.stopRagdoll();
+      rig.setFitnessLevel(this.characterFitness[id]);
+      if (savedP) {
+        const sx = THREE.MathUtils.clamp(savedP.x, w.worldMinX + 6, w.worldMaxX - 6);
+        const sz = THREE.MathUtils.clamp(savedP.z, w.worldMinZ + 6, w.worldMaxZ - 6);
+        const sy = Math.max(savedP.y ?? 0, w.getGroundHeight(sx, sz));
+        st.pos.set(sx, sy, sz);
+        st.yaw = savedP.yaw ?? st.yaw;
+        st.health = THREE.MathUtils.clamp(savedP.health ?? CHARACTER_SPECS[id].maxHealth, 15, CHARACTER_SPECS[id].maxHealth);
+        st.stamina = THREE.MathUtils.clamp(savedP.stamina ?? 100, 10, 100);
+        st.equippedWeapon = savedP.equippedWeapon ?? 'fists';
+        st.vehicle = null;
+        st.aircraft = null;
+        st.locomotion = 'idle';
+        rig.root.position.copy(st.pos);
+        rig.root.rotation.set(0, st.yaw, 0);
+        rig.updateAnimation('idle', 0.016, 0, this.elapsed, 0, st.pos.y);
+        if (rig.root.parent !== this.scene) {
+          this.scene.add(rig.root);
+        }
+      }
+    }
+
+    const targetId: CharacterId = CHARACTER_ORDER.includes(save.activeCharacter)
+      ? save.activeCharacter
+      : 'marc';
+    const prevRig = this.playerRig;
+    if (prevRig !== this.characterRigs[targetId]) {
+      prevRig.weaponMount.remove(this.weaponAttachment.root);
+    }
+    this.activeCharacter = targetId;
+    this.playerRig = this.characterRigs[targetId];
+    const activeState = this.protagonistStates[targetId];
+    this.playerPos.copy(activeState.pos);
+    this.playerYaw = activeState.yaw;
+    this.playerVel.set(0, 0, 0);
+    this.playerGrounded = true;
+    this.playerLocomotion = 'idle';
+    this.playerVehicle = null;
+    this.playerAircraft = null;
+    this.equippedWeapon = save.equippedWeapon ?? activeState.equippedWeapon ?? 'fists';
+    this.weaponAttachment.setEquipped(this.equippedWeapon);
+    this.weaponAttachment.root.visible = this.equippedWeapon !== 'fists';
+    this.playerRig.weaponMount.add(this.weaponAttachment.root);
+    this.maxHealth = CHARACTER_SPECS[targetId].maxHealth;
+    this.health = activeState.health;
+    this.stamina = activeState.stamina;
+    this.camYaw = this.playerYaw;
+    this.camPitch = 0.24;
+    this.introPostFadeTimer = 0.45;
+    this.introFadeOpacity = 0.7;
+    this.snapCameraToPlayer();
+
+    this.timer.update();
+    this.showToast(`Loaded save · ${CHARACTER_SPECS[targetId].name} (${this.world.getDistrictName(this.playerPos.x, this.playerPos.z)})`);
+    this.emitHud();
+    this.startLoop();
+  }
+
+  public saveGameAtSafehouse(): boolean {
+    if (
+      this.introActive ||
+      this.industrialTourPhase === 'cutscene' ||
+      this.corruptionPhase === 'cutscene' ||
+      this.wasted
+    ) {
+      return false;
+    }
+    const sp = this.world.query.savePoint;
+    if (!sp || Math.hypot(this.playerPos.x - sp.x, this.playerPos.z - sp.z) > 3.2) {
+      return false;
+    }
+
+    const buildProtagonistEntry = (id: CharacterId) => {
+      if (id === this.activeCharacter) {
+        return {
+          x: Number(this.playerPos.x.toFixed(2)),
+          y: Number(this.playerPos.y.toFixed(2)),
+          z: Number(this.playerPos.z.toFixed(2)),
+          yaw: Number(this.playerYaw.toFixed(3)),
+          health: Math.round(this.health),
+          stamina: Math.round(this.stamina),
+          equippedWeapon: this.equippedWeapon,
+        };
+      }
+      const st = this.protagonistStates[id];
+      const p = st.vehicle ? st.vehicle.pos : st.aircraft ? st.aircraft.pos : st.pos;
+      return {
+        x: Number(p.x.toFixed(2)),
+        y: Number(p.y.toFixed(2)),
+        z: Number(p.z.toFixed(2)),
+        yaw: Number(st.yaw.toFixed(3)),
+        health: Math.round(st.health),
+        stamina: Math.round(st.stamina),
+        equippedWeapon: st.equippedWeapon,
+      };
+    };
+
+    const payload: SanPalmaSaveData = {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      activeCharacter: this.activeCharacter,
+      district: this.world.getDistrictName(this.playerPos.x, this.playerPos.z),
+      cash: this.cash,
+      respect: this.respect,
+      equippedWeapon: this.equippedWeapon,
+      weaponAmmo: { ...this.weaponAmmo },
+      characterFitness: { ...this.characterFitness },
+      protagonists: {
+        marc: buildProtagonistEntry('marc'),
+        miggy: buildProtagonistEntry('miggy'),
+        zach: buildProtagonistEntry('zach'),
+      },
+      timeOfDay: Number(this.atmosphere.timeOfDay.toFixed(3)),
+      weather: this.lastAtmo?.weather ?? 'clear',
+      industrialTourCompleted: this.industrialTourPhase === 'completed',
+      corruptionCompleted: this.corruptionPhase === 'completed',
+      kirsMet: this.kirsMetBefore,
+    };
+
+    try {
+      window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+      this.audio.playSaveConfirm();
+      this.showToast("Progress saved at Marc's Safehouse!");
+      this.emitHud();
+      return true;
+    } catch {
+      this.showToast('Unable to access browser save storage.');
+      return false;
+    }
+  }
+
+  public skipReunionCutscene(): void {
+    if (this.industrialTourPhase === 'cutscene') {
+      this.audio.unlock();
+      this.finishReunionCutscene();
+      return;
+    }
+    if (this.corruptionPhase === 'cutscene') {
+      this.audio.unlock();
+      this.beginCorruptionAmbushFight();
+    }
   }
 
   public setVolume(volume: number): void {
@@ -3117,8 +3607,21 @@ export class SanPalmaEngine {
     this.audio.playPhoneBeep(true);
     const district = this.getProtagonistDistrict(id);
     const reply = PROTAGONIST_GANGSTER_LINES[id].callReply;
-    this.showToast(`${CHARACTER_SPECS[id].name} (${district}): "${reply}"`);
-    this.audio.speakProtagonistLine(id, reply, true, 0);
+    let shown = false;
+    const showCallToast = () => {
+      if (shown) return;
+      shown = true;
+      this.showToast(`${CHARACTER_SPECS[id].name} (${district}): "${reply}"`);
+      this.emitHud();
+    };
+    const queued = this.audio.speakProtagonistLine(id, reply, true, 0, {
+      onStart: showCallToast,
+    });
+    if (!queued) {
+      showCallToast();
+    } else {
+      window.setTimeout(showCallToast, 1400);
+    }
   }
 
   public setWeaponWheelOpen(open: boolean): void {
@@ -3285,15 +3788,18 @@ export class SanPalmaEngine {
       const st = this.protagonistStates[cid];
       if (vehicle && st.vehicle === vehicle) {
         const rig = this.characterRigs[cid];
-        const exitPos = vehicle.getExitPosition(-1);
+        const exitPos = vehicle.getExitPosition(cid === 'zach' ? 1 : -1);
         const gy = this.world.query.getGroundHeight(exitPos.x, exitPos.z);
         vehicle.driverSeat.remove(rig.root);
+        vehicle.passengerSeat.remove(rig.root);
+        vehicle.rearPassengerSeat.remove(rig.root);
+        vehicle.rearPassengerSeat2.remove(rig.root);
         this.scene.add(rig.root);
         st.pos.set(exitPos.x, Math.max(exitPos.y, gy), exitPos.z);
         st.yaw = vehicle.yaw;
         st.locomotion = 'idle';
         st.vehicle = null;
-        vehicle.driver = null;
+        if (vehicle.driver === 'crew') vehicle.driver = null;
         rig.root.position.copy(st.pos);
         rig.root.rotation.set(0, st.yaw, 0);
         rig.updateAnimation('idle', 0.016, 0, this.elapsed, 0, st.pos.y);
@@ -3318,12 +3824,24 @@ export class SanPalmaEngine {
 
   public selectCharacter(id: CharacterId): void {
     this.audio.unlock();
-    if (this.introActive || this.wasted || this.playerLocomotion === 'ragdoll') {
+    if (
+      this.introActive ||
+      this.industrialTourPhase === 'cutscene' ||
+      this.corruptionPhase === 'cutscene' ||
+      this.corruptionPhase === 'ambush_fight' ||
+      this.corruptionPhase === 'driveby_hunt' ||
+      this.wasted ||
+      this.playerLocomotion === 'ragdoll'
+    ) {
       this.characterWheelOpen = false;
       this.emitHud();
       return;
     }
     if (this.activeCharacter !== id) {
+      if (this.corruptionPhase === 'available' && (id === 'miggy' || id === 'zach')) {
+        this.skylineCrewStaged = false;
+        this.hideCorruptionCrewWeapons();
+      }
       this.cancelVehicleTransition();
       const prevId = this.activeCharacter;
       const nextSpec = CHARACTER_SPECS[id];
@@ -3735,7 +4253,11 @@ export class SanPalmaEngine {
     }
 
     this.alertNearbyPedestriansOnGunfire(26);
-    if (this.wantedLevel === 0) {
+    if (
+      this.wantedLevel === 0 &&
+      this.corruptionPhase !== 'ambush_fight' &&
+      this.corruptionPhase !== 'driveby_hunt'
+    ) {
       this.addWanted(1);
     }
 
@@ -3868,24 +4390,37 @@ export class SanPalmaEngine {
       }
     }
 
-    // 4. Vehicles
+    // 4. Vehicles (oriented bounding box so shots aimed over hood/roof clear cover cleanly)
     for (let i = 0; i < this.vehicles.length; i++) {
       const car = this.vehicles[i];
       if (car === this.playerVehicle) continue;
-      const cx = car.pos.x;
-      const cy = car.pos.y + car.spec.height * 0.48;
-      const cz = car.pos.z;
-      const ox = cx - rayOrigin.x;
-      const oy = cy - rayOrigin.y;
-      const oz = cz - rayOrigin.z;
-      const proj = ox * rayDir.x + oy * rayDir.y + oz * rayDir.z;
-      if (proj < minT || proj > bestT) continue;
-      const px = rayOrigin.x + rayDir.x * proj - cx;
-      const py = rayOrigin.y + rayDir.y * proj - cy;
-      const pz = rayOrigin.z + rayDir.z * proj - cz;
-      const rad = Math.max(car.spec.width, car.spec.length * 0.55) * 0.62;
-      if (px * px + pz * pz < rad * rad && Math.abs(py) < car.spec.height * 0.56) {
-        bestT = proj;
+      const cy = Math.cos(car.yaw);
+      const sy = Math.sin(car.yaw);
+      const dx = rayOrigin.x - car.pos.x;
+      const dz = rayOrigin.z - car.pos.z;
+      const lox = dx * cy - dz * sy;
+      const loz = dx * sy + dz * cy;
+      const ldx = rayDir.x * cy - rayDir.z * sy;
+      const ldz = rayDir.x * sy + rayDir.z * cy;
+      const halfW = car.spec.width * 0.52;
+      const halfL = car.spec.length * 0.52;
+      const coverTop = car.pos.y + car.spec.height * 0.92;
+      const t = intersectRayAABB(
+        lox,
+        rayOrigin.y,
+        loz,
+        ldx,
+        rayDir.y,
+        ldz,
+        -halfW,
+        car.pos.y,
+        -halfL,
+        halfW,
+        coverTop,
+        halfL,
+      );
+      if (t !== null && t >= minT && t < bestT) {
+        bestT = t;
         hitType = 'vehicle';
         hitCar = car;
         hitPed = null;
@@ -3945,6 +4480,8 @@ export class SanPalmaEngine {
         if (hitPed.isPolice) {
           this.cash += 200;
           this.addWanted(2);
+        } else if (hitPed.isCorruptedAttacker) {
+          this.cash += 120;
         } else if (hitPed.isRobber && this.isActiveRobberPhase(hitPed.robberPhase)) {
           this.handleRobberStopped(hitPed);
         } else {
@@ -3952,6 +4489,7 @@ export class SanPalmaEngine {
           this.addWanted(2);
         }
         if (
+          this.corruptionPhase !== 'ambush_fight' &&
           this.elapsed > this.protagonistTalkUntil[this.activeCharacter] + 3.5 &&
           Math.random() < 0.35
         ) {
@@ -3976,10 +4514,14 @@ export class SanPalmaEngine {
           hitPed.hp = Math.min(hitPed.hp, 70);
           if (hitPed.weaponAttachment) hitPed.weaponAttachment.root.visible = false;
           hitPed.rig.setWeaponPose('none', false, 0, false, 0);
-          this.speakFromPedestrian(hitPed, 'chest_pain', 'panicked', true, false);
+          if (!hitPed.isCorruptedAttacker) {
+            this.speakFromPedestrian(hitPed, 'chest_pain', 'panicked', true, false);
+          }
 
           if (hitPed.isRobber && this.isActiveRobberPhase(hitPed.robberPhase)) {
             this.handleRobberStopped(hitPed);
+          } else if (hitPed.isCorruptedAttacker) {
+            this.cash += 100;
           } else {
             this.cash += hitPed.isPolice ? 160 : 75;
             this.addWanted(hitPed.isPolice ? 2 : 1);
@@ -4026,6 +4568,11 @@ export class SanPalmaEngine {
           } else {
             this.speakFromPedestrian(hitPed, 'police', 'police', true, true);
             this.addWanted(2);
+          }
+        } else if (hitPed.isCorruptedAttacker) {
+          if (hitPed.hp <= 0) {
+            this.cash += 100;
+            if (hitPed.weaponAttachment) hitPed.weaponAttachment.root.visible = false;
           }
         } else if (hitPed.isRobber && this.isActiveRobberPhase(hitPed.robberPhase)) {
           this.handleRobberStopped(hitPed);
@@ -4106,7 +4653,7 @@ export class SanPalmaEngine {
 
     const maxRange = 64;
     let bestT = maxRange;
-    let hitTarget: 'none' | 'building' | 'player' = 'none';
+    let hitTarget: 'none' | 'building' | 'vehicle' | 'player' = 'none';
 
     const blds = this.world.query.buildings;
     for (let i = 0; i < blds.length; i++) {
@@ -4131,10 +4678,44 @@ export class SanPalmaEngine {
       }
     }
 
-    // Check ray against player (on foot or in playerVehicle)
+    // Check ray against solid vehicles (cars/SUVs act as bullet shields for cover)
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const car = this.vehicles[i];
+      if (car === this.playerVehicle || car.isMotorcycle) continue;
+      const cy = Math.cos(car.yaw);
+      const sy = Math.sin(car.yaw);
+      const dx = origin.x - car.pos.x;
+      const dz = origin.z - car.pos.z;
+      const lox = dx * cy - dz * sy;
+      const loz = dx * sy + dz * cy;
+      const ldx = dir.x * cy - dir.z * sy;
+      const ldz = dir.x * sy + dir.z * cy;
+      const t = intersectRayAABB(
+        lox,
+        origin.y,
+        loz,
+        ldx,
+        dir.y,
+        ldz,
+        -car.spec.width * 0.54,
+        car.pos.y,
+        -car.spec.length * 0.52,
+        car.spec.width * 0.54,
+        car.pos.y + car.spec.height * 0.96,
+        car.spec.length * 0.52,
+      );
+      if (t !== null && t > 0.45 && t < bestT) {
+        bestT = t;
+        hitTarget = 'vehicle';
+      }
+    }
+
+    // Check ray against player (on foot, crouched behind cover, or in playerVehicle)
     const pCenterY = this.playerVehicle
       ? this.playerVehicle.pos.y + this.playerVehicle.spec.height * 0.5
-      : this.playerPos.y + 1.05;
+      : this.crouched
+        ? this.playerPos.y + 0.62
+        : this.playerPos.y + 1.05;
     const ox = this.playerPos.x - origin.x;
     const oy = pCenterY - origin.y;
     const oz = this.playerPos.z - origin.z;
@@ -4144,7 +4725,7 @@ export class SanPalmaEngine {
       const ry = origin.y + dir.y * proj - pCenterY;
       const rz = origin.z + dir.z * proj - this.playerPos.z;
       const hitRad = this.playerVehicle ? 1.45 : 0.58;
-      const hitHalfH = this.playerVehicle ? 0.95 : 0.98;
+      const hitHalfH = this.playerVehicle ? 0.95 : this.crouched ? 0.54 : 0.98;
       if (rx * rx + rz * rz < hitRad * hitRad && Math.abs(ry) < hitHalfH) {
         bestT = proj;
         hitTarget = 'player';
@@ -4165,6 +4746,12 @@ export class SanPalmaEngine {
         endPos,
         this._v2.set(-dir.x * 2.5, 2.0, -dir.z * 2.5),
       );
+    } else if (hitTarget === 'vehicle') {
+      this.particles.spawnSpark(
+        endPos,
+        this._v2.set(-dir.x * 2.8, 2.2, -dir.z * 2.8),
+      );
+      this.audio.playBulletImpact('metal', endPos.distanceTo(this.playerPos));
     } else if (hitTarget === 'building') {
       this.particles.spawnSpark(
         endPos,
@@ -4254,7 +4841,10 @@ export class SanPalmaEngine {
             );
           }
           this.hitMarkerTimer = 0.14;
-          if (!ped.isRobber || !this.isActiveRobberPhase(ped.robberPhase)) {
+          if (
+            !ped.isCorruptedAttacker &&
+            (!ped.isRobber || !this.isActiveRobberPhase(ped.robberPhase))
+          ) {
             this.cash += ped.isPolice ? 120 : isBat ? 75 : 55;
             this.addWanted(ped.isPolice ? 2 : 1);
           }
@@ -4346,6 +4936,7 @@ export class SanPalmaEngine {
     this.introMiggySpoke = false;
     this.introZachSpoke = false;
     this.introGetInShouted = false;
+    this.introBeatTriggeredAt = 0;
     this.protagonistTalkUntil = { marc: 0, miggy: 0, zach: 0 };
     this.introMarcSeated = false;
     this.introMiggySeated = false;
@@ -4588,6 +5179,7 @@ export class SanPalmaEngine {
     this.snapCameraToPlayer();
 
     this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
     this.audio.updateContinuous(false, 0, 0, false, 0, this.elapsed);
 
     // Smooth fade back in from black into live San Palma Bay
@@ -4617,7 +5209,7 @@ export class SanPalmaEngine {
     // Expire old speech bubbles during cutscene & keep them anchored to moving heads
     for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
       const s = this.activeSpeeches[i];
-      if (this.elapsed >= s.expiresAt) {
+      if (this.stepSpeechEntry(s)) {
         this.activeSpeeches.splice(i, 1);
       } else if (s.speakerId === -101) {
         s.worldX = this.introMarcSeated ? car.pos.x : marc.root.position.x;
@@ -4720,7 +5312,7 @@ export class SanPalmaEngine {
     // 2. Crew cold gangster dialogue beats during the ambush & firefight
     if (t >= 1.95 && !this.introShouted) {
       this.introShouted = true;
-      this.protagonistTalkUntil.marc = this.elapsed + 2.7;
+      this.introBeatTriggeredAt = this.elapsed;
       this.speakLine(
         -101,
         'Marc',
@@ -4737,9 +5329,15 @@ export class SanPalmaEngine {
       );
     }
 
-    if (t >= 4.75 && !this.introMiggySpoke) {
+    if (
+      t >= 4.75 &&
+      this.introShouted &&
+      !this.introMiggySpoke &&
+      (!this.audio.isSpeakingVoice() ||
+        this.elapsed - this.introBeatTriggeredAt >= 4.0)
+    ) {
       this.introMiggySpoke = true;
-      this.protagonistTalkUntil.miggy = this.elapsed + 2.55;
+      this.introBeatTriggeredAt = this.elapsed;
       this.speakLine(
         -102,
         'Miggy',
@@ -4756,9 +5354,15 @@ export class SanPalmaEngine {
       );
     }
 
-    if (t >= 7.45 && !this.introZachSpoke) {
+    if (
+      t >= 7.45 &&
+      this.introMiggySpoke &&
+      !this.introZachSpoke &&
+      (!this.audio.isSpeakingVoice() ||
+        this.elapsed - this.introBeatTriggeredAt >= 4.0)
+    ) {
       this.introZachSpoke = true;
-      this.protagonistTalkUntil.zach = this.elapsed + 2.55;
+      this.introBeatTriggeredAt = this.elapsed;
       this.speakLine(
         -103,
         'Zach',
@@ -4914,15 +5518,19 @@ export class SanPalmaEngine {
       }
     } else if (t < 13.0) {
       // Phase C: All attackers dead — Marc runs to Driver seat, Miggy & Zach go inside Passenger & Rear seats
-      if (!this.introGetInShouted) {
+      if (
+        !this.introGetInShouted &&
+        (!this.audio.isSpeakingVoice() ||
+          this.elapsed - this.introBeatTriggeredAt >= 4.0)
+      ) {
         this.introGetInShouted = true;
+        this.introBeatTriggeredAt = this.elapsed;
         this.weaponAttachment.root.visible = false;
         if (this.introMiggyWeapon) this.introMiggyWeapon.root.visible = false;
         if (this.introZachWeapon) this.introZachWeapon.root.visible = false;
         marc.setWeaponPose('none', false, 0, false, 0);
         miggy.setWeaponPose('none', false, 0, false, 0);
         zach.setWeaponPose('none', false, 0, false, 0);
-        this.protagonistTalkUntil.marc = this.elapsed + 2.3;
         this.speakLine(
           -101,
           'Marc',
@@ -5199,9 +5807,25 @@ export class SanPalmaEngine {
     if (this.radioBannerTimer > 0) {
       this.radioBannerTimer = Math.max(0, this.radioBannerTimer - dt);
     }
+    if (this.missionRewardTimer > 0) {
+      this.missionRewardTimer = Math.max(0, this.missionRewardTimer - dt);
+      if (this.missionRewardTimer <= 0) {
+        this.missionRewardBanner = null;
+      }
+    }
 
     if (this.introActive) {
       this.updateIntroCutscene(dt);
+      return;
+    }
+
+    if (this.industrialTourPhase === 'cutscene') {
+      this.updateReunionCutscene(dt);
+      return;
+    }
+
+    if (this.corruptionPhase === 'cutscene') {
+      this.updateCorruptionCutscene(dt);
       return;
     }
 
@@ -5249,6 +5873,23 @@ export class SanPalmaEngine {
     // 4. Update Pedestrians (Sidewalk walk, panic sprint, ragdoll, getUp & speech)
     this.updatePedestrians(dt);
     this.updateNpcSpeech(dt);
+
+    // 4b. Missions ("Reunion at Industrial" + "corruption starts...") + Safehouse Save Proximity
+    this.updateIndustrialTourMission(dt);
+    this.updateCorruptionMission(dt);
+    this.corruptionMarcWeapon?.update(dt);
+    this.corruptionZachWeapon?.update(dt);
+    this.corruptionMiggyWeapon?.update(dt);
+    const sp = this.world.query.savePoint;
+    this.nearSavePoint = Boolean(
+      sp &&
+        !this.playerVehicle &&
+        !this.playerAircraft &&
+        !this.vehicleTransition &&
+        this.playerLocomotion !== 'ragdoll' &&
+        Math.hypot(this.playerPos.x - sp.x, this.playerPos.z - sp.z) < 2.65,
+    );
+    this.updateKirsLemonadeStand(dt);
 
     // 5. Wanted Level Cooling & Police Spawning
     this.updateWantedSystem(dt);
@@ -5327,9 +5968,21 @@ export class SanPalmaEngine {
     for (let i = 0; i < CHARACTER_ORDER.length; i++) {
       const id = CHARACTER_ORDER[i];
       if (id === this.activeCharacter) continue;
+      if (
+        this.corruptionPhase === 'ambush_fight' &&
+        (id === 'marc' || id === 'zach')
+      ) {
+        continue;
+      }
+      if (this.corruptionPhase === 'driveby_hunt' && id === 'miggy') {
+        continue;
+      }
       const st = this.protagonistStates[id];
       const rig = this.characterRigs[id];
-      const isTalking = this.elapsed < this.protagonistTalkUntil[id];
+      const isTalking =
+        this.corruptionPhase === 'ambush_fight'
+          ? false
+          : this.elapsed < this.protagonistTalkUntil[id];
       if (st.aircraft) {
         st.pos.copy(st.aircraft.pos);
         st.yaw = st.aircraft.yaw;
@@ -5383,7 +6036,7 @@ export class SanPalmaEngine {
     const exitPos = car.getExitPosition(1);
     exitPos.y = Math.max(exitPos.y, w.getGroundHeight(exitPos.x, exitPos.z));
 
-    if (tr.phase === 'entering') {
+    if (tr.phase === 'entering' || tr.phase === 'carjack' || tr.phase === 'parked_steal') {
       if (car.waterlogged) {
         this.cancelVehicleTransition();
         const depth = w.getWaterDepth(this.playerPos.x, this.playerPos.z);
@@ -5394,110 +6047,289 @@ export class SanPalmaEngine {
         return;
       }
 
-      if (t < 0.32) {
-        const p = THREE.MathUtils.smoothstep(t, 0, 0.32);
-        this.playerPos.lerpVectors(tr.startPos, standPos, p);
-        const faceDoorYaw = car.yaw - Math.PI * 0.5;
-        this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 18, dt);
-        if (tr.timer >= 0.06 && !tr.doorOpenedPlayed) {
-          tr.doorOpenedPlayed = true;
-          if (!car.isMotorcycle) {
-            car.setDriverDoorAngle(1.06);
-            this.audio.playCarDoorLatch();
+      if (tr.phase === 'carjack') {
+        car.vel.multiplyScalar(Math.max(0, 1 - 6.5 * dt));
+
+        if (t < 0.24) {
+          const p = THREE.MathUtils.smoothstep(t, 0, 0.24);
+          this.playerPos.lerpVectors(tr.startPos, standPos, p);
+          const faceDoorYaw = car.yaw - Math.PI * 0.5;
+          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 20, dt);
+          if (t >= 0.08 && !tr.doorOpenedPlayed) {
+            tr.doorOpenedPlayed = true;
+            if (!car.isMotorcycle) {
+              car.setDriverDoorAngle(1.18);
+              this.audio.playCarDoorLatch();
+            }
           }
-        }
-        const reach = car.isMotorcycle
-          ? 0
-          : Math.sin(Math.min(1, t / 0.32) * Math.PI) * 0.95;
-        this.playerRig.setDoorReach(reach);
-        this.playerRig.root.position.copy(this.playerPos);
-        this.playerRig.root.rotation.set(0, this.playerYaw, 0);
-        const moveDist = tr.startPos.distanceTo(standPos);
-        const loco: LocomotionState = moveDist > 0.25 && p < 0.88 ? 'walk' : 'idle';
-        this.playerLocomotion = loco;
-        this.playerRig.updateAnimation(
-          loco,
-          dt,
-          loco === 'walk' ? 2.4 : 0,
-          this.elapsed,
-          0,
-          this.playerPos.y,
-        );
-      } else if (t < 0.72) {
-        const p = THREE.MathUtils.smoothstep(t, 0.32, 0.72);
-        this.playerPos.lerpVectors(standPos, seatWorld, p);
-        if (car.isMotorcycle) {
-          this.playerPos.y += Math.sin(p * Math.PI) * 0.24;
-        }
-        this.playerYaw = dampAngle(this.playerYaw, car.yaw, 14, dt);
-        this.playerRig.setDoorReach(
-          car.isMotorcycle ? 0 : Math.max(0, 0.85 * (1 - p * 1.45)),
-        );
-        this.playerRig.root.position.copy(this.playerPos);
-        this.playerRig.root.rotation.set(0, this.playerYaw, 0);
-        const loco: LocomotionState = p < 0.38 ? 'crouch' : 'drive';
-        this.playerLocomotion = loco;
-        this.playerRig.updateAnimation(
-          loco,
-          dt,
-          p < 0.38 ? 1.8 : 0,
-          this.elapsed,
-          car.currentSteer,
-          this.playerPos.y,
-          false,
-          false,
-          false,
-          null,
-          driveStyle,
-        );
-      } else {
-        if (!tr.seatedInCabin) {
-          tr.seatedInCabin = true;
-          this.scene.remove(this.playerRig.root);
-          car.driverSeat.add(this.playerRig.root);
-          this.playerRig.root.position.set(0, -0.32, 0);
-          this.playerRig.root.rotation.set(0, 0, 0);
-          if (!car.isMotorcycle) {
-            car.setDriverDoorAngle(0);
-          } else {
-            this.audio.playBikeKickstand();
+          this.playerRig.setCarjackGrab(0);
+          this.playerRig.setDoorReach(
+            car.isMotorcycle ? 0 : Math.sin(Math.min(1, t / 0.24) * Math.PI) * 0.95,
+          );
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          const moveDist = tr.startPos.distanceTo(standPos);
+          const loco: LocomotionState = moveDist > 0.25 && p < 0.88 ? 'run' : 'idle';
+          this.playerLocomotion = loco;
+          this.playerRig.updateAnimation(
+            loco,
+            dt,
+            loco === 'run' ? 4.4 : 0,
+            this.elapsed,
+            0,
+            this.playerPos.y,
+          );
+          return;
+        } else if (t < 0.56) {
+          if (t >= 0.28 && !tr.hijackPulledDriver) {
+            tr.hijackPulledDriver = true;
+            this.executeCarjackEjection(car);
           }
-          if (car.radioStation !== 'off') {
-            this.lastActiveRadioStation = car.radioStation;
-          }
-          this.radioBannerTimer = 3.6;
-          this.audio.setVehicleRadio(car.radioStation, true, false);
-        }
-        this.playerPos.copy(car.pos);
-        this.playerYaw = car.yaw;
-        this.playerLocomotion = 'drive';
-        this.playerRig.setDoorReach(!car.isMotorcycle && t < 0.85 ? 0.68 : 0);
-        this.playerRig.updateAnimation(
-          'drive',
-          dt,
-          0,
-          this.elapsed,
-          car.currentSteer,
-          0,
-          false,
-          false,
-          false,
-          null,
-          driveStyle,
-        );
-        if (t >= 0.86 && !tr.doorClosedPlayed) {
-          tr.doorClosedPlayed = true;
-          if (!car.isMotorcycle) {
-            this.audio.playCarDoor();
-          }
-        }
-        if (t >= 1) {
+          this.playerPos.copy(standPos).lerp(seatWorld, 0.16);
+          const yankYaw = car.yaw - Math.PI * 0.36;
+          this.playerYaw = dampAngle(this.playerYaw, yankYaw, 18, dt);
           this.playerRig.setDoorReach(0);
-          this.playerVehicle = car;
-          this.playerGrounded = true;
-          this.vehicleTransition = null;
-          this.emitHud();
+          this.playerRig.setCarjackGrab(Math.sin(((t - 0.24) / 0.32) * Math.PI));
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          this.playerLocomotion = 'idle';
+          this.playerRig.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y);
+          return;
+        } else if (t < 0.84) {
+          this.playerRig.setCarjackGrab(0);
+          const p = THREE.MathUtils.smoothstep(t, 0.56, 0.84);
+          this.playerPos.lerpVectors(standPos, seatWorld, p);
+          if (car.isMotorcycle) {
+            this.playerPos.y += Math.sin(p * Math.PI) * 0.26;
+          }
+          this.playerYaw = dampAngle(this.playerYaw, car.yaw, 16, dt);
+          this.playerRig.setDoorReach(car.isMotorcycle ? 0 : Math.max(0, 0.8 * (1 - p * 1.4)));
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          const loco: LocomotionState = p < 0.36 ? 'crouch' : 'drive';
+          this.playerLocomotion = loco;
+          this.playerRig.updateAnimation(
+            loco,
+            dt,
+            p < 0.36 ? 2.1 : 0,
+            this.elapsed,
+            car.currentSteer,
+            this.playerPos.y,
+            false,
+            false,
+            false,
+            null,
+            driveStyle,
+          );
+          return;
         }
+      } else if (tr.phase === 'parked_steal') {
+        if (t < 0.30) {
+          const p = THREE.MathUtils.smoothstep(t, 0, 0.30);
+          this.playerPos.lerpVectors(tr.startPos, standPos, p);
+          const faceDoorYaw = car.yaw - Math.PI * 0.5;
+          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 18, dt);
+          if (t >= 0.14 && !tr.breakInPlayed) {
+            tr.breakInPlayed = true;
+            this.playerRig.triggerPunch();
+            if (!car.isMotorcycle) {
+              this.audio.playCarBreakIn();
+              const glassPos = this._v2.copy(standPos).lerp(seatWorld, 0.45);
+              glassPos.y = car.pos.y + 1.12;
+              const outVel = new THREE.Vector3(Math.cos(car.yaw) * 1.8, 2.2, -Math.sin(car.yaw) * 1.8);
+              this.particles.spawnSpark(glassPos, outVel);
+              this.particles.spawnSpark(glassPos, outVel.clone().multiplyScalar(0.65));
+            }
+          }
+          this.playerRig.setDoorReach(0);
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          const moveDist = tr.startPos.distanceTo(standPos);
+          const loco: LocomotionState = moveDist > 0.25 && p < 0.88 ? 'walk' : 'idle';
+          this.playerLocomotion = loco;
+          this.playerRig.updateAnimation(
+            loco,
+            dt,
+            loco === 'walk' ? 2.6 : 0,
+            this.elapsed,
+            0,
+            this.playerPos.y,
+          );
+          return;
+        } else if (t < 0.48) {
+          this.playerPos.copy(standPos);
+          const faceDoorYaw = car.yaw - Math.PI * 0.5;
+          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 18, dt);
+          if (!tr.doorOpenedPlayed) {
+            tr.doorOpenedPlayed = true;
+            if (!car.isMotorcycle) {
+              car.setDriverDoorAngle(1.08);
+              this.audio.playCarDoorLatch();
+            }
+          }
+          this.playerRig.setDoorReach(
+            car.isMotorcycle ? 0 : Math.sin(((t - 0.30) / 0.18) * Math.PI) * 0.95,
+          );
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          this.playerLocomotion = 'idle';
+          this.playerRig.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y);
+          return;
+        } else if (t < 0.82) {
+          const p = THREE.MathUtils.smoothstep(t, 0.48, 0.82);
+          this.playerPos.lerpVectors(standPos, seatWorld, p);
+          if (car.isMotorcycle) {
+            this.playerPos.y += Math.sin(p * Math.PI) * 0.24;
+          }
+          this.playerYaw = dampAngle(this.playerYaw, car.yaw, 14, dt);
+          this.playerRig.setDoorReach(
+            car.isMotorcycle ? 0 : Math.max(0, 0.85 * (1 - p * 1.45)),
+          );
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          const loco: LocomotionState = p < 0.38 ? 'crouch' : 'drive';
+          this.playerLocomotion = loco;
+          this.playerRig.updateAnimation(
+            loco,
+            dt,
+            p < 0.38 ? 1.8 : 0,
+            this.elapsed,
+            car.currentSteer,
+            this.playerPos.y,
+            false,
+            false,
+            false,
+            null,
+            driveStyle,
+          );
+          return;
+        }
+      } else {
+        if (t < 0.32) {
+          const p = THREE.MathUtils.smoothstep(t, 0, 0.32);
+          this.playerPos.lerpVectors(tr.startPos, standPos, p);
+          const faceDoorYaw = car.yaw - Math.PI * 0.5;
+          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 18, dt);
+          if (tr.timer >= 0.06 && !tr.doorOpenedPlayed) {
+            tr.doorOpenedPlayed = true;
+            if (!car.isMotorcycle) {
+              car.setDriverDoorAngle(1.06);
+              this.audio.playCarDoorLatch();
+            }
+          }
+          const reach = car.isMotorcycle
+            ? 0
+            : Math.sin(Math.min(1, t / 0.32) * Math.PI) * 0.95;
+          this.playerRig.setDoorReach(reach);
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          const moveDist = tr.startPos.distanceTo(standPos);
+          const loco: LocomotionState = moveDist > 0.25 && p < 0.88 ? 'walk' : 'idle';
+          this.playerLocomotion = loco;
+          this.playerRig.updateAnimation(
+            loco,
+            dt,
+            loco === 'walk' ? 2.4 : 0,
+            this.elapsed,
+            0,
+            this.playerPos.y,
+          );
+          return;
+        } else if (t < 0.72) {
+          const p = THREE.MathUtils.smoothstep(t, 0.32, 0.72);
+          this.playerPos.lerpVectors(standPos, seatWorld, p);
+          if (car.isMotorcycle) {
+            this.playerPos.y += Math.sin(p * Math.PI) * 0.24;
+          }
+          this.playerYaw = dampAngle(this.playerYaw, car.yaw, 14, dt);
+          this.playerRig.setDoorReach(
+            car.isMotorcycle ? 0 : Math.max(0, 0.85 * (1 - p * 1.45)),
+          );
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          const loco: LocomotionState = p < 0.38 ? 'crouch' : 'drive';
+          this.playerLocomotion = loco;
+          this.playerRig.updateAnimation(
+            loco,
+            dt,
+            p < 0.38 ? 1.8 : 0,
+            this.elapsed,
+            car.currentSteer,
+            this.playerPos.y,
+            false,
+            false,
+            false,
+            null,
+            driveStyle,
+          );
+          return;
+        }
+      }
+
+      // Final seating + door slam shared across entering, carjack, and parked_steal
+      if (!tr.seatedInCabin) {
+        tr.seatedInCabin = true;
+        this.playerRig.setCarjackGrab(0);
+        this.scene.remove(this.playerRig.root);
+        car.driverSeat.add(this.playerRig.root);
+        this.playerRig.root.position.set(0, -0.32, 0);
+        this.playerRig.root.rotation.set(0, 0, 0);
+        if (!car.isMotorcycle) {
+          car.setDriverDoorAngle(0);
+        } else {
+          this.audio.playBikeKickstand();
+        }
+        if (car.radioStation !== 'off') {
+          this.lastActiveRadioStation = car.radioStation;
+        }
+        this.radioBannerTimer = 3.6;
+        this.audio.setVehicleRadio(car.radioStation, true, false);
+      }
+      this.playerPos.copy(car.pos);
+      this.playerYaw = car.yaw;
+      this.playerLocomotion = 'drive';
+      this.playerRig.setDoorReach(!car.isMotorcycle && t < 0.9 ? 0.68 : 0);
+      this.playerRig.updateAnimation(
+        'drive',
+        dt,
+        0,
+        this.elapsed,
+        car.currentSteer,
+        0,
+        false,
+        false,
+        false,
+        null,
+        driveStyle,
+      );
+      if (t >= 0.88 && !tr.doorClosedPlayed) {
+        tr.doorClosedPlayed = true;
+        if (!car.isMotorcycle) {
+          this.audio.playCarDoor();
+        }
+      }
+      if (t >= 1) {
+        this.playerRig.setDoorReach(0);
+        this.playerRig.setCarjackGrab(0);
+        this.ownedVehicleIds.add(car.id);
+        if (tr.phase === 'parked_steal') {
+          this.showToast(`Stole ${car.spec.label}!`);
+        }
+        this.playerVehicle = car;
+        this.playerGrounded = true;
+        this.vehicleTransition = null;
+        if (
+          (this.industrialTourPhase === 'tour' || this.industrialTourPhase === 'finish') &&
+          car.hasRearSeats()
+        ) {
+          this.seatTourPassengersInVehicle(car);
+        } else if (
+          (this.corruptionPhase === 'driveby_hunt' || this.corruptionPhase === 'done_marker') &&
+          car.hasRearSeats()
+        ) {
+          this.seatCorruptionCrewInVehicle(car);
+        }
+        this.emitHud();
       }
       return;
     }
@@ -6531,13 +7363,16 @@ export class SanPalmaEngine {
 
           if (car === this.playerVehicle) {
             ped.hp = Math.max(0, ped.hp - Math.round(carSpeed * 6));
-            if (ped.isPolice && ped.hp <= 0) {
+            if ((ped.isPolice || ped.isCorruptedAttacker) && ped.hp <= 0) {
               ped.alive = false;
               ped.respawnTimer = 14;
+              if (ped.weaponAttachment) ped.weaponAttachment.root.visible = false;
             }
             this.audio.playImpact(Math.min(1, carSpeed / 16));
-            this.cash += ped.isPolice ? 150 : 75;
-            this.addWanted(ped.isPolice ? 2 : 1);
+            this.cash += ped.isPolice ? 150 : ped.isCorruptedAttacker ? 100 : 75;
+            if (!ped.isCorruptedAttacker) {
+              this.addWanted(ped.isPolice ? 2 : 1);
+            }
           }
         }
       }
@@ -6625,6 +7460,7 @@ export class SanPalmaEngine {
         pDistSq > pedCullSq &&
         !p.isPolice &&
         !p.isRobber &&
+        !p.isCorruptedAttacker &&
         p.alive &&
         p.state !== 'ragdoll' &&
         p.state !== 'getUp' &&
@@ -6640,6 +7476,7 @@ export class SanPalmaEngine {
           p.state !== 'getUp' &&
           !p.isPolice &&
           !p.isRobber &&
+          !p.isCorruptedAttacker &&
           !p.stationary &&
           p.panicTimer <= 0 &&
           (p.startleTimer ?? 0) <= 0 &&
@@ -6911,6 +7748,134 @@ export class SanPalmaEngine {
 
         // Calm walking patrol when no active wanted pursuit
         p.rig.setWeaponPose(gunHold, false, 0, false, 0);
+      }
+
+      // Corrupted Attackers AI ("corruption starts...")
+      if (p.isCorruptedAttacker && p.alive) {
+        let targetX = this.playerPos.x;
+        let targetY = this.playerVehicle
+          ? this.playerVehicle.pos.y + 0.95
+          : this.playerPos.y + 1.25;
+        let targetZ = this.playerPos.z;
+        let distToTarget = Math.hypot(targetX - p.pos.x, targetZ - p.pos.z);
+
+        if (this.corruptionPhase === 'ambush_fight') {
+          const dMarc = Math.hypot(
+            this.protagonistStates.marc.pos.x - p.pos.x,
+            this.protagonistStates.marc.pos.z - p.pos.z,
+          );
+          const dZach = Math.hypot(
+            this.protagonistStates.zach.pos.x - p.pos.x,
+            this.protagonistStates.zach.pos.z - p.pos.z,
+          );
+          if (dMarc < distToTarget) {
+            distToTarget = dMarc;
+            targetX = this.protagonistStates.marc.pos.x;
+            targetY = this.protagonistStates.marc.pos.y + 1.2;
+            targetZ = this.protagonistStates.marc.pos.z;
+          }
+          if (dZach < distToTarget) {
+            distToTarget = dZach;
+            targetX = this.protagonistStates.zach.pos.x;
+            targetY = this.protagonistStates.zach.pos.y + 1.2;
+            targetZ = this.protagonistStates.zach.pos.z;
+          }
+        }
+
+        const engaged =
+          p.corruptionStage === 'ambush' || distToTarget < 52;
+        const gunHold = WEAPON_SPECS[p.equippedGun ?? 'smg'].holdMode;
+
+        if (engaged && !this.wasted) {
+          p.targetYaw = Math.atan2(targetX - p.pos.x, targetZ - p.pos.z);
+          p.yaw = dampAngle(p.yaw, p.targetYaw, 10, dt);
+          const atkSpeed =
+            p.corruptionStage === 'ambush'
+              ? distToTarget > 13.5
+                ? 4.4
+                : distToTarget > 10.5
+                  ? 1.8
+                  : 0
+              : distToTarget > 16
+                ? 4.4
+                : distToTarget > 9
+                  ? 2.0
+                  : 0;
+          const afx = Math.sin(p.yaw);
+          const afz = Math.cos(p.yaw);
+          if (atkSpeed > 0.1) {
+            const nx = p.pos.x + afx * atkSpeed * dt;
+            let nz = p.pos.z + afz * atkSpeed * dt;
+            if (p.corruptionStage === 'ambush') {
+              // Keep ambush corrupted attackers on the right (+Z) side of the car shield
+              nz = Math.max(nz, -189.0);
+            }
+            if (w.getWaterDepth(nx, nz) <= 0.35 && Math.abs(nx) <= 215 && Math.abs(nz) <= 235) {
+              p.pos.x = nx;
+              p.pos.z = nz;
+            }
+          }
+          this.resolveCircleBuildings(p.pos, 0.38);
+          const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+          p.pos.y = gh;
+          p.state = atkSpeed > 3.6 ? 'run' : atkSpeed > 0.4 ? 'walk' : 'idle';
+          const aimPitch = THREE.MathUtils.clamp(
+            -Math.atan2(targetY - (p.pos.y + 1.4), Math.max(1, distToTarget)),
+            -0.48,
+            0.48,
+          );
+          const aimingNow = distToTarget < 40;
+          if (p.weaponAttachment) {
+            p.weaponAttachment.root.visible = true;
+          }
+          p.rig.setWeaponPose(gunHold, aimingNow, aimPitch, false, 0);
+          p.rig.root.position.copy(p.pos);
+          p.rig.root.rotation.y = p.yaw;
+          p.rig.updateAnimation(p.state, dt, atkSpeed, this.elapsed + p.id, 0, gh, false);
+
+          if (aimingNow && (p.fireCooldown ?? 0) <= 0) {
+            const gunType: 'pistol' | 'rifle' =
+              p.equippedGun === 'rifle' ? 'rifle' : 'pistol';
+            p.fireCooldown = 0.65 + Math.random() * 0.55;
+            p.rig.triggerRecoil(0.2);
+            p.rig.root.updateMatrixWorld(true);
+            if (p.weaponAttachment) {
+              p.weaponAttachment.triggerMuzzleFlash(0.85);
+              p.weaponAttachment.getMuzzleWorldPos(this._muzzlePos);
+            } else {
+              this._muzzlePos.set(p.pos.x + afx * 0.6, p.pos.y + 1.4, p.pos.z + afz * 0.6);
+            }
+            const shootTargetY = this.playerVehicle
+              ? this.playerVehicle.pos.y + 0.95
+              : this.crouched
+                ? this.playerPos.y + 0.72
+                : this.playerPos.y + 1.25;
+            this._v2.set(this.playerPos.x, shootTargetY, this.playerPos.z);
+            this.firePoliceShot(
+              this._muzzlePos,
+              this._v2,
+              gunType,
+              0.115,
+              4,
+            );
+          }
+        } else {
+          // Patrol pacing in place while waiting to be found across San Palma Bay
+          if (p.wanderTimer <= 0) {
+            p.wanderTimer = 2.5 + Math.random() * 3.0;
+            p.targetYaw += (Math.random() - 0.5) * 2.4;
+          }
+          p.yaw = dampAngle(p.yaw, p.targetYaw, 6, dt);
+          const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+          p.pos.y = gh;
+          p.state = 'idle';
+          if (p.weaponAttachment) p.weaponAttachment.root.visible = true;
+          p.rig.setWeaponPose(gunHold, false, 0, false, 0);
+          p.rig.root.position.copy(p.pos);
+          p.rig.root.rotation.y = p.yaw;
+          p.rig.updateAnimation('idle', dt, 0, this.elapsed + p.id, 0, gh, false);
+        }
+        continue;
       }
 
       if (p.panicTimer > 0) p.panicTimer -= dt;
@@ -7582,7 +8547,7 @@ export class SanPalmaEngine {
     // 1. Update live speaker world positions & prune expired speeches
     for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
       const s = this.activeSpeeches[i];
-      if (this.elapsed >= s.expiresAt) {
+      if (this.stepSpeechEntry(s)) {
         this.activeSpeeches.splice(i, 1);
         continue;
       }
@@ -8246,7 +9211,13 @@ export class SanPalmaEngine {
           ? getNpcSpeakerName(nearPed.id, Boolean(nearPed.isPolice), nearPed.gender)
           : null;
       const enterVerb = nearCar?.isMotorcycle ? 'Ride' : 'Drive';
-      if (nearGymStation) {
+      if (this.nearSavePoint) {
+        actionPrompt = '[E] Save Game Progress';
+      } else if (this.nearLemonadeStand) {
+        actionPrompt = this.kirsMetBefore
+          ? '[E] Buy Lemonade ($5)'
+          : '[E] Talk to Kirs · Buy Lemonade ($5)';
+      } else if (nearGymStation) {
         actionPrompt = `[E] Exercise · ${nearGymStation}`;
       } else if (nearPlane && (!nearCar || nearPlane.pos.distanceTo(this.playerPos) <= nearCar.pos.distanceTo(this.playerPos) + 1.5)) {
         actionPrompt = `[F] Fly ${nearPlane.spec.label}`;
@@ -8270,6 +9241,7 @@ export class SanPalmaEngine {
     let activeSubtitle: { speakerName: string; text: string; tone: string } | null = null;
     for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
       const s = this.activeSpeeches[i];
+      if (!s.visible) continue;
       const dist = Math.hypot(
         s.worldX - this.playerPos.x,
         s.worldZ - this.playerPos.z,
@@ -8349,7 +9321,68 @@ export class SanPalmaEngine {
       this.blipsCache.push({
         x: z.doorX,
         z: z.doorZ,
-        kind: z.id === 'gym' ? 'gym' : 'interior',
+        kind: z.id === 'gym' ? 'gym' : z.id === 'safehouse' ? 'safehouse' : 'interior',
+      });
+    }
+    if (this.world.query.lemonadeStand) {
+      this.blipsCache.push({
+        x: this.world.query.lemonadeStand.x,
+        z: this.world.query.lemonadeStand.z,
+        kind: 'lemonade',
+      });
+    }
+    if (this.industrialTourPhase === 'available') {
+      this.blipsCache.push({
+        x: INDUSTRIAL_MISSION_POS.x,
+        z: INDUSTRIAL_MISSION_POS.z,
+        kind: 'mission',
+      });
+    } else if (this.industrialTourPhase === 'tour') {
+      const cp = TOUR_CHECKPOINTS[this.tourCheckpointIdx];
+      if (cp) {
+        this.blipsCache.push({
+          x: cp.x,
+          z: cp.z,
+          kind: 'check',
+        });
+      }
+    } else if (this.industrialTourPhase === 'finish') {
+      this.blipsCache.push({
+        x: INDUSTRIAL_MISSION_POS.x,
+        z: INDUSTRIAL_MISSION_POS.z,
+        kind: 'check',
+      });
+    }
+    if (
+      this.corruptionPhase === 'available' &&
+      this.industrialTourPhase !== 'cutscene' &&
+      this.industrialTourPhase !== 'tour' &&
+      this.industrialTourPhase !== 'finish'
+    ) {
+      this.blipsCache.push({
+        x: SKYLINE_MISSION_POS.x,
+        z: SKYLINE_MISSION_POS.z,
+        kind: 'mission',
+      });
+    } else if (
+      this.corruptionPhase === 'ambush_fight' ||
+      this.corruptionPhase === 'driveby_hunt'
+    ) {
+      for (let i = 0; i < this.pedestrians.length; i++) {
+        const p = this.pedestrians[i];
+        if (p.isCorruptedAttacker && p.alive) {
+          this.blipsCache.push({
+            x: p.pos.x,
+            z: p.pos.z,
+            kind: 'enemy',
+          });
+        }
+      }
+    } else if (this.corruptionPhase === 'done_marker') {
+      this.blipsCache.push({
+        x: SKYLINE_MISSION_POS.x,
+        z: SKYLINE_MISSION_POS.z,
+        kind: 'check',
       });
     }
     if (!this.introActive) {
@@ -8430,12 +9463,72 @@ export class SanPalmaEngine {
       actionPrompt = null;
     }
 
+    const missionCutsceneActive =
+      this.industrialTourPhase === 'cutscene' || this.corruptionPhase === 'cutscene';
+    let aliveCorruptedCount = 0;
+    if (
+      this.corruptionPhase === 'ambush_fight' ||
+      this.corruptionPhase === 'driveby_hunt'
+    ) {
+      for (let i = 0; i < this.pedestrians.length; i++) {
+        const p = this.pedestrians[i];
+        if (p.isCorruptedAttacker && p.alive) aliveCorruptedCount++;
+      }
+    }
+    const closerToSkyline =
+      this.industrialTourPhase !== 'available' ||
+      Math.hypot(
+        this.playerPos.x - SKYLINE_MISSION_POS.x,
+        this.playerPos.z - SKYLINE_MISSION_POS.z,
+      ) <=
+        Math.hypot(
+          this.playerPos.x - INDUSTRIAL_MISSION_POS.x,
+          this.playerPos.z - INDUSTRIAL_MISSION_POS.z,
+        );
+
+    let missionTitle: string | null = null;
+    let missionObjective: string | null = null;
+    if (
+      this.corruptionPhase === 'cutscene' ||
+      this.corruptionPhase === 'ambush_fight' ||
+      this.corruptionPhase === 'driveby_hunt' ||
+      this.corruptionPhase === 'done_marker'
+    ) {
+      missionTitle = 'corruption starts...';
+      if (this.corruptionPhase === 'ambush_fight') {
+        missionObjective = `Shoot the corrupted attackers with Marc & Zach (${aliveCorruptedCount} left)`;
+      } else if (this.corruptionPhase === 'driveby_hunt') {
+        missionObjective = `Explore the map — Miggy will shoot corrupted attackers (${aliveCorruptedCount} left)`;
+      } else if (this.corruptionPhase === 'done_marker') {
+        missionObjective = 'Go to the Done Marker at Uptown Skyline';
+      }
+    } else if (
+      this.industrialTourPhase === 'cutscene' ||
+      this.industrialTourPhase === 'tour' ||
+      this.industrialTourPhase === 'finish'
+    ) {
+      missionTitle = 'Eastside Reunion Tour';
+      missionObjective =
+        this.industrialTourPhase === 'tour'
+          ? `Circle the city (${this.tourLap}/2) · ${TOUR_CHECKPOINTS[this.tourCheckpointIdx]?.label ?? 'Checkpoint'} (${this.tourCheckpointIdx + 1}/${TOUR_CHECKPOINTS.length})`
+          : this.industrialTourPhase === 'finish'
+            ? 'Drive to the Check Marker in Eastside Industrial'
+            : null;
+    } else if (this.corruptionPhase === 'available' && closerToSkyline) {
+      missionTitle = 'corruption starts...';
+      missionObjective = 'Go to the M marker at Uptown Skyline';
+    } else if (this.industrialTourPhase === 'available') {
+      missionTitle = 'Reunion at Industrial';
+      missionObjective = 'Go to the M marker in Eastside Industrial';
+    }
+
     const activeCraft = car ?? plane;
     this.onHudUpdate({
       health: Math.round(this.health),
       maxHealth: this.maxHealth,
       stamina: Math.round(this.stamina),
       cash: this.cash,
+      respect: this.respect,
       wantedLevel: this.wantedLevel,
       wantedFlashing: this.wantedLevel > 0 && this.wantedCooldown < 10,
       locomotion: this.playerLocomotion,
@@ -8490,7 +9583,1812 @@ export class SanPalmaEngine {
       introActive: this.introActive,
       introFadeOpacity: this.introFadeOpacity,
       introCanSkip: this.introActive,
+      missionTitle,
+      missionObjective,
+      missionCutsceneActive,
+      missionCanSkip: missionCutsceneActive,
+      missionRewardBanner: this.missionRewardBanner,
+      nearSavePoint: this.nearSavePoint,
+      nearLemonadeStand: this.nearLemonadeStand,
     });
+  }
+
+  private initMissionMarkers(): void {
+    // 1. Golden Mission Marker at Eastside Industrial (148, 148)
+    this.missionMarkerGroup = new THREE.Group();
+    this.missionMarkerGroup.position.set(
+      INDUSTRIAL_MISSION_POS.x,
+      this.world.query.getGroundHeight(INDUSTRIAL_MISSION_POS.x, INDUSTRIAL_MISSION_POS.z),
+      INDUSTRIAL_MISSION_POS.z,
+    );
+    const missionColGeo = new THREE.CylinderGeometry(1.15, 1.35, 7.5, 20, 1, true);
+    const missionColMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const missionRingGeo = new THREE.RingGeometry(1.5, 2.05, 28);
+    missionRingGeo.rotateX(-Math.PI / 2);
+    const missionRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const colMesh = new THREE.Mesh(missionColGeo, missionColMat);
+    colMesh.position.y = 3.75;
+    this.missionMarkerRing = new THREE.Mesh(missionRingGeo, missionRingMat);
+    this.missionMarkerRing.position.y = 0.08;
+    this.missionMarkerGroup.add(colMesh, this.missionMarkerRing);
+    this.scene.add(this.missionMarkerGroup);
+
+    // 2. Tour Checkpoint & Final Check Marker Beacon
+    this.tourCheckpointGroup = new THREE.Group();
+    this.tourCheckpointGroup.visible = false;
+    const cpColGeo = new THREE.CylinderGeometry(3.2, 3.6, 12, 24, 1, true);
+    this.tourCheckpointMat = new THREE.MeshBasicMaterial({
+      color: 0x06b6d4,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const cpRingGeo = new THREE.RingGeometry(3.8, 4.7, 32);
+    cpRingGeo.rotateX(-Math.PI / 2);
+    this.tourCheckpointRingMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    });
+    const cpColMesh = new THREE.Mesh(cpColGeo, this.tourCheckpointMat);
+    cpColMesh.position.y = 6.0;
+    this.tourCheckpointRing = new THREE.Mesh(cpRingGeo, this.tourCheckpointRingMat);
+    this.tourCheckpointRing.position.y = 0.09;
+    this.tourCheckpointGroup.add(cpColMesh, this.tourCheckpointRing);
+    this.scene.add(this.tourCheckpointGroup);
+
+    // 3. Golden Mission Marker at Uptown Skyline (86, -182) for "corruption starts..."
+    this.skylineMarkerGroup = new THREE.Group();
+    this.skylineMarkerGroup.position.set(
+      SKYLINE_MISSION_POS.x,
+      this.world.query.getGroundHeight(SKYLINE_MISSION_POS.x, SKYLINE_MISSION_POS.z),
+      SKYLINE_MISSION_POS.z,
+    );
+    const skyColMesh = new THREE.Mesh(missionColGeo, missionColMat);
+    skyColMesh.position.y = 3.75;
+    this.skylineMarkerRing = new THREE.Mesh(missionRingGeo, missionRingMat);
+    this.skylineMarkerRing.position.y = 0.08;
+    this.skylineMarkerGroup.add(skyColMesh, this.skylineMarkerRing);
+    this.scene.add(this.skylineMarkerGroup);
+
+    this.missionMarkerDisposables.push(
+      missionColGeo,
+      missionColMat,
+      missionRingGeo,
+      missionRingMat,
+      cpColGeo,
+      this.tourCheckpointMat,
+      cpRingGeo,
+      this.tourCheckpointRingMat,
+    );
+  }
+
+  private seatTourPassengersInVehicle(car: Vehicle): void {
+    const miggy = this.characterRigs.miggy;
+    const zach = this.characterRigs.zach;
+    const miggyState = this.protagonistStates.miggy;
+    const zachState = this.protagonistStates.zach;
+
+    for (const [rig, st, seat] of [
+      [miggy, miggyState, car.rearPassengerSeat] as const,
+      [zach, zachState, car.rearPassengerSeat2] as const,
+    ]) {
+      rig.stopRagdoll();
+      rig.setWeaponPose('none', false, 0, false, 0);
+      rig.root.parent?.remove(rig.root);
+      seat.add(rig.root);
+      rig.root.position.set(0, -0.32, 0);
+      rig.root.rotation.set(0, 0, 0);
+      rig.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+      st.vehicle = car;
+      st.aircraft = null;
+      st.locomotion = 'drive';
+      st.pos.copy(car.pos);
+      st.yaw = car.yaw;
+    }
+    this.tourVehicle = car;
+  }
+
+  private releaseTourPassengers(car: Vehicle | null): void {
+    const w = this.world.query;
+    const offsets: [CharacterId, -1 | 1, number][] = [
+      ['miggy', -1, -0.75],
+      ['zach', 1, -0.75],
+    ];
+    for (const [cid, side, backOff] of offsets) {
+      const rig = this.characterRigs[cid];
+      const st = this.protagonistStates[cid];
+      rig.root.parent?.remove(rig.root);
+      this.scene.add(rig.root);
+      let ex = INDUSTRIAL_MISSION_POS.x + side * 2.2;
+      let ez = INDUSTRIAL_MISSION_POS.z + backOff * 2.0;
+      if (car) {
+        const pt = car.getExitPosition(side);
+        ex = pt.x - Math.sin(car.yaw) * 0.9;
+        ez = pt.z - Math.cos(car.yaw) * 0.9;
+      }
+      const ey = w.getGroundHeight(ex, ez);
+      st.vehicle = null;
+      st.aircraft = null;
+      st.locomotion = 'idle';
+      st.pos.set(ex, ey, ez);
+      st.yaw = car ? car.yaw : 0;
+      rig.root.position.copy(st.pos);
+      rig.root.rotation.set(0, st.yaw, 0);
+      rig.updateAnimation('idle', 0.016, 0, this.elapsed, 0, ey);
+    }
+  }
+
+  private findOrCreateTourVehicle(): Vehicle {
+    if (this.playerVehicle && this.playerVehicle.hasRearSeats() && !this.playerVehicle.waterlogged) {
+      return this.playerVehicle;
+    }
+    let best: Vehicle | null = null;
+    let bestDist = 45;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (!v.hasRearSeats() || v.waterlogged || (v.driver && v.driver !== 'player' && v.driver !== 'crew')) {
+        continue;
+      }
+      const d = Math.hypot(v.pos.x - INDUSTRIAL_MISSION_POS.x, v.pos.z - INDUSTRIAL_MISSION_POS.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = v;
+      }
+    }
+    if (best) return best;
+    return this.spawnVehicle('suv', 0x1e293b, 158, 144, -Math.PI * 0.5, 'parked');
+  }
+
+  private startReunionCutscene(): void {
+    this.hideCorruptionCrewWeapons();
+    this.kirsDialoguePhase = 'idle';
+    this.cancelVehicleTransition();
+    this.closeTalkChoice(false);
+    this.weaponWheelOpen = false;
+    this.characterWheelOpen = false;
+    this.phoneOpen = false;
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualThrottle = 0;
+    this.virtualSteer = 0;
+    this.virtualHandbrake = false;
+    this.crouched = false;
+    this.exerciseTimer = 0;
+    this.exerciseKind = null;
+
+    const tourCar = this.findOrCreateTourVehicle();
+    if (this.playerVehicle) {
+      this.playerVehicle.driverSeat.remove(this.playerRig.root);
+      this.playerVehicle.driver = null;
+      this.scene.add(this.playerRig.root);
+      this.playerVehicle = null;
+    }
+    this.audio.setVehicleRadio('off', false, false);
+    this.radioBannerTimer = 0;
+
+    // Position the 4-door tour car cleanly beside the Eastside Yard reunion spot
+    const carY = this.world.query.getGroundHeight(156.5, 145.5);
+    tourCar.pos.set(156.5, carY, 145.5);
+    tourCar.vel.set(0, 0, 0);
+    tourCar.yaw = -Math.PI * 0.5;
+    tourCar.driver = null;
+    tourCar.aiMode = 'parked';
+    tourCar.root.position.copy(tourCar.pos);
+    tourCar.root.rotation.set(0, tourCar.yaw, 0);
+    this.tourVehicle = tourCar;
+
+    // Ensure Marc is active on foot & bring Miggy and Zach right in front of him
+    if (this.activeCharacter !== 'marc') {
+      this.playerRig.weaponMount.remove(this.weaponAttachment.root);
+      this.activeCharacter = 'marc';
+      this.playerRig = this.characterRigs.marc;
+      this.playerRig.weaponMount.add(this.weaponAttachment.root);
+    }
+    this.equippedWeapon = 'fists';
+    this.weaponAttachment.setEquipped('fists');
+    this.weaponAttachment.root.visible = false;
+    this.playerRig.setFirstPersonHidden(false);
+
+    const w = this.world.query;
+    for (const cid of CHARACTER_ORDER) {
+      const rig = this.characterRigs[cid];
+      rig.stopRagdoll();
+      rig.setWeaponPose('none', false, 0, false, 0);
+      rig.root.parent?.remove(rig.root);
+      this.scene.add(rig.root);
+    }
+
+    const marcY = w.getGroundHeight(144.8, 148.2);
+    const miggyY = w.getGroundHeight(150.6, 146.2);
+    const zachY = w.getGroundHeight(151.0, 148.4);
+
+    this.playerPos.set(144.8, marcY, 148.2);
+    this.playerYaw = Math.atan2(148.5 - 144.8, 147.2 - 148.2);
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+
+    this.protagonistStates.miggy.vehicle = null;
+    this.protagonistStates.miggy.aircraft = null;
+    this.protagonistStates.miggy.pos.set(150.6, miggyY, 146.2);
+    this.protagonistStates.miggy.yaw = Math.atan2(144.8 - 150.6, 148.2 - 146.2);
+    this.characterRigs.miggy.root.position.copy(this.protagonistStates.miggy.pos);
+    this.characterRigs.miggy.root.rotation.set(0, this.protagonistStates.miggy.yaw, 0);
+
+    this.protagonistStates.zach.vehicle = null;
+    this.protagonistStates.zach.aircraft = null;
+    this.protagonistStates.zach.pos.set(151.0, zachY, 148.4);
+    this.protagonistStates.zach.yaw = Math.atan2(144.8 - 151.0, 148.2 - 148.4);
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.characterRigs.zach.root.rotation.set(0, this.protagonistStates.zach.yaw, 0);
+
+    this.industrialTourPhase = 'cutscene';
+    this.missionMarkerGroup.visible = false;
+    this.reunionCutsceneTime = 0;
+    this.reunionBeat1 = false;
+    this.reunionBeat2 = false;
+    this.reunionBeat3 = false;
+    this.reunionBeat4 = false;
+    this.reunionBeat5 = false;
+    this.reunionBeatTriggeredAt = 0;
+    this.reunionHugDone = false;
+    this.reunionTalkDone = false;
+    this.reunionBoardStart = 10.3;
+    this.reunionHugActive = false;
+    this.reunionMiggySeated = false;
+    this.reunionZachSeated = false;
+    this.reunionMarcSeated = false;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+    this.audio.updateContinuous(false, 0, 0, false, 0, this.elapsed);
+
+    this.camPos.set(147.8, 2.35, 154.2);
+    this.camTarget.set(148.2, 1.25, 147.2);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    this.emitHud();
+  }
+
+  private finishReunionCutscene(): void {
+    if (this.industrialTourPhase !== 'cutscene') return;
+    const car = this.tourVehicle ?? this.findOrCreateTourVehicle();
+    this.tourVehicle = car;
+
+    const marc = this.characterRigs.marc;
+    marc.stopRagdoll();
+    marc.setWeaponPose('none', false, 0, false, 0);
+    marc.root.parent?.remove(marc.root);
+    car.driverSeat.add(marc.root);
+    marc.root.position.set(0, -0.32, 0);
+    marc.root.rotation.set(0, 0, 0);
+    marc.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+
+    car.driver = 'player';
+    car.aiMode = 'parked';
+    car.setDriverDoorAngle(0);
+    this.playerVehicle = car;
+    this.playerPos.copy(car.pos);
+    this.playerYaw = car.yaw;
+    this.playerLocomotion = 'drive';
+    this.playerGrounded = true;
+
+    this.seatTourPassengersInVehicle(car);
+
+    this.industrialTourPhase = 'tour';
+    this.tourLap = 1;
+    this.tourCheckpointIdx = 0;
+    this.tourCheckpointGroup.visible = true;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+
+    if (car.radioStation !== 'off') {
+      this.lastActiveRadioStation = car.radioStation;
+    }
+    this.audio.setVehicleRadio(car.radioStation, true, false);
+    this.radioBannerTimer = 2.8;
+
+    this.camYaw = car.yaw;
+    this.camPitch = 0.25;
+    this.snapCameraToPlayer();
+    this.showToast('Circle San Palma Bay 2 times with Miggy & Zach!');
+    this.emitHud();
+  }
+
+  private updateReunionCutscene(dt: number): void {
+    this.reunionCutsceneTime += dt;
+    const t = this.reunionCutsceneTime;
+    const w = this.world.query;
+    const car = this.tourVehicle ?? this.findOrCreateTourVehicle();
+    this.tourVehicle = car;
+
+    const marc = this.characterRigs.marc;
+    const miggy = this.characterRigs.miggy;
+    const zach = this.characterRigs.zach;
+    const miggySt = this.protagonistStates.miggy;
+    const zachSt = this.protagonistStates.zach;
+
+    // Keep speech bubbles attached to moving heads
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      const s = this.activeSpeeches[i];
+      if (this.stepSpeechEntry(s)) {
+        this.activeSpeeches.splice(i, 1);
+      } else if (s.speakerId === -101) {
+        const p = this.reunionMarcSeated ? car.pos : this.playerPos;
+        s.worldX = p.x;
+        s.worldY = p.y + 1.95;
+        s.worldZ = p.z;
+      } else if (s.speakerId === -102) {
+        const p = this.reunionMiggySeated ? car.pos : miggySt.pos;
+        s.worldX = p.x;
+        s.worldY = p.y + 1.95;
+        s.worldZ = p.z;
+      } else if (s.speakerId === -103) {
+        const p = this.reunionZachSeated ? car.pos : zachSt.pos;
+        s.worldX = p.x;
+        s.worldY = p.y + 1.95;
+        s.worldZ = p.z;
+      }
+    }
+
+    const moveRigToward = (
+      rig: HumanoidRig,
+      pos: THREE.Vector3,
+      yawRef: { yaw: number },
+      tx: number,
+      tz: number,
+      speed: number,
+      timeOffset: number,
+      talking: boolean,
+    ): boolean => {
+      const dx = tx - pos.x;
+      const dz = tz - pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.14) {
+        const step = Math.min(dist, speed * dt);
+        pos.x += (dx / dist) * step;
+        pos.z += (dz / dist) * step;
+        pos.y = w.getGroundHeight(pos.x, pos.z);
+        yawRef.yaw = dampAngle(yawRef.yaw, Math.atan2(dx, dz), 12, dt);
+        rig.root.position.copy(pos);
+        rig.root.rotation.set(0, yawRef.yaw, 0);
+        rig.updateAnimation(speed > 3.2 ? 'run' : 'walk', dt, speed, this.elapsed + timeOffset, 0, pos.y, talking);
+        return false;
+      }
+      pos.y = w.getGroundHeight(pos.x, pos.z);
+      rig.root.position.copy(pos);
+      rig.root.rotation.set(0, yawRef.yaw, 0);
+      return true;
+    };
+
+    if (t < 1.8) {
+      // Phase 1: Marc walks up, Zach & Miggy run/walk straight toward Marc for a hug
+      const mYaw = { yaw: this.playerYaw };
+      moveRigToward(marc, this.playerPos, mYaw, 147.6, 147.2, 2.35, 0, false);
+      this.playerYaw = mYaw.yaw;
+
+      const migYaw = { yaw: miggySt.yaw };
+      moveRigToward(miggy, miggySt.pos, migYaw, 148.32, 146.78, 2.95, 0.2, false);
+      miggySt.yaw = migYaw.yaw;
+
+      const zachYaw = { yaw: zachSt.yaw };
+      moveRigToward(zach, zachSt.pos, zachYaw, 148.32, 147.62, 2.95, 0.4, false);
+      zachSt.yaw = zachYaw.yaw;
+    } else if (!this.reunionHugDone) {
+      // Phase 2: Group Hug! Wait until hug lines finish speaking before breaking hug
+      this.reunionHugActive = true;
+      const mYaw = { yaw: this.playerYaw };
+      const marcAt = moveRigToward(marc, this.playerPos, mYaw, 147.78, 147.2, 2.2, 0, this.elapsed < this.protagonistTalkUntil.marc);
+      this.playerYaw = dampAngle(mYaw.yaw, Math.atan2(148.35 - this.playerPos.x, 147.2 - this.playerPos.z), 12, dt);
+      marc.root.rotation.set(0, this.playerYaw, 0);
+      if (marcAt) {
+        marc.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y, this.elapsed < this.protagonistTalkUntil.marc, false, false, null, 'car', true);
+      }
+
+      const migYaw = { yaw: miggySt.yaw };
+      const migAt = moveRigToward(miggy, miggySt.pos, migYaw, 148.3, 146.85, 2.4, 0.2, this.elapsed < this.protagonistTalkUntil.miggy);
+      miggySt.yaw = dampAngle(migYaw.yaw, Math.atan2(this.playerPos.x - miggySt.pos.x, this.playerPos.z - miggySt.pos.z), 12, dt);
+      miggy.root.rotation.set(0, miggySt.yaw, 0);
+      if (migAt) {
+        miggy.updateAnimation('idle', dt, 0, this.elapsed + 0.2, 0, miggySt.pos.y, this.elapsed < this.protagonistTalkUntil.miggy, false, false, null, 'car', true);
+      }
+
+      const zachYaw = { yaw: zachSt.yaw };
+      const zachAt = moveRigToward(zach, zachSt.pos, zachYaw, 148.3, 147.55, 2.4, 0.4, this.elapsed < this.protagonistTalkUntil.zach);
+      zachSt.yaw = dampAngle(zachYaw.yaw, Math.atan2(this.playerPos.x - zachSt.pos.x, this.playerPos.z - zachSt.pos.z), 12, dt);
+      zach.root.rotation.set(0, zachSt.yaw, 0);
+      if (zachAt) {
+        zach.updateAnimation('idle', dt, 0, this.elapsed + 0.4, 0, zachSt.pos.y, this.elapsed < this.protagonistTalkUntil.zach, false, false, null, 'car', true);
+      }
+
+      if (t >= 2.0 && !this.reunionBeat1) {
+        this.reunionBeat1 = true;
+        this.reunionBeatTriggeredAt = this.elapsed;
+        this.speakLine(
+          -102,
+          'Miggy & Zach',
+          'We miss you my friend, welcome back!',
+          'gangster',
+          miggySt.pos.x,
+          miggySt.pos.y + 1.95,
+          miggySt.pos.z,
+          2.3,
+          true,
+          true,
+          'male',
+          'miggy',
+        );
+      }
+
+      const sinceBeat = this.elapsed - this.reunionBeatTriggeredAt;
+      if (
+        this.reunionBeat1 &&
+        !this.reunionBeat2 &&
+        sinceBeat >= 1.5 &&
+        (!this.audio.isSpeakingVoice() || sinceBeat >= 4.2)
+      ) {
+        this.reunionBeat2 = true;
+        this.reunionBeatTriggeredAt = this.elapsed;
+        this.speakProtagonist('marc', 'Yo I also miss you all guys!', true, 2.1, 'gangster');
+      }
+
+      if (
+        this.reunionBeat2 &&
+        sinceBeat >= 1.4 &&
+        (!this.audio.isSpeakingVoice() || sinceBeat >= 3.8)
+      ) {
+        this.reunionHugDone = true;
+        this.reunionHugActive = false;
+        this.reunionBeatTriggeredAt = this.elapsed;
+      }
+    } else if (!this.reunionTalkDone) {
+      // Phase 3: Break hug slightly & talk about taking a ride around the city
+      this.reunionHugActive = false;
+      const mYaw = { yaw: this.playerYaw };
+      const marcAt = moveRigToward(marc, this.playerPos, mYaw, 147.3, 147.2, 1.8, 0, this.elapsed < this.protagonistTalkUntil.marc);
+      this.playerYaw = dampAngle(mYaw.yaw, Math.atan2(148.8 - this.playerPos.x, 147.2 - this.playerPos.z), 10, dt);
+      marc.root.rotation.set(0, this.playerYaw, 0);
+      if (marcAt) {
+        marc.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y, this.elapsed < this.protagonistTalkUntil.marc);
+      }
+
+      const migYaw = { yaw: miggySt.yaw };
+      const migAt = moveRigToward(miggy, miggySt.pos, migYaw, 148.8, 146.5, 1.8, 0.2, this.elapsed < this.protagonistTalkUntil.miggy);
+      miggySt.yaw = dampAngle(migYaw.yaw, Math.atan2(this.playerPos.x - miggySt.pos.x, this.playerPos.z - miggySt.pos.z), 10, dt);
+      miggy.root.rotation.set(0, miggySt.yaw, 0);
+      if (migAt) {
+        miggy.updateAnimation('idle', dt, 0, this.elapsed + 0.2, 0, miggySt.pos.y, this.elapsed < this.protagonistTalkUntil.miggy);
+      }
+
+      const zachYaw = { yaw: zachSt.yaw };
+      const zachAt = moveRigToward(zach, zachSt.pos, zachYaw, 148.8, 147.9, 1.8, 0.4, this.elapsed < this.protagonistTalkUntil.zach);
+      zachSt.yaw = dampAngle(zachYaw.yaw, Math.atan2(this.playerPos.x - zachSt.pos.x, this.playerPos.z - zachSt.pos.z), 10, dt);
+      zach.root.rotation.set(0, zachSt.yaw, 0);
+      if (zachAt) {
+        zach.updateAnimation('idle', dt, 0, this.elapsed + 0.4, 0, zachSt.pos.y, this.elapsed < this.protagonistTalkUntil.zach);
+      }
+
+      const sinceBeat = this.elapsed - this.reunionBeatTriggeredAt;
+      if (!this.reunionBeat3 && sinceBeat >= 0.25) {
+        this.reunionBeat3 = true;
+        this.reunionBeatTriggeredAt = this.elapsed;
+        this.speakProtagonist(
+          'miggy',
+          'Anyways can you give us a ride too, let me see all the towns and cities!',
+          true,
+          2.9,
+          'gangster',
+        );
+      } else if (
+        this.reunionBeat3 &&
+        !this.reunionBeat4 &&
+        sinceBeat >= 1.8 &&
+        (!this.audio.isSpeakingVoice() || sinceBeat >= 6.2)
+      ) {
+        this.reunionBeat4 = true;
+        this.reunionBeatTriggeredAt = this.elapsed;
+        this.speakProtagonist('marc', 'Sure! Wanna go for a ride guys?', true, 2.0, 'gangster');
+      } else if (
+        this.reunionBeat4 &&
+        !this.reunionBeat5 &&
+        sinceBeat >= 1.4 &&
+        (!this.audio.isSpeakingVoice() || sinceBeat >= 4.0)
+      ) {
+        this.reunionBeat5 = true;
+        this.reunionBeatTriggeredAt = this.elapsed;
+        this.speakLine(
+          -103,
+          'Miggy & Zach',
+          'Yes!',
+          'gangster',
+          zachSt.pos.x,
+          zachSt.pos.y + 1.95,
+          zachSt.pos.z,
+          1.5,
+          true,
+          true,
+          'male',
+          'zach',
+        );
+      } else if (
+        this.reunionBeat5 &&
+        sinceBeat >= 1.0 &&
+        (!this.audio.isSpeakingVoice() || sinceBeat >= 2.6)
+      ) {
+        this.reunionTalkDone = true;
+        this.reunionBoardStart = t;
+      }
+    } else {
+      // Phase 4: Miggy and Zach climb into the back seats, Marc gets in driver seat
+      const boardT = t - this.reunionBoardStart;
+      const backLeftDoor = car.getExitPosition(-1);
+      backLeftDoor.x -= Math.sin(car.yaw) * 0.85;
+      backLeftDoor.z -= Math.cos(car.yaw) * 0.85;
+      const backRightDoor = car.getExitPosition(1);
+      backRightDoor.x -= Math.sin(car.yaw) * 0.85;
+      backRightDoor.z -= Math.cos(car.yaw) * 0.85;
+      const driverDoor = car.getExitPosition(1);
+
+      if (!this.reunionMiggySeated) {
+        const mdx = backLeftDoor.x - miggySt.pos.x;
+        const mdz = backLeftDoor.z - miggySt.pos.z;
+        const md = Math.hypot(mdx, mdz);
+        if (boardT >= 1.9 || md < 0.72) {
+          this.reunionMiggySeated = true;
+          this.scene.remove(miggy.root);
+          car.rearPassengerSeat.add(miggy.root);
+          miggy.root.position.set(0, -0.32, 0);
+          miggy.root.rotation.set(0, 0, 0);
+          miggy.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+          this.audio.playCarDoor();
+        } else {
+          const mYaw = { yaw: miggySt.yaw };
+          moveRigToward(miggy, miggySt.pos, mYaw, backLeftDoor.x, backLeftDoor.z, 4.3, 0.1, false);
+          miggySt.yaw = mYaw.yaw;
+        }
+      } else {
+        miggy.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      }
+
+      if (!this.reunionZachSeated) {
+        const zdx = backRightDoor.x - zachSt.pos.x;
+        const zdz = backRightDoor.z - zachSt.pos.z;
+        const zd = Math.hypot(zdx, zdz);
+        if (boardT >= 2.1 || zd < 0.72) {
+          this.reunionZachSeated = true;
+          this.scene.remove(zach.root);
+          car.rearPassengerSeat2.add(zach.root);
+          zach.root.position.set(0, -0.32, 0);
+          zach.root.rotation.set(0, 0, 0);
+          zach.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+          this.audio.playCarDoor();
+        } else {
+          const zYaw = { yaw: zachSt.yaw };
+          moveRigToward(zach, zachSt.pos, zYaw, backRightDoor.x, backRightDoor.z, 4.3, 0.3, false);
+          zachSt.yaw = zYaw.yaw;
+        }
+      } else {
+        zach.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      }
+
+      if (!this.reunionMarcSeated) {
+        const cdx = driverDoor.x - this.playerPos.x;
+        const cdz = driverDoor.z - this.playerPos.z;
+        const cd = Math.hypot(cdx, cdz);
+        if (boardT >= 2.35 || cd < 0.72) {
+          this.reunionMarcSeated = true;
+          this.scene.remove(marc.root);
+          car.driverSeat.add(marc.root);
+          marc.root.position.set(0, -0.32, 0);
+          marc.root.rotation.set(0, 0, 0);
+          marc.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+          this.audio.playCarDoor();
+        } else {
+          const mYaw = { yaw: this.playerYaw };
+          moveRigToward(marc, this.playerPos, mYaw, driverDoor.x, driverDoor.z, 4.4, 0, false);
+          this.playerYaw = mYaw.yaw;
+        }
+      } else {
+        marc.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      }
+
+      if (boardT >= 2.85) {
+        this.finishReunionCutscene();
+        return;
+      }
+    }
+
+    // Cinematic camera framing during reunion cutscene
+    const desiredEye = this._v1;
+    const desiredLook = this._v2;
+    if (!this.reunionHugDone) {
+      const k = THREE.MathUtils.smoothstep(t, 0, 5.2);
+      desiredEye.set(
+        THREE.MathUtils.lerp(147.6, 146.2, k),
+        THREE.MathUtils.lerp(2.25, 1.78, k),
+        THREE.MathUtils.lerp(153.6, 150.6, k),
+      );
+      desiredLook.set(148.1, 1.25, 147.2);
+    } else if (!this.reunionTalkDone) {
+      const k = THREE.MathUtils.smoothstep(t, 5.2, 11.5);
+      desiredEye.set(
+        THREE.MathUtils.lerp(146.2, 149.2, k),
+        1.85,
+        THREE.MathUtils.lerp(150.6, 151.4, k),
+      );
+      desiredLook.set(148.1, 1.28, 147.2);
+    } else {
+      const k = THREE.MathUtils.smoothstep(t - this.reunionBoardStart, 0, 2.85);
+      desiredEye.set(
+        THREE.MathUtils.lerp(149.2, 152.5, k),
+        THREE.MathUtils.lerp(1.9, 2.6, k),
+        THREE.MathUtils.lerp(151.4, 152.8, k),
+      );
+      desiredLook.set(car.pos.x, car.pos.y + 1.0, car.pos.z);
+    }
+
+    this.camPos.x = THREE.MathUtils.damp(this.camPos.x, desiredEye.x, 5.2, dt);
+    this.camPos.y = THREE.MathUtils.damp(this.camPos.y, desiredEye.y, 5.2, dt);
+    this.camPos.z = THREE.MathUtils.damp(this.camPos.z, desiredEye.z, 5.2, dt);
+    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, desiredLook.x, 7.0, dt);
+    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, desiredLook.y, 7.0, dt);
+    this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, desiredLook.z, 7.0, dt);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      false,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private updateIndustrialTourMission(dt: number): void {
+    // Animate golden mission marker when available
+    this.missionMarkerGroup.visible = this.industrialTourPhase === 'available';
+    if (this.missionMarkerGroup.visible) {
+      this.missionMarkerRing.rotation.z = this.elapsed * 1.4;
+      const pulse = 1 + Math.sin(this.elapsed * 3.5) * 0.08;
+      this.missionMarkerRing.scale.set(pulse, pulse, 1);
+
+      if (
+        !this.wasted &&
+        !this.playerAircraft &&
+        Math.hypot(
+          this.playerPos.x - INDUSTRIAL_MISSION_POS.x,
+          this.playerPos.z - INDUSTRIAL_MISSION_POS.z,
+        ) < 4.8
+      ) {
+        this.startReunionCutscene();
+        return;
+      }
+    }
+
+    if (this.industrialTourPhase === 'tour') {
+      const cp = TOUR_CHECKPOINTS[this.tourCheckpointIdx];
+      if (!cp) return;
+      this.tourCheckpointGroup.visible = true;
+      const cpY = this.world.query.getGroundHeight(cp.x, cp.z);
+      this.tourCheckpointGroup.position.set(cp.x, cpY, cp.z);
+      this.tourCheckpointMat.color.setHex(0x06b6d4);
+      this.tourCheckpointRingMat.color.setHex(0x22d3ee);
+      const s = 1 + Math.sin(this.elapsed * 4.2) * 0.08;
+      this.tourCheckpointRing.scale.set(s, s, 1);
+
+      if (Math.hypot(this.playerPos.x - cp.x, this.playerPos.z - cp.z) < 15.0) {
+        this.tourCheckpointIdx++;
+        if (this.tourCheckpointIdx >= TOUR_CHECKPOINTS.length) {
+          if (this.tourLap < 2) {
+            this.tourLap = 2;
+            this.tourCheckpointIdx = 0;
+            this.audio.playCheckpointChime(true);
+            this.showToast('Lap 1 Complete! Circle San Palma Bay one more time!');
+            this.speakProtagonist(
+              'miggy',
+              'San Palma looks insane! One more lap around the whole city!',
+              true,
+              2.6,
+              'gangster',
+            );
+          } else {
+            this.industrialTourPhase = 'finish';
+            this.audio.playCheckpointChime(true);
+            this.showToast('2 Laps Complete! Head to the Check Marker in Eastside Industrial!');
+            this.speakProtagonist(
+              'zach',
+              'Whole map cleared twice! Pull into the check marker in Eastside!',
+              true,
+              2.6,
+              'gangster',
+            );
+          }
+        } else {
+          this.audio.playCheckpointChime(false);
+        }
+      }
+    } else if (this.industrialTourPhase === 'finish') {
+      this.tourCheckpointGroup.visible = true;
+      const fy = this.world.query.getGroundHeight(
+        INDUSTRIAL_MISSION_POS.x,
+        INDUSTRIAL_MISSION_POS.z,
+      );
+      this.tourCheckpointGroup.position.set(
+        INDUSTRIAL_MISSION_POS.x,
+        fy,
+        INDUSTRIAL_MISSION_POS.z,
+      );
+      this.tourCheckpointMat.color.setHex(0x10b981);
+      this.tourCheckpointRingMat.color.setHex(0x34d399);
+      const s = 1 + Math.sin(this.elapsed * 5.0) * 0.1;
+      this.tourCheckpointRing.scale.set(s, s, 1);
+
+      if (
+        Math.hypot(
+          this.playerPos.x - INDUSTRIAL_MISSION_POS.x,
+          this.playerPos.z - INDUSTRIAL_MISSION_POS.z,
+        ) < 9.0
+      ) {
+        this.industrialTourPhase = 'completed';
+        this.tourCheckpointGroup.visible = false;
+        this.releaseTourPassengers(this.playerVehicle ?? this.tourVehicle);
+        this.tourVehicle = null;
+        if (this.corruptionPhase === 'available') {
+          this.skylineCrewStaged = true;
+        }
+
+        this.cash += 100;
+        this.respect += 25;
+        this.audio.playMissionPassed();
+        this.missionRewardBanner = {
+          title: 'EASTSIDE REUNION COMPLETE',
+          respectText: 'RESPECT +',
+          cashBonus: 100,
+        };
+        this.missionRewardTimer = 6.0;
+        this.showToast('Mission Passed! Respect + & +$100 Bonus');
+        this.speakProtagonist(
+          'marc',
+          'Good rolling with you guys again. Anytime.',
+          true,
+          2.6,
+          'gangster',
+        );
+      }
+    } else {
+      this.tourCheckpointGroup.visible = false;
+    }
+
+    // Keep unused dt referenced safely
+    void dt;
+  }
+
+  private hideCorruptionCrewWeapons(): void {
+    if (this.corruptionMarcWeapon) {
+      this.corruptionMarcWeapon.root.parent?.remove(this.corruptionMarcWeapon.root);
+      this.corruptionMarcWeapon.root.visible = false;
+    }
+    if (this.corruptionZachWeapon) {
+      this.corruptionZachWeapon.root.parent?.remove(this.corruptionZachWeapon.root);
+      this.corruptionZachWeapon.root.visible = false;
+    }
+    if (this.corruptionMiggyWeapon) {
+      this.corruptionMiggyWeapon.root.parent?.remove(this.corruptionMiggyWeapon.root);
+      this.corruptionMiggyWeapon.root.visible = false;
+    }
+  }
+
+  private clearCorruptedAttackers(): void {
+    for (let i = this.pedestrians.length - 1; i >= 0; i--) {
+      const p = this.pedestrians[i];
+      if (!p.isCorruptedAttacker) continue;
+      if (p.weaponAttachment) {
+        p.rig.weaponMount.remove(p.weaponAttachment.root);
+        p.weaponAttachment.dispose();
+      }
+      this.scene.remove(p.rig.root);
+      this.scene.remove(p.rig.ragdollGroup);
+      p.rig.dispose();
+      this.pedestrians.splice(i, 1);
+    }
+  }
+
+  private spawnCorruptedAttacker(
+    x: number,
+    z: number,
+    yaw: number,
+    stage: 'ambush' | 'patrol',
+    idx: number,
+  ): Pedestrian {
+    const id = this.nextCorruptedId++;
+    const isFemale = idx % 4 === 3;
+    const appearance: HumanoidAppearance = {
+      skinColor: idx % 3 === 0 ? 0xe0ac69 : idx % 2 === 0 ? 0xc68642 : 0xf1c27d,
+      shirtColor: idx % 2 === 0 ? 0x18181b : 0x7f1d1d,
+      pantsColor: 0x090d16,
+      shoeColor: 0x0f172a,
+      hairColor: 0x171717,
+      gender: isFemale ? 'female' : 'male',
+      hairStyle: isFemale ? 'ponytail' : 'short',
+      hasSunglasses: true,
+    };
+    const rig = new HumanoidRig(
+      appearance,
+      this.textures.contactShadow,
+      this.shouldCastShadows(),
+    );
+    const py = this.world.query.getGroundHeight(x, z);
+    rig.root.position.set(x, py, z);
+    rig.root.rotation.y = yaw;
+
+    const gunId: WeaponId = idx % 2 === 0 ? 'smg' : 'pistol';
+    const gunAttach = new WeaponRigAttachment();
+    gunAttach.setEquipped(gunId);
+    gunAttach.root.visible = true;
+    rig.weaponMount.add(gunAttach.root);
+    rig.setWeaponPose(WEAPON_SPECS[gunId].holdMode, false, 0, false, 0);
+
+    this.scene.add(rig.root);
+    this.scene.add(rig.ragdollGroup);
+
+    const hp = stage === 'ambush' ? 105 : 88;
+    const ped: Pedestrian = {
+      id,
+      rig,
+      gender: rig.gender,
+      pos: new THREE.Vector3(x, py, z),
+      vel: new THREE.Vector3(),
+      yaw,
+      targetYaw: yaw,
+      speed: 2.4,
+      state: 'walk',
+      panicTimer: 0,
+      wanderTimer: 2 + (idx % 3),
+      getUpTimer: 0,
+      alive: true,
+      hitCooldown: 0,
+      talkCooldown: 99,
+      talkPauseTimer: 0,
+      convoPartnerId: null,
+      isActivelySpeakingUntil: 0,
+      stationary: false,
+      hp,
+      maxHp: hp,
+      weaponAttachment: gunAttach,
+      equippedGun: gunId,
+      fireCooldown: 0.7 + (idx % 3) * 0.28,
+      isCorruptedAttacker: true,
+      corruptionStage: stage,
+    };
+    this.pedestrians.push(ped);
+    return ped;
+  }
+
+  private ensureCorruptionCar(): Vehicle {
+    if (this.corruptionCar && !this.corruptionCar.waterlogged) {
+      return this.corruptionCar;
+    }
+    this.corruptionCar = this.spawnVehicle('suv', 0x0f172a, 90, -193, Math.PI * 0.5, 'parked');
+    return this.corruptionCar;
+  }
+
+  private stageSkylineCrewPositions(): void {
+    const car = this.ensureCorruptionCar();
+    const w = this.world.query;
+    const fx = Math.sin(car.yaw);
+    const fz = Math.cos(car.yaw);
+    // Left side of vehicle in local space (+X in car frame -> North -Z when car faces East)
+    const lx = Math.cos(car.yaw);
+    const lz = -Math.sin(car.yaw);
+    // Facing across the car shield toward the right side (-X in car frame -> South yaw=0)
+    const rightFacingYaw = normalizeAngle(car.yaw - Math.PI * 0.5);
+
+    const miggySt = this.protagonistStates.miggy;
+    const zachSt = this.protagonistStates.zach;
+    const miggyRig = this.characterRigs.miggy;
+    const zachRig = this.characterRigs.zach;
+
+    if (!miggySt.vehicle && !miggySt.aircraft) {
+      const mx = car.pos.x - fx * 1.1 + lx * 2.0;
+      const mz = car.pos.z - fz * 1.1 + lz * 2.0;
+      const my = w.getGroundHeight(mx, mz);
+      miggySt.pos.set(mx, my, mz);
+      miggySt.yaw = rightFacingYaw;
+      miggySt.locomotion = 'crouch';
+      miggyRig.root.position.copy(miggySt.pos);
+      miggyRig.root.rotation.set(0, miggySt.yaw, 0);
+      if (this.corruptionMiggyWeapon) {
+        if (this.corruptionMiggyWeapon.root.parent !== miggyRig.weaponMount) {
+          this.corruptionMiggyWeapon.setEquipped('rifle');
+          miggyRig.weaponMount.add(this.corruptionMiggyWeapon.root);
+        }
+        this.corruptionMiggyWeapon.root.visible = true;
+      }
+      miggyRig.setWeaponPose('twoHand', true, 0.04, false, 0);
+    }
+
+    if (!zachSt.vehicle && !zachSt.aircraft) {
+      const zx = car.pos.x + fx * 0.8 + lx * 2.0;
+      const zz = car.pos.z + fz * 0.8 + lz * 2.0;
+      const zy = w.getGroundHeight(zx, zz);
+      zachSt.pos.set(zx, zy, zz);
+      zachSt.yaw = rightFacingYaw;
+      zachSt.locomotion = 'crouch';
+      zachRig.root.position.copy(zachSt.pos);
+      zachRig.root.rotation.set(0, zachSt.yaw, 0);
+      if (this.corruptionZachWeapon) {
+        if (this.corruptionZachWeapon.root.parent !== zachRig.weaponMount) {
+          this.corruptionZachWeapon.setEquipped('smg');
+          zachRig.weaponMount.add(this.corruptionZachWeapon.root);
+        }
+        this.corruptionZachWeapon.root.visible = true;
+      }
+      zachRig.setWeaponPose('twoHand', true, 0.04, false, 0);
+    }
+  }
+
+  private resetCorruptionMissionToAvailable(): void {
+    this.clearCorruptedAttackers();
+    this.hideCorruptionCrewWeapons();
+    this.releaseTourPassengers(this.corruptionCar);
+    this.corruptionPhase = 'available';
+    this.skylineCrewStaged = true;
+    const car = this.ensureCorruptionCar();
+    const gy = this.world.query.getGroundHeight(90, -193);
+    car.pos.set(90, gy, -193);
+    car.vel.set(0, 0, 0);
+    car.yaw = Math.PI * 0.5;
+    car.driver = null;
+    car.aiMode = 'parked';
+    car.root.position.copy(car.pos);
+    car.root.rotation.set(0, car.yaw, 0);
+    this.stageSkylineCrewPositions();
+  }
+
+  private seatCorruptionCrewInVehicle(car: Vehicle): void {
+    const miggy = this.characterRigs.miggy;
+    const zach = this.characterRigs.zach;
+    const miggySt = this.protagonistStates.miggy;
+    const zachSt = this.protagonistStates.zach;
+
+    miggy.stopRagdoll();
+    miggy.root.parent?.remove(miggy.root);
+    car.passengerSeat.add(miggy.root);
+    miggy.root.position.set(0, -0.32, 0);
+    miggy.root.rotation.set(0, 0, 0);
+    if (this.corruptionMiggyWeapon) {
+      this.corruptionMiggyWeapon.setEquipped('smg');
+      if (this.corruptionMiggyWeapon.root.parent !== miggy.weaponMount) {
+        miggy.weaponMount.add(this.corruptionMiggyWeapon.root);
+      }
+      this.corruptionMiggyWeapon.root.visible = true;
+    }
+    miggy.setWeaponPose('twoHand', false, 0, false, 0);
+    miggy.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+    miggySt.vehicle = car;
+    miggySt.aircraft = null;
+    miggySt.locomotion = 'drive';
+    miggySt.pos.copy(car.pos);
+    miggySt.yaw = car.yaw;
+
+    zach.stopRagdoll();
+    zach.setWeaponPose('none', false, 0, false, 0);
+    zach.root.parent?.remove(zach.root);
+    car.rearPassengerSeat2.add(zach.root);
+    zach.root.position.set(0, -0.32, 0);
+    zach.root.rotation.set(0, 0, 0);
+    zach.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+    zachSt.vehicle = car;
+    zachSt.aircraft = null;
+    zachSt.locomotion = 'drive';
+    zachSt.pos.copy(car.pos);
+    zachSt.yaw = car.yaw;
+  }
+
+  private switchActiveCharacterSilent(id: CharacterId): void {
+    if (this.activeCharacter === id) return;
+    const prevId = this.activeCharacter;
+    const oldRig = this.playerRig;
+    const newRig = this.characterRigs[id];
+    const nextSpec = CHARACTER_SPECS[id];
+
+    oldRig.setFirstPersonHidden(false);
+    oldRig.weaponMount.remove(this.weaponAttachment.root);
+    oldRig.setWeaponPose('none', false, 0, false, 0);
+
+    const prevSt = this.protagonistStates[prevId];
+    prevSt.pos.copy(this.playerPos);
+    prevSt.yaw = this.playerYaw;
+    prevSt.vel.set(0, 0, 0);
+    prevSt.grounded = this.playerGrounded;
+    prevSt.health = this.health;
+    prevSt.stamina = this.stamina;
+    prevSt.equippedWeapon = this.equippedWeapon;
+    prevSt.vehicle = this.playerVehicle;
+    prevSt.aircraft = this.playerAircraft;
+    prevSt.locomotion = this.playerLocomotion;
+
+    this.activeCharacter = id;
+    this.playerRig = newRig;
+    newRig.stopRagdoll();
+    newRig.setFitnessLevel(this.characterFitness[id]);
+    newRig.setFirstPersonHidden(this.firstPerson);
+    newRig.weaponMount.add(this.weaponAttachment.root);
+
+    this.maxHealth = nextSpec.maxHealth;
+    this.health = nextSpec.maxHealth;
+    this.stamina = 100;
+  }
+
+  private startCorruptionCutscene(): void {
+    this.cancelVehicleTransition();
+    this.closeTalkChoice(false);
+    this.weaponWheelOpen = false;
+    this.characterWheelOpen = false;
+    this.phoneOpen = false;
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualThrottle = 0;
+    this.virtualSteer = 0;
+    this.virtualHandbrake = false;
+    this.crouched = false;
+    this.exerciseTimer = 0;
+    this.exerciseKind = null;
+    this.wantedLevel = 0;
+    this.wantedCooldown = 0;
+
+    const car = this.ensureCorruptionCar();
+    if (this.playerVehicle) {
+      this.playerVehicle.driverSeat.remove(this.playerRig.root);
+      this.playerVehicle.driver = null;
+      this.scene.add(this.playerRig.root);
+      this.playerVehicle = null;
+    }
+    this.audio.setVehicleRadio('off', false, false);
+    this.radioBannerTimer = 0;
+
+    const w = this.world.query;
+    const carY = w.getGroundHeight(90, -193);
+    car.pos.set(90, carY, -193);
+    car.vel.set(0, 0, 0);
+    car.yaw = Math.PI * 0.5;
+    car.driver = null;
+    car.aiMode = 'parked';
+    car.setDriverDoorAngle(0);
+    car.root.position.copy(car.pos);
+    car.root.rotation.set(0, car.yaw, 0);
+
+    // Ensure Marc is active for the opening Skyline confrontation before switching to Miggy
+    this.switchActiveCharacterSilent('marc');
+    this.equippedWeapon = 'fists';
+    this.weaponAttachment.setEquipped('fists');
+    this.weaponAttachment.root.visible = false;
+    this.playerRig.setFirstPersonHidden(false);
+
+    for (const cid of CHARACTER_ORDER) {
+      const rig = this.characterRigs[cid];
+      rig.stopRagdoll();
+      rig.root.parent?.remove(rig.root);
+      this.scene.add(rig.root);
+      this.protagonistStates[cid].vehicle = null;
+      this.protagonistStates[cid].aircraft = null;
+    }
+
+    // Crew hides crouched on the LEFT side (-Z) of the SUV, using the car as a shield while facing RIGHT (+Z, yaw=0)
+    const marcY = w.getGroundHeight(92.0, -194.85);
+    const miggyY = w.getGroundHeight(88.8, -195.0);
+    const zachY = w.getGroundHeight(90.6, -195.0);
+
+    this.playerPos.set(92.0, marcY, -194.85);
+    this.playerYaw = 0;
+    this.playerLocomotion = 'crouch';
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+    if (this.corruptionMarcWeapon) {
+      this.corruptionMarcWeapon.setEquipped('rifle');
+      this.playerRig.weaponMount.add(this.corruptionMarcWeapon.root);
+      this.corruptionMarcWeapon.root.visible = true;
+    }
+    this.playerRig.setWeaponPose('twoHand', true, 0.03, false, 0);
+
+    this.protagonistStates.miggy.pos.set(88.8, miggyY, -195.0);
+    this.protagonistStates.miggy.yaw = 0;
+    this.protagonistStates.miggy.locomotion = 'crouch';
+    this.characterRigs.miggy.root.position.copy(this.protagonistStates.miggy.pos);
+    this.characterRigs.miggy.root.rotation.set(0, this.protagonistStates.miggy.yaw, 0);
+    if (this.corruptionMiggyWeapon) {
+      this.corruptionMiggyWeapon.setEquipped('rifle');
+      this.characterRigs.miggy.weaponMount.add(this.corruptionMiggyWeapon.root);
+      this.corruptionMiggyWeapon.root.visible = true;
+    }
+    this.characterRigs.miggy.setWeaponPose('twoHand', true, 0.04, false, 0);
+
+    this.protagonistStates.zach.pos.set(90.6, zachY, -195.0);
+    this.protagonistStates.zach.yaw = 0;
+    this.protagonistStates.zach.locomotion = 'crouch';
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.characterRigs.zach.root.rotation.set(0, this.protagonistStates.zach.yaw, 0);
+    if (this.corruptionZachWeapon) {
+      this.corruptionZachWeapon.setEquipped('smg');
+      this.characterRigs.zach.weaponMount.add(this.corruptionZachWeapon.root);
+      this.corruptionZachWeapon.root.visible = true;
+    }
+    this.characterRigs.zach.setWeaponPose('twoHand', true, 0.04, false, 0);
+
+    // Spawn 5 corrupted attackers coming from the city on the RIGHT side (+Z) of the car shield
+    this.clearCorruptedAttackers();
+    const ambushCoords: [number, number][] = [
+      [85.5, -172.0],
+      [88.5, -170.5],
+      [91.5, -171.5],
+      [94.5, -173.0],
+      [90.0, -168.0],
+    ];
+    ambushCoords.forEach(([ax, az], idx) => {
+      this.spawnCorruptedAttacker(ax, az, Math.PI, 'ambush', idx);
+    });
+
+    this.corruptionPhase = 'cutscene';
+    this.skylineCrewStaged = false;
+    this.skylineMarkerGroup.visible = false;
+    this.corruptionCutsceneTime = 0;
+    this.corruptionBeat1 = false;
+    this.corruptionBeatTriggeredAt = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+    this.audio.updateContinuous(false, 0, 0, false, 0, this.elapsed);
+
+    this.camPos.set(85.5, 2.35, -198.8);
+    this.camTarget.set(90.0, 1.25, -184.0);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    this.emitHud();
+  }
+
+  private updateCorruptionCutscene(dt: number): void {
+    this.corruptionCutsceneTime += dt;
+    const t = this.corruptionCutsceneTime;
+    const w = this.world.query;
+
+    const marc = this.characterRigs.marc;
+    const miggy = this.characterRigs.miggy;
+    const zach = this.characterRigs.zach;
+    const miggySt = this.protagonistStates.miggy;
+    const zachSt = this.protagonistStates.zach;
+
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      const s = this.activeSpeeches[i];
+      if (this.stepSpeechEntry(s)) {
+        this.activeSpeeches.splice(i, 1);
+      }
+    }
+
+    marc.updateAnimation(
+      'crouch',
+      dt,
+      0,
+      this.elapsed,
+      0,
+      this.playerPos.y,
+      this.elapsed < this.protagonistTalkUntil.marc,
+    );
+    miggy.updateAnimation(
+      'crouch',
+      dt,
+      0,
+      this.elapsed + 0.3,
+      0,
+      miggySt.pos.y,
+      this.elapsed < this.protagonistTalkUntil.miggy,
+    );
+    zach.updateAnimation(
+      'crouch',
+      dt,
+      0,
+      this.elapsed + 0.6,
+      0,
+      zachSt.pos.y,
+      this.elapsed < this.protagonistTalkUntil.zach,
+    );
+
+    // Corrupted attackers walk ominously from the city on the right side toward the SUV shield
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (!p.isCorruptedAttacker || p.corruptionStage !== 'ambush') continue;
+      p.pos.z = Math.max(-185.5, p.pos.z - 2.1 * dt);
+      p.pos.y = w.getGroundHeight(p.pos.x, p.pos.z);
+      p.yaw = dampAngle(p.yaw, Math.PI, 8, dt);
+      p.rig.root.position.copy(p.pos);
+      p.rig.root.rotation.set(0, p.yaw, 0);
+      p.rig.setWeaponPose(WEAPON_SPECS[p.equippedGun ?? 'smg'].holdMode, true, 0.04, false, 0);
+      p.rig.updateAnimation('walk', dt, 2.1, this.elapsed + p.id, 0, p.pos.y, false);
+    }
+
+    if (t >= 0.85 && !this.corruptionBeat1) {
+      this.corruptionBeat1 = true;
+      this.corruptionBeatTriggeredAt = this.elapsed;
+      this.speakProtagonist(
+        'miggy',
+        'Oh shit, those assholes are coming again! Shit shit shit!, be prepared!',
+        true,
+        3.6,
+        'gangster',
+      );
+    }
+
+    const sinceBeat = this.elapsed - this.corruptionBeatTriggeredAt;
+    if (
+      this.corruptionBeat1 &&
+      sinceBeat >= 1.8 &&
+      (!this.audio.isSpeakingVoice() || sinceBeat >= 6.4)
+    ) {
+      this.beginCorruptionAmbushFight();
+      return;
+    }
+
+    const k = THREE.MathUtils.smoothstep(t, 0, 5.0);
+    const desiredEye = this._v1.set(
+      THREE.MathUtils.lerp(85.5, 87.8, k),
+      THREE.MathUtils.lerp(2.35, 1.92, k),
+      THREE.MathUtils.lerp(-198.8, -198.2, k),
+    );
+    const desiredLook = this._v2.set(
+      THREE.MathUtils.lerp(90.0, 90.0, k),
+      1.25,
+      THREE.MathUtils.lerp(-184.0, -185.0, k),
+    );
+    this.camPos.x = THREE.MathUtils.damp(this.camPos.x, desiredEye.x, 4.5, dt);
+    this.camPos.y = THREE.MathUtils.damp(this.camPos.y, desiredEye.y, 4.5, dt);
+    this.camPos.z = THREE.MathUtils.damp(this.camPos.z, desiredEye.z, 4.5, dt);
+    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, desiredLook.x, 5.5, dt);
+    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, desiredLook.y, 5.5, dt);
+    this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, desiredLook.z, 5.5, dt);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      false,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private beginCorruptionAmbushFight(): void {
+    const w = this.world.query;
+    // Remove temporary cutscene weapon on Miggy so player weaponAttachment owns his hand
+    if (this.corruptionMiggyWeapon) {
+      this.corruptionMiggyWeapon.root.parent?.remove(this.corruptionMiggyWeapon.root);
+      this.corruptionMiggyWeapon.root.visible = false;
+    }
+
+    // Switch control to Miggy crouched behind the left side of the SUV shield
+    this.switchActiveCharacterSilent('miggy');
+    this.equippedWeapon = 'rifle';
+    this.weaponAmmo.rifle.clip = Math.max(this.weaponAmmo.rifle.clip, WEAPON_SPECS.rifle.clipSize);
+    this.weaponAmmo.rifle.reserve = Math.max(this.weaponAmmo.rifle.reserve, 150);
+    this.weaponAttachment.setEquipped('rifle');
+    this.weaponAttachment.root.visible = true;
+    this.playerVehicle = null;
+    this.playerAircraft = null;
+    this.crouched = true;
+
+    const my = w.getGroundHeight(88.8, -195.0);
+    this.playerPos.set(88.8, my, -195.0);
+    this.playerYaw = 0;
+    this.playerLocomotion = 'crouch';
+    this.playerGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+
+    // Position Marc & Zach crouched beside Miggy on the left side of the SUV shield facing right
+    const marcY = w.getGroundHeight(92.0, -194.85);
+    this.protagonistStates.marc.pos.set(92.0, marcY, -194.85);
+    this.protagonistStates.marc.yaw = 0;
+    this.protagonistStates.marc.locomotion = 'crouch';
+    this.characterRigs.marc.root.position.copy(this.protagonistStates.marc.pos);
+    this.characterRigs.marc.root.rotation.set(0, this.protagonistStates.marc.yaw, 0);
+    if (this.corruptionMarcWeapon) {
+      this.corruptionMarcWeapon.setEquipped('rifle');
+      if (this.corruptionMarcWeapon.root.parent !== this.characterRigs.marc.weaponMount) {
+        this.characterRigs.marc.weaponMount.add(this.corruptionMarcWeapon.root);
+      }
+      this.corruptionMarcWeapon.root.visible = true;
+    }
+
+    const zachY = w.getGroundHeight(90.6, -195.0);
+    this.protagonistStates.zach.pos.set(90.6, zachY, -195.0);
+    this.protagonistStates.zach.yaw = 0;
+    this.protagonistStates.zach.locomotion = 'crouch';
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.characterRigs.zach.root.rotation.set(0, this.protagonistStates.zach.yaw, 0);
+    if (this.corruptionZachWeapon) {
+      this.corruptionZachWeapon.setEquipped('smg');
+      if (this.corruptionZachWeapon.root.parent !== this.characterRigs.zach.weaponMount) {
+        this.characterRigs.zach.weaponMount.add(this.corruptionZachWeapon.root);
+      }
+      this.corruptionZachWeapon.root.visible = true;
+    }
+
+    this.corruptionPhase = 'ambush_fight';
+    this.corruptionAmbushElapsed = 0;
+    this.corruptionAmbushMarcSpoke = false;
+    this.corruptionTransitionTimer = 0;
+    this.corruptionMarcFireCooldown = 0.45;
+    this.corruptionZachFireCooldown = 0.35;
+    this.wantedLevel = 0;
+    this.wantedCooldown = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+
+    this.camYaw = 0;
+    this.camPitch = 0.08;
+    this.snapCameraToPlayer();
+    this.showToast('Playing as Miggy — Use the SUV as cover and shoot the corrupted attackers!');
+    this.emitHud();
+  }
+
+  private fireAllyShotAtTarget(
+    shooterRig: HumanoidRig,
+    weapon: WeaponRigAttachment | null,
+    targetPed: Pedestrian,
+    gunType: 'rifle' | 'smg',
+    damage: number,
+  ): void {
+    shooterRig.triggerRecoil(gunType === 'rifle' ? 0.2 : 0.16);
+    shooterRig.root.updateMatrixWorld(true);
+    if (weapon) {
+      weapon.triggerMuzzleFlash(1.0);
+      weapon.getMuzzleWorldPos(this._muzzlePos);
+    } else {
+      this._muzzlePos.set(
+        shooterRig.root.position.x,
+        shooterRig.root.position.y + 1.38,
+        shooterRig.root.position.z,
+      );
+    }
+
+    const hitPos = new THREE.Vector3(
+      targetPed.pos.x + (Math.random() - 0.5) * 0.25,
+      targetPed.pos.y + 1.22 + (Math.random() - 0.5) * 0.2,
+      targetPed.pos.z + (Math.random() - 0.5) * 0.25,
+    );
+    const dist = this._muzzlePos.distanceTo(hitPos);
+    this.audio.playGunshot(gunType, THREE.MathUtils.clamp(1 - dist / 65, 0.25, 0.9));
+    this.tracers.spawn(this._muzzlePos, hitPos, 1.0);
+
+    const dirX = hitPos.x - this._muzzlePos.x;
+    const dirZ = hitPos.z - this._muzzlePos.z;
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    this.particles.spawnBlood(hitPos, this._v2.set(nx, 0.35, nz), 1.0);
+
+    targetPed.hp = Math.max(0, targetPed.hp - damage);
+    if (targetPed.hp <= 0 && targetPed.alive) {
+      targetPed.alive = false;
+      targetPed.deadRagdollFrozen = false;
+      targetPed.isActivelySpeakingUntil = 0;
+      if (targetPed.weaponAttachment) targetPed.weaponAttachment.root.visible = false;
+      if (targetPed.state !== 'ragdoll') {
+        targetPed.state = 'ragdoll';
+        targetPed.rig.startRagdoll(
+          new THREE.Vector3(nx * 4.2, 1.2, nz * 4.2),
+          new THREE.Vector3((Math.random() - 0.5) * 5, 2, (Math.random() - 0.5) * 5),
+        );
+      }
+      this.cash += 100;
+    }
+  }
+
+  private findClosestCorruptedAttacker(
+    fromPos: THREE.Vector3,
+    stage: 'ambush' | 'patrol',
+    maxDist = Infinity,
+  ): Pedestrian | null {
+    let best: Pedestrian | null = null;
+    let bestD = maxDist;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (!p.isCorruptedAttacker || !p.alive || p.corruptionStage !== stage) continue;
+      const d = Math.hypot(p.pos.x - fromPos.x, p.pos.z - fromPos.z);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private updateCorruptionAmbushFight(dt: number): void {
+    this.corruptionAmbushElapsed += dt;
+
+    if (!this.corruptionAmbushMarcSpoke && this.corruptionAmbushElapsed >= 1.3) {
+      const anyAlive = Boolean(this.findClosestCorruptedAttacker(this.playerPos, 'ambush'));
+      if (anyAlive) {
+        this.corruptionAmbushMarcSpoke = true;
+        this.speakProtagonist(
+          'marc',
+          "We ain't stoppin' if they are still going towards us!",
+          true,
+          3.0,
+          'gangster',
+        );
+      }
+    }
+
+    // Update Marc & Zach AI teammates (Marc speaks his line and shoots again; Zach & Miggy say nothing and shoot)
+    this.corruptionMarcFireCooldown -= dt;
+    this.corruptionZachFireCooldown -= dt;
+
+    const allies: {
+      id: 'marc' | 'zach';
+      gun: 'rifle' | 'smg';
+      weapon: WeaponRigAttachment | null;
+      cooldown: number;
+      isMarc: boolean;
+    }[] = [
+      {
+        id: 'marc',
+        gun: 'rifle',
+        weapon: this.corruptionMarcWeapon,
+        cooldown: this.corruptionMarcFireCooldown,
+        isMarc: true,
+      },
+      {
+        id: 'zach',
+        gun: 'smg',
+        weapon: this.corruptionZachWeapon,
+        cooldown: this.corruptionZachFireCooldown,
+        isMarc: false,
+      },
+    ];
+
+    for (const ally of allies) {
+      const st = this.protagonistStates[ally.id];
+      const rig = this.characterRigs[ally.id];
+      const target = this.findClosestCorruptedAttacker(st.pos, 'ambush');
+      const gh = this.world.query.getGroundHeight(st.pos.x, st.pos.z);
+      st.pos.y = gh;
+      rig.root.position.copy(st.pos);
+
+      if (target) {
+        const dx = target.pos.x - st.pos.x;
+        const dz = target.pos.z - st.pos.z;
+        const d = Math.max(1, Math.hypot(dx, dz));
+        st.yaw = dampAngle(st.yaw, Math.atan2(dx, dz), 10, dt);
+        rig.root.rotation.set(0, st.yaw, 0);
+        const aimPitch = THREE.MathUtils.clamp(
+          -Math.atan2(target.pos.y + 1.25 - (st.pos.y + 1.15), d),
+          -0.45,
+          0.45,
+        );
+        if (ally.weapon) ally.weapon.root.visible = true;
+        rig.setWeaponPose('twoHand', true, aimPitch, false, 0);
+        rig.updateAnimation(
+          'crouch',
+          dt,
+          0,
+          this.elapsed + (ally.isMarc ? 0.1 : 0.5),
+          0,
+          gh,
+          ally.isMarc && this.elapsed < this.protagonistTalkUntil.marc,
+        );
+
+        if (ally.cooldown <= 0) {
+          this.fireAllyShotAtTarget(rig, ally.weapon, target, ally.gun, ally.isMarc ? 22 : 18);
+          if (ally.isMarc) {
+            this.corruptionMarcFireCooldown = 0.52 + Math.random() * 0.25;
+          } else {
+            this.corruptionZachFireCooldown = 0.44 + Math.random() * 0.25;
+          }
+        }
+      } else {
+        rig.root.rotation.set(0, st.yaw, 0);
+        rig.setWeaponPose('twoHand', false, 0, false, 0);
+        rig.updateAnimation(
+          'crouch',
+          dt,
+          0,
+          this.elapsed + (ally.isMarc ? 0.1 : 0.5),
+          0,
+          gh,
+          ally.isMarc && this.elapsed < this.protagonistTalkUntil.marc,
+        );
+      }
+    }
+
+    const remainingAmbush = this.findClosestCorruptedAttacker(this.playerPos, 'ambush');
+    if (!remainingAmbush) {
+      this.corruptionTransitionTimer += dt;
+      if (this.corruptionTransitionTimer >= 1.0) {
+        this.beginCorruptionDrivebyHunt();
+      }
+    }
+  }
+
+  private beginCorruptionDrivebyHunt(): void {
+    this.hideCorruptionCrewWeapons();
+    this.clearCorruptedAttackers();
+
+    // Switch control back to Marc seated driving the crew car
+    this.switchActiveCharacterSilent('marc');
+    this.equippedWeapon = 'smg';
+    this.weaponAmmo.smg.clip = Math.max(this.weaponAmmo.smg.clip, WEAPON_SPECS.smg.clipSize);
+    this.weaponAmmo.smg.reserve = Math.max(this.weaponAmmo.smg.reserve, 180);
+    this.weaponAttachment.setEquipped('smg');
+    this.weaponAttachment.root.visible = false;
+
+    const car = this.ensureCorruptionCar();
+    if (car.waterlogged) {
+      const cy = this.world.query.getGroundHeight(90, -193);
+      car.waterlogged = false;
+      car.pos.set(90, cy, -193);
+      car.vel.set(0, 0, 0);
+      car.yaw = Math.PI * 0.5;
+    }
+
+    const marc = this.characterRigs.marc;
+    marc.stopRagdoll();
+    marc.setWeaponPose('none', false, 0, false, 0);
+    marc.root.parent?.remove(marc.root);
+    car.driverSeat.add(marc.root);
+    marc.root.position.set(0, -0.32, 0);
+    marc.root.rotation.set(0, 0, 0);
+    marc.updateAnimation('drive', 0.016, 0, this.elapsed, 0, 0);
+
+    car.driver = 'player';
+    car.aiMode = 'parked';
+    car.setDriverDoorAngle(0);
+    this.playerVehicle = car;
+    this.playerAircraft = null;
+    this.playerPos.copy(car.pos);
+    this.playerYaw = car.yaw;
+    this.playerLocomotion = 'drive';
+    this.playerGrounded = true;
+
+    this.seatCorruptionCrewInVehicle(car);
+
+    if (car.radioStation !== 'off') {
+      this.lastActiveRadioStation = car.radioStation;
+    }
+    this.audio.setVehicleRadio(car.radioStation, true, false);
+    this.radioBannerTimer = 2.8;
+
+    // Spawn corrupted attacker squads across the whole San Palma Bay map for drive-by hunt
+    const patrolSpawns: [number, number][] = [
+      [26, -34],
+      [32, -38],
+      [28, -42], // Downtown San Palma
+      [-54, 58],
+      [-58, 64],
+      [-50, 62], // Ocean Beach
+      [108, 72],
+      [114, 76],
+      [104, 78], // Midtown / Harbor
+      [182, 8],
+      [186, 14],
+      [178, 12], // Eastside Industrial / Airport Rd
+    ];
+    patrolSpawns.forEach(([px, pz], idx) => {
+      this.spawnCorruptedAttacker(px, pz, idx * 0.9, 'patrol', idx);
+    });
+
+    this.corruptionPhase = 'driveby_hunt';
+    this.corruptionDrivebyCooldown = 0.25;
+    this.wantedLevel = 0;
+    this.wantedCooldown = 0;
+    this.camYaw = car.yaw;
+    this.camPitch = 0.25;
+    this.snapCameraToPlayer();
+    this.showToast('Drive across San Palma Bay — Miggy will shoot corrupted attackers!');
+    this.emitHud();
+  }
+
+  private updateCorruptionDrivebyHunt(dt: number): void {
+    this.corruptionDrivebyCooldown -= dt;
+    const car = this.playerVehicle ?? this.corruptionCar;
+    const miggy = this.characterRigs.miggy;
+    const miggySt = this.protagonistStates.miggy;
+
+    if (car && miggySt.vehicle === car) {
+      miggySt.pos.copy(car.pos);
+      miggySt.yaw = car.yaw;
+      const target = this.playerVehicle
+        ? this.findClosestCorruptedAttacker(car.pos, 'patrol', 38)
+        : null;
+
+      if (target) {
+        const dx = target.pos.x - car.pos.x;
+        const dz = target.pos.z - car.pos.z;
+        const worldAngle = Math.atan2(dx, dz);
+        const localAimYaw = normalizeAngle(worldAngle - car.yaw);
+        const d = Math.max(1, Math.hypot(dx, dz));
+        const aimPitch = THREE.MathUtils.clamp(
+          -Math.atan2(target.pos.y + 1.2 - (car.pos.y + 1.25), d),
+          -0.45,
+          0.45,
+        );
+        if (this.corruptionMiggyWeapon) {
+          this.corruptionMiggyWeapon.root.visible = true;
+        }
+        miggy.setWeaponPose('twoHand', true, aimPitch, false, localAimYaw);
+        miggy.updateAnimation(
+          'drive',
+          dt,
+          0,
+          this.elapsed + 0.9,
+          0,
+          0,
+          false,
+          false,
+          false,
+          null,
+          this.getVehicleDriveStyle(car),
+        );
+
+        if (this.corruptionDrivebyCooldown <= 0) {
+          this.fireAllyShotAtTarget(miggy, this.corruptionMiggyWeapon, target, 'smg', 36);
+          this.corruptionDrivebyCooldown = 0.24;
+        }
+      } else {
+        miggy.setWeaponPose('twoHand', false, 0, false, 0);
+        miggy.updateAnimation(
+          'drive',
+          dt,
+          0,
+          this.elapsed + 0.9,
+          0,
+          0,
+          false,
+          false,
+          false,
+          null,
+          this.getVehicleDriveStyle(car),
+        );
+      }
+    }
+
+    const anyRemaining = this.findClosestCorruptedAttacker(this.playerPos, 'patrol');
+    if (!anyRemaining) {
+      this.corruptionPhase = 'done_marker';
+      this.audio.playCheckpointChime(true);
+      this.showToast('All corrupted attackers killed! Head to the Done Marker at Uptown Skyline!');
+    }
+  }
+
+  private updateCorruptionMission(dt: number): void {
+    const reunionBlocking =
+      this.industrialTourPhase === 'cutscene' ||
+      this.industrialTourPhase === 'tour' ||
+      this.industrialTourPhase === 'finish';
+
+    this.skylineMarkerGroup.visible =
+      this.corruptionPhase === 'available' && !reunionBlocking;
+
+    if (this.skylineMarkerGroup.visible) {
+      this.skylineMarkerRing.rotation.z = this.elapsed * 1.4;
+      const pulse = 1 + Math.sin(this.elapsed * 3.5) * 0.08;
+      this.skylineMarkerRing.scale.set(pulse, pulse, 1);
+
+      if (this.skylineCrewStaged && this.activeCharacter === 'marc') {
+        this.stageSkylineCrewPositions();
+      }
+
+      if (
+        !this.wasted &&
+        !this.playerAircraft &&
+        Math.hypot(
+          this.playerPos.x - SKYLINE_MISSION_POS.x,
+          this.playerPos.z - SKYLINE_MISSION_POS.z,
+        ) < 5.0
+      ) {
+        this.startCorruptionCutscene();
+        return;
+      }
+    }
+
+    if (this.corruptionPhase === 'ambush_fight') {
+      this.updateCorruptionAmbushFight(dt);
+    } else if (this.corruptionPhase === 'driveby_hunt') {
+      this.updateCorruptionDrivebyHunt(dt);
+    } else if (this.corruptionPhase === 'done_marker') {
+      this.tourCheckpointGroup.visible = true;
+      const fy = this.world.query.getGroundHeight(
+        SKYLINE_MISSION_POS.x,
+        SKYLINE_MISSION_POS.z,
+      );
+      this.tourCheckpointGroup.position.set(
+        SKYLINE_MISSION_POS.x,
+        fy,
+        SKYLINE_MISSION_POS.z,
+      );
+      this.tourCheckpointMat.color.setHex(0x10b981);
+      this.tourCheckpointRingMat.color.setHex(0x34d399);
+      const s = 1 + Math.sin(this.elapsed * 5.0) * 0.1;
+      this.tourCheckpointRing.scale.set(s, s, 1);
+
+      if (
+        Math.hypot(
+          this.playerPos.x - SKYLINE_MISSION_POS.x,
+          this.playerPos.z - SKYLINE_MISSION_POS.z,
+        ) < 9.5
+      ) {
+        this.corruptionPhase = 'completed';
+        this.tourCheckpointGroup.visible = false;
+        this.hideCorruptionCrewWeapons();
+        this.clearCorruptedAttackers();
+        this.releaseTourPassengers(this.playerVehicle ?? this.corruptionCar);
+
+        this.cash += 1000;
+        this.respect += 50;
+        this.audio.playMissionPassed();
+        this.missionRewardBanner = {
+          title: 'CORRUPTION STARTS... COMPLETE',
+          respectText: 'RESPECT +',
+          cashBonus: 1000,
+        };
+        this.missionRewardTimer = 6.5;
+        this.showToast('Mission Passed! Respect + & +$1,000 Bonus');
+        this.emitHud();
+      }
+    }
   }
 
   private isPlayerInInterior(): boolean {
@@ -8509,6 +11407,175 @@ export class SanPalmaEngine {
     return false;
   }
 
+  public interactLemonadeStand(): void {
+    if (
+      this.introActive ||
+      this.industrialTourPhase === 'cutscene' ||
+      this.corruptionPhase === 'cutscene' ||
+      this.wasted ||
+      this.playerVehicle ||
+      this.playerAircraft ||
+      this.vehicleTransition ||
+      !this.nearLemonadeStand
+    ) {
+      return;
+    }
+    this.audio.unlock();
+    if (this.kirsDialoguePhase !== 'idle') return;
+
+    if (this.cash < 5) {
+      this.showToast('Need $5 to buy a lemonade!');
+      this.emitHud();
+      return;
+    }
+
+    this.playerYaw = Math.atan2(
+      this.kirsPos.x - this.playerPos.x,
+      this.kirsPos.z - this.playerPos.z,
+    );
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+
+    if (!this.kirsMetBefore) {
+      this.kirsDialoguePhase = 'beat1';
+      this.kirsDialogueTimer = 0;
+      this.kirsDialogueBeatAt = 0;
+      this.speakProtagonist(
+        this.activeCharacter,
+        'Hi, who are you? I just wanted to buy lemonades.',
+        true,
+        3.2,
+        'calm',
+      );
+      this.emitHud();
+      return;
+    }
+
+    this.completeLemonadePurchase(false);
+    this.emitHud();
+  }
+
+  private completeLemonadePurchase(firstTime: boolean): void {
+    if (this.cash < 5) {
+      this.showToast('Need $5 for lemonade!');
+      return;
+    }
+    this.cash -= 5;
+    this.health = Math.min(this.maxHealth, this.health + 25);
+    this.stamina = Math.min(100, this.stamina + 35);
+    this.audio.playDrinkLemonade();
+    if (firstTime) {
+      this.kirsMetBefore = true;
+      this.showToast("Bought Kirs's Lemonade (-$5) · +25 HP & +35 Stamina");
+    } else {
+      this.speakLine(
+        -404,
+        'Kirs',
+        'One fresh ice-cold lemonade coming right up!',
+        'calm',
+        this.kirsPos.x,
+        this.kirsPos.y + 2.08,
+        this.kirsPos.z,
+        2.4,
+        true,
+        true,
+        'female',
+      );
+      this.kirsTalkUntil = Math.max(this.kirsTalkUntil, this.elapsed + 2.4);
+      this.showToast('Bought Lemonade (-$5) · +25 HP & +35 Stamina');
+    }
+  }
+
+  private updateKirsLemonadeStand(dt: number): void {
+    const stand = this.world.query.lemonadeStand;
+    this.nearLemonadeStand = Boolean(
+      stand &&
+        !this.playerVehicle &&
+        !this.playerAircraft &&
+        !this.vehicleTransition &&
+        this.playerLocomotion !== 'ragdoll' &&
+        !this.wasted &&
+        Math.hypot(this.playerPos.x - stand.x, this.playerPos.z - stand.z) < 2.9,
+    );
+
+    if (this.kirsRig && stand) {
+      const d = Math.hypot(this.playerPos.x - this.kirsPos.x, this.playerPos.z - this.kirsPos.z);
+      const targetYaw =
+        d < 6.5
+          ? THREE.MathUtils.clamp(
+              Math.atan2(this.playerPos.x - this.kirsPos.x, this.playerPos.z - this.kirsPos.z),
+              -0.85,
+              0.85,
+            )
+          : stand.vendorYaw;
+      this.kirsYaw = dampAngle(this.kirsYaw, targetYaw, 6, dt);
+      this.kirsRig.root.position.copy(this.kirsPos);
+      this.kirsRig.root.rotation.set(0, this.kirsYaw, 0);
+      this.kirsRig.setTalkEmotion('calm');
+      const talking = this.kirsTalkUntil > this.elapsed;
+      this.kirsRig.updateAnimation(
+        'idle',
+        dt,
+        0,
+        this.elapsed + 0.7,
+        0,
+        this.kirsPos.y,
+        talking,
+      );
+    }
+
+    if (this.kirsDialoguePhase === 'idle') return;
+    if (
+      this.wasted ||
+      this.playerVehicle ||
+      this.playerAircraft ||
+      !stand ||
+      Math.hypot(this.playerPos.x - stand.x, this.playerPos.z - stand.z) > 9.5
+    ) {
+      this.kirsDialoguePhase = 'idle';
+      return;
+    }
+
+    this.kirsDialogueTimer += dt;
+    const sinceBeat = this.kirsDialogueTimer - this.kirsDialogueBeatAt;
+
+    if (
+      this.kirsDialoguePhase === 'beat1' &&
+      sinceBeat >= 1.5 &&
+      (!this.audio.isSpeakingVoice() || sinceBeat >= 4.4)
+    ) {
+      this.kirsDialoguePhase = 'beat2';
+      this.kirsDialogueBeatAt = this.kirsDialogueTimer;
+      this.speakLine(
+        -404,
+        'Kirs',
+        "Hi, I'm Kirs! Do you want to drink lemonade? It costs $5!",
+        'calm',
+        this.kirsPos.x,
+        this.kirsPos.y + 2.08,
+        this.kirsPos.z,
+        3.6,
+        true,
+        true,
+        'female',
+      );
+      this.kirsTalkUntil = Math.max(this.kirsTalkUntil, this.elapsed + 3.6);
+      this.emitHud();
+    } else if (
+      this.kirsDialoguePhase === 'beat2' &&
+      sinceBeat >= 1.6 &&
+      (!this.audio.isSpeakingVoice() || sinceBeat >= 4.8)
+    ) {
+      this.kirsDialoguePhase = 'idle';
+      const replyText =
+        this.activeCharacter === 'marc'
+          ? 'Oh, you were my classmate before! Anyway, I want one.'
+          : "Oh, you were Marc's classmate before! Anyway, I want one.";
+      this.speakProtagonist(this.activeCharacter, replyText, true, 3.4, 'calm');
+      this.completeLemonadePurchase(true);
+      this.emitHud();
+    }
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
@@ -8518,6 +11585,9 @@ export class SanPalmaEngine {
     this.cleanupListeners();
     this.audio.dispose();
     this.weaponAttachment.dispose();
+    this.corruptionMarcWeapon?.dispose();
+    this.corruptionZachWeapon?.dispose();
+    this.corruptionMiggyWeapon?.dispose();
     this.introMiggyWeapon?.dispose();
     this.introZachWeapon?.dispose();
     if (this.introCar) {
@@ -8535,6 +11605,7 @@ export class SanPalmaEngine {
     for (const id of CHARACTER_ORDER) {
       this.characterRigs[id].dispose();
     }
+    this.kirsRig?.dispose();
     for (const gun of this.policeCarWeapons.values()) gun.dispose();
     this.policeCarWeapons.clear();
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
@@ -8549,6 +11620,8 @@ export class SanPalmaEngine {
     this.videoRecordCtx = null;
     for (const d of this.robberDisposables) d.dispose();
     this.robberDisposables = [];
+    for (const d of this.missionMarkerDisposables) d.dispose();
+    this.missionMarkerDisposables = [];
     for (const v of this.vehicles) v.dispose();
     for (const a of this.airplanes) a.dispose();
     for (const p of this.pedestrians) {
