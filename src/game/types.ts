@@ -16,7 +16,8 @@ export type LocomotionState =
   | 'fly'
   | 'crouch'
   | 'ragdoll'
-  | 'getUp';
+  | 'getUp'
+  | 'lying';
 
 export type VehicleType =
   | 'sports'
@@ -25,8 +26,10 @@ export type VehicleType =
   | 'taxi'
   | 'suv'
   | 'police'
+  | 'ambulance'
   | 'sportbike'
-  | 'chopper';
+  | 'chopper'
+  | 'scooter';
 
 export type AircraftType = 'cessna' | 'boeing' | 'jet' | 'biplane';
 
@@ -110,7 +113,9 @@ export interface MinimapBlip {
     | 'mission'
     | 'check'
     | 'enemy'
-    | 'lemonade';
+    | 'lemonade'
+    | 'police_station'
+    | 'hospital';
   heading?: number;
   color?: string;
 }
@@ -347,6 +352,12 @@ export interface HudSnapshot {
   } | null;
   nearSavePoint: boolean;
   nearLemonadeStand: boolean;
+  nearHospitalAid: boolean;
+  kirsMissionStatus: 'available' | 'active' | 'completed';
+  kirsLemonadesSold: number;
+  canInteractKirsMission: boolean;
+  deathCutsceneActive: boolean;
+  deathCutsceneStageLabel: string | null;
 }
 
 export interface SanPalmaSaveData {
@@ -376,6 +387,7 @@ export interface SanPalmaSaveData {
   industrialTourCompleted: boolean;
   corruptionCompleted?: boolean;
   kirsMet?: boolean;
+  kirsScooterMissionCompleted?: boolean;
 }
 
 export type GroundSurface =
@@ -399,6 +411,7 @@ export interface WorldQuery {
   interiors: InteriorZone[];
   gymStations: GymStation[];
   savePoint: { x: number; y: number; z: number } | null;
+  hospitalPoint: { x: number; y: number; z: number } | null;
   lemonadeStand: LemonadeStandInfo | null;
   roadCoordsX: number[];
   roadCoordsZ: number[];

@@ -11,6 +11,7 @@ import {
   Focus,
   Footprints,
   Hand,
+  HeartPulse,
   Megaphone,
   MessageCircle,
   PersonStanding,
@@ -36,6 +37,10 @@ interface MobileControlsProps {
   nearGymStation: string | null;
   nearSavePoint: boolean;
   nearLemonadeStand: boolean;
+  nearHospitalAid: boolean;
+  canInteractKirsMission: boolean;
+  kirsMissionStatus: 'available' | 'active' | 'completed';
+  kirsLemonadesSold: number;
   onJoystickChange: (x: number, y: number) => void;
   onSprintChange: (active: boolean) => void;
   onFireChange: (active: boolean) => void;
@@ -49,6 +54,7 @@ interface MobileControlsProps {
   onExercise: () => void;
   onSaveGame: () => void;
   onBuyLemonade: () => void;
+  onHospitalHeal: () => void;
   onRagdollDive: () => void;
   onDriveInputChange: (throttle: number, steer: number, handbrake: boolean) => void;
   onFlightPitchChange: (pitch: number) => void;
@@ -69,6 +75,10 @@ export function MobileControls({
   nearGymStation,
   nearSavePoint,
   nearLemonadeStand,
+  nearHospitalAid,
+  canInteractKirsMission,
+  kirsMissionStatus,
+  kirsLemonadesSold,
   onJoystickChange,
   onSprintChange,
   onFireChange,
@@ -82,6 +92,7 @@ export function MobileControls({
   onExercise,
   onSaveGame,
   onBuyLemonade,
+  onHospitalHeal,
   onRagdollDive,
   onDriveInputChange,
   onFlightPitchChange,
@@ -412,6 +423,24 @@ export function MobileControls({
                 </>
               ) : (
                 <>
+                  {canInteractKirsMission && (
+                    <button
+                      type="button"
+                      aria-label="Kirsney Scooter Delivery"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onTalkNpc();
+                      }}
+                      className="flex h-12 items-center gap-1 rounded-full border border-amber-400 bg-amber-500/45 px-3 text-[10px] font-extrabold text-amber-100 shadow-lg active:scale-95"
+                    >
+                      <CupSoda className="h-3.5 w-3.5" />
+                      <span>
+                        {kirsMissionStatus === 'active' && kirsLemonadesSold > 0
+                          ? 'COLLECT $100'
+                          : 'KIRSNEY'}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label="Horn"
@@ -630,6 +659,20 @@ export function MobileControls({
                   <span>SAVE</span>
                 </button>
               )}
+              {nearHospitalAid && (
+                <button
+                  type="button"
+                  aria-label="Hospital Medical Aid"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onHospitalHeal();
+                  }}
+                  className="flex h-10 items-center gap-1 rounded-full border border-emerald-400 bg-emerald-500/40 px-3 text-[10px] font-extrabold text-emerald-100 shadow-lg active:scale-95"
+                >
+                  <HeartPulse className="h-3.5 w-3.5" />
+                  <span>HEAL</span>
+                </button>
+              )}
               {nearLemonadeStand && (
                 <button
                   type="button"
@@ -642,6 +685,24 @@ export function MobileControls({
                 >
                   <CupSoda className="h-3.5 w-3.5" />
                   <span>BUY $5</span>
+                </button>
+              )}
+              {canInteractKirsMission && (
+                <button
+                  type="button"
+                  aria-label="Kirsney Scooter Side Mission"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onTalkNpc();
+                  }}
+                  className="flex h-10 items-center gap-1 rounded-full border border-amber-400 bg-amber-500/45 px-3 text-[10px] font-extrabold text-amber-100 shadow-lg active:scale-95"
+                >
+                  <CupSoda className="h-3.5 w-3.5" />
+                  <span>
+                    {kirsMissionStatus === 'active' && kirsLemonadesSold > 0
+                      ? 'COLLECT $100'
+                      : 'SCOOTER $100'}
+                  </span>
                 </button>
               )}
               <button

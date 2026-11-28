@@ -692,6 +692,23 @@ export class SoundEngine {
                       rumbleGain: 0.2,
                       pops: true,
                     }
+                  : vehicleType === 'ambulance'
+                    ? {
+                        idleF: 23,
+                        redF: 88,
+                        gears: 5,
+                        harmRatio: 1.5,
+                        subWt: 0.96,
+                        harmWt: 0.44,
+                        intakeRatio: 2.6,
+                        intakeWt: 0.045,
+                        cutoffMin: 150,
+                        cutoffSpan: 720,
+                        q: 2.0,
+                        lopeAmp: 0.025,
+                        rumbleGain: 0.24,
+                        pops: false,
+                      }
                     : vehicleType === 'sportbike'
                       ? {
                           idleF: 52,
@@ -709,25 +726,42 @@ export class SoundEngine {
                           rumbleGain: 0.14,
                           pops: true,
                         }
-                      : vehicleType === 'chopper'
-                        ? {
-                            idleF: 21,
-                            redF: 96,
-                            gears: 5,
-                            harmRatio: 1.5,
-                            subWt: 0.96,
-                            harmWt: 0.58,
-                            intakeRatio: 2.9,
-                            intakeWt: 0.06,
-                            cutoffMin: 165,
-                            cutoffSpan: 980,
-                            q: 2.9,
-                            lopeAmp: 0.085,
-                            rumbleGain: 0.25,
-                            pops: true,
-                          }
-                        : {
-                            // sedan / taxi
+                          : vehicleType === 'chopper'
+                            ? {
+                                idleF: 21,
+                                redF: 96,
+                                gears: 5,
+                                harmRatio: 1.5,
+                                subWt: 0.96,
+                                harmWt: 0.58,
+                                intakeRatio: 2.9,
+                                intakeWt: 0.06,
+                                cutoffMin: 165,
+                                cutoffSpan: 980,
+                                q: 2.9,
+                                lopeAmp: 0.085,
+                                rumbleGain: 0.25,
+                                pops: true,
+                              }
+                            : vehicleType === 'scooter'
+                              ? {
+                                  idleF: 38,
+                                  redF: 128,
+                                  gears: 1,
+                                  harmRatio: 2.0,
+                                  subWt: 0.34,
+                                  harmWt: 0.56,
+                                  intakeRatio: 3.8,
+                                  intakeWt: 0.09,
+                                  cutoffMin: 280,
+                                  cutoffSpan: 1450,
+                                  q: 2.4,
+                                  lopeAmp: 0.015,
+                                  rumbleGain: 0.1,
+                                  pops: false,
+                                }
+                              : {
+                                  // sedan / taxi
                             idleF: 32,
                             redF: 118,
                             gears: 4,
@@ -930,6 +964,22 @@ export class SoundEngine {
     const cutoff = sheltered ? 650 : 1200 + clamped * 1600;
     this.rainGain.gain.setTargetAtTime(gainVal, t, 0.25);
     this.rainFilter.frequency.setTargetAtTime(cutoff, t, 0.25);
+  }
+
+  public playHeartMonitorBeep(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(980, t);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.07, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.16);
   }
 
   public playThunder(strength = 0.85): void {

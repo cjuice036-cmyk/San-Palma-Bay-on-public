@@ -104,9 +104,15 @@ const INITIAL_HUD: HudSnapshot = {
   missionObjective: null,
   missionCutsceneActive: false,
   missionCanSkip: false,
+  deathCutsceneActive: false,
+  deathCutsceneStageLabel: null,
   missionRewardBanner: null,
   nearSavePoint: false,
   nearLemonadeStand: false,
+  nearHospitalAid: false,
+  kirsMissionStatus: 'available',
+  kirsLemonadesSold: 0,
+  canInteractKirsMission: false,
 };
 
 const INITIAL_SOCIAL_POSTS: SocialPost[] = [
@@ -820,6 +826,10 @@ export default function App() {
     engineRef.current?.interactLemonadeStand();
   }, []);
 
+  const handleHospitalHeal = useCallback(() => {
+    engineRef.current?.healAtHospital();
+  }, []);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 touch-none">
       {/* Dedicated isolated WebGL canvas container */}
@@ -903,6 +913,7 @@ export default function App() {
                 onSkipMissionCutscene={handleSkipMissionCutscene}
                 onSaveGame={handleSaveGame}
                 onBuyLemonade={handleBuyLemonade}
+                onHospitalHeal={handleHospitalHeal}
               />
 
               {hud.phoneOpen && !hud.wasted && !hud.introActive && !hud.missionCutsceneActive && (

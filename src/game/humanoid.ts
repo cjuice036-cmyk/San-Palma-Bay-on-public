@@ -1351,19 +1351,20 @@ export class HumanoidRig {
     exerciseKind: 'curls' | 'bag' | 'situps' | null = null,
     driveStyle: 'car' | 'sportbike' | 'chopper' = 'car',
     isHugging = false,
+    carryStretcher = false,
   ): void {
     if (this.ragdollActive) return;
 
     const damp = (cur: number, tgt: number, lambda: number) =>
       THREE.MathUtils.damp(cur, tgt, lambda, dt);
 
-    // Contact shadow fades when airborne or swimming
+    // Contact shadow fades when airborne, swimming, driving, or lying on stretcher/bed
     const heightAboveGround = Math.max(0, this.root.position.y - groundBelow);
     const inWater =
       state === 'treadWater' || state === 'swim' || state === 'swimSprint';
     const shMat = this.contactShadow.material as THREE.MeshBasicMaterial;
     shMat.opacity =
-      inWater || state === 'drive'
+      inWater || state === 'drive' || state === 'lying'
         ? 0
         : THREE.MathUtils.clamp(0.55 - heightAboveGround * 0.25, 0, 0.55);
     this.contactShadow.position.y = -heightAboveGround + 0.025;
@@ -1822,6 +1823,35 @@ export class HumanoidRig {
       tLShX = -0.35;
       tRShX = -0.35;
       blendRate = 7;
+    } else if (state === 'lying') {
+      // Supine patient resting face-up on ambulance stretcher or hospital bed
+      const breath = Math.sin(elapsed * 2.2) * 0.015;
+      tPelvisY = 0.17;
+      tPelvisRotX = -Math.PI * 0.5;
+      tTorsoX = 0.02 + breath;
+      tHeadX = -0.06;
+      tLShX = 0.08;
+      tLShZ = 0.16;
+      tLElX = -0.18;
+      tRShX = 0.08;
+      tRShZ = -0.16;
+      tRElX = -0.18;
+      tLHipX = -0.02;
+      tLKneeX = 0.06;
+      tRHipX = -0.02;
+      tRKneeX = 0.06;
+      blendRate = 18;
+    }
+
+    if (carryStretcher && (state === 'idle' || state === 'walk' || state === 'run')) {
+      const bob = state === 'idle' ? 0 : Math.sin(this.phase * 2) * 0.03;
+      tLShX = -0.82 + bob;
+      tLShZ = 0.14;
+      tLElX = -0.58;
+      tRShX = -0.82 + bob;
+      tRShZ = -0.14;
+      tRElX = -0.58;
+      blendRate = 18;
     }
 
     // Upper-body Punch Combo Overlay (works standing, walking, or running)

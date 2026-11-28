@@ -11,8 +11,8 @@ interface MinimapProps {
   size?: number;
 }
 
-const ROAD_X = [-60, 0, 60, 120, 180, 240, 300];
-const ROAD_Z = [-240, -180, -120, -60, 0, 60, 120, 180, 240];
+const ROAD_X = [-60, 0, 60, 120, 180, 240, 300, 360];
+const ROAD_Z = [-300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300];
 
 export function Minimap({
   playerX,
@@ -105,8 +105,8 @@ export function Minimap({
     ctx.strokeStyle = '#475569';
     ctx.lineWidth = Math.max(2, 14 * scale);
     for (const rx of ROAD_X) {
-      const zMax = rx > 180 ? 67 : 247;
-      const [mx, my1] = toMap(rx, -247);
+      const zMax = rx > 180 ? 67 : 307;
+      const [mx, my1] = toMap(rx, -307);
       const [, my2] = toMap(rx, zMax);
       ctx.beginPath();
       ctx.moveTo(mx, my1);
@@ -114,7 +114,7 @@ export function Minimap({
       ctx.stroke();
     }
     for (const rz of ROAD_Z) {
-      const xMax = rz > 60 ? 187 : 307;
+      const xMax = rz > 60 ? 187 : 367;
       const [mx1, my] = toMap(-67, rz);
       const [mx2] = toMap(xMax, rz);
       ctx.beginPath();
@@ -135,7 +135,9 @@ export function Minimap({
         b.kind === 'check' ||
         b.kind === 'safehouse' ||
         b.kind === 'enemy' ||
-        b.kind === 'lemonade'
+        b.kind === 'lemonade' ||
+        b.kind === 'police_station' ||
+        b.kind === 'hospital'
       ) {
         const dx = rawX - half;
         const dy = rawY - half;
@@ -181,6 +183,26 @@ export function Minimap({
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText('H', bx, by + 0.5);
+        } else if (b.kind === 'police_station') {
+          ctx.fillStyle = '#2563eb';
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = 1.4;
+          ctx.fillRect(bx - 5.5, by - 5.5, 11, 11);
+          ctx.strokeRect(bx - 5.5, by - 5.5, 11, 11);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 8.5px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('P', bx, by + 0.5);
+        } else if (b.kind === 'hospital') {
+          ctx.fillStyle = '#f8fafc';
+          ctx.strokeStyle = '#dc2626';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(bx - 5.5, by - 5.5, 11, 11);
+          ctx.strokeRect(bx - 5.5, by - 5.5, 11, 11);
+          ctx.fillStyle = '#dc2626';
+          ctx.fillRect(bx - 3.6, by - 1.2, 7.2, 2.4);
+          ctx.fillRect(bx - 1.2, by - 3.6, 2.4, 7.2);
         } else if (b.kind === 'lemonade') {
           ctx.fillStyle = '#fde047';
           ctx.strokeStyle = '#090d16';

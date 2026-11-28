@@ -108,6 +108,9 @@ interface Pedestrian {
   talkEmotion?: 'calm' | 'angry';
   isCorruptedAttacker?: boolean;
   corruptionStage?: 'ambush' | 'patrol';
+  lemonadeState?: 'none' | 'attracted';
+  lemonadeTimer?: number;
+  lemonadeCooldown?: number;
 }
 
 interface NpcConversation {
@@ -329,6 +332,32 @@ export class SanPalmaEngine {
   private wantedCooldown = 0;
   private wasted = false;
   private wastedTimer = 0;
+  private deathCutsceneActive = false;
+  private deathCutscenePhase:
+    | 'wasted_impact'
+    | 'ambulance_arrive'
+    | 'load_ambulance'
+    | 'hospital_arrive'
+    | 'hospital_bed' = 'wasted_impact';
+  private deathStageElapsed = 0;
+  private deathInsideHospital = false;
+  private deathAmbulance: Vehicle | null = null;
+  private deathParamedic1: HumanoidRig | null = null;
+  private deathParamedic2: HumanoidRig | null = null;
+  private deathStretcher: THREE.Group | null = null;
+  private deathStretcherMount: THREE.Group | null = null;
+  private deathDisposables: { dispose: () => void }[] = [];
+  private deathPickupPos = new THREE.Vector3();
+  private deathAmbStartPos = new THREE.Vector3();
+  private deathAmbStopPos = new THREE.Vector3();
+  private deathAmbExitPos = new THREE.Vector3();
+  private deathAmbYaw = 0;
+  private deathAmbRearOpenPlayed = false;
+  private deathAmbRearClosePlayed = false;
+  private deathHospRearOpenPlayed = false;
+  private deathSpokeLoad = false;
+  private deathSpokeHospital = false;
+  private deathBeepTimer = 0;
   private toastMessage: string | null = null;
   private toastTimer = 0;
   private radioBannerTimer = 0;
@@ -357,6 +386,7 @@ export class SanPalmaEngine {
   private missionRewardBanner: { title: string; respectText: string; cashBonus: number } | null = null;
   private missionRewardTimer = 0;
   private nearSavePoint = false;
+  private nearHospitalAid = false;
   private missionMarkerGroup!: THREE.Group;
   private missionMarkerRing!: THREE.Mesh;
   private tourCheckpointGroup!: THREE.Group;
@@ -375,6 +405,14 @@ export class SanPalmaEngine {
   private kirsDialogueTimer = 0;
   private kirsDialogueBeatAt = 0;
   private nearLemonadeStand = false;
+  private kirsScooter: Vehicle | null = null;
+  private kirsScooterMissionPhase: 'available' | 'active' | 'completed' = 'available';
+  private kirsScooterAutoAsked = false;
+  private kirsLemonadesSold = 0;
+  private kirsScooterScanTimer = 0;
+  private canInteractKirsMission = false;
+  private kirsScooterMarkerGroup: THREE.Group | null = null;
+  private kirsScooterMarkerRing: THREE.Mesh | null = null;
 
   // Mission: "corruption starts..." (Uptown Skyline Ambush -> Miggy Shootout -> Drive-By Hunt)
   private corruptionPhase:
@@ -953,6 +991,11 @@ export class SanPalmaEngine {
     this.spawnVehicle('chopper', 0x991b1b, 46, -22, -Math.PI * 0.4, 'parked');
     this.spawnVehicle('muscle', 0x7c3aed, 54, 42, 0, 'parked');
     this.spawnVehicle('police', 0x0f172a, 6, 48, Math.PI, 'parked');
+    // San Palma Police Dept. HQ (North Bay Civic Heights) parked cruisers
+    this.spawnVehicle('police', 0x0f172a, 18, -250, 0, 'parked');
+    this.spawnVehicle('police', 0x0f172a, 42, -250, 0, 'parked');
+    // San Palma General Hospital (South Bay Medical District) parked EMS Ambulance
+    this.spawnVehicle('ambulance', 0xf8fafc, 16, 250, Math.PI, 'parked');
     // Airport Terminal Taxi, Sports Car & Motorcycle awaiting pickup
     this.spawnVehicle('taxi', 0xfacc15, 244, 67, Math.PI * 0.5, 'parked');
     this.spawnVehicle('sports', 0x10b981, 268, 67, Math.PI * 0.5, 'parked');
@@ -1002,6 +1045,10 @@ export class SanPalmaEngine {
       ['taxi', -25, -180, 'x', 1],
       ['chopper', 85, -120, 'x', 1],
       ['muscle', 210, 60, 'x', -1],
+      ['police', 60, -280, 'z', -1],
+      ['sedan', 360, -140, 'z', 1],
+      ['sports', 150, -300, 'x', 1],
+      ['taxi', 40, 300, 'x', -1],
     ];
 
     trafficDefs.forEach(([type, x, z, axis, dir], idx) => {
@@ -1023,16 +1070,16 @@ export class SanPalmaEngine {
       this.spawnVehicle(type, color, sx, sz, yaw, 'traffic', axis, dir);
     });
 
-    // Spawn 34 Pedestrians on sidewalks, boardwalk, Uptown & Airport Terminal Plaza
-    for (let i = 0; i < 34; i++) {
+    // Spawn 38 Pedestrians on sidewalks, boardwalk, Uptown, Expanded Districts & Airport Terminal Plaza
+    for (let i = 0; i < 38; i++) {
       const appearance = PED_PALETTE[i % PED_PALETTE.length];
       const rig = new HumanoidRig(
         appearance,
         this.textures.contactShadow,
         false,
       );
-      let px = -50 + ((i * 41) % 320);
-      let pz = -210 + ((i * 59) % 420);
+      let px = -50 + ((i * 41) % 390);
+      let pz = -280 + ((i * 59) % 560);
       // Avoid airport active runways for wandering peds
       if (px > 196 && pz > 68) {
         px = 238 + (i % 5) * 10;
@@ -1092,7 +1139,53 @@ export class SanPalmaEngine {
       });
     }
 
-    // Spawn 8 Walking SPPD Patrol Officers on sidewalks, Uptown & Airport Terminal
+    // Spawn 3 additional sidewalk pedestrians along Eastside Industrial near Kirs's Stand
+    const industrialWalkers: [number, number, number][] = [
+      [131, 112.5, Math.PI * 0.45],
+      [158, 112.5, -Math.PI * 0.52],
+      [131, 78, 0.2],
+    ];
+    industrialWalkers.forEach(([ix, iz, iyaw], idx) => {
+      const appearance = PED_PALETTE[(idx + 3) % PED_PALETTE.length];
+      const rig = new HumanoidRig(
+        appearance,
+        this.textures.contactShadow,
+        false,
+      );
+      const iy = this.world.query.getGroundHeight(ix, iz);
+      rig.root.position.set(ix, iy, iz);
+      rig.root.rotation.y = iyaw;
+      this.scene.add(rig.root);
+      this.scene.add(rig.ragdollGroup);
+      this.pedestrians.push({
+        id: 50 + idx,
+        rig,
+        gender: rig.gender,
+        pos: new THREE.Vector3(ix, iy, iz),
+        vel: new THREE.Vector3(),
+        yaw: iyaw,
+        targetYaw: iyaw,
+        speed: 1.65 + idx * 0.12,
+        state: 'walk',
+        panicTimer: 0,
+        wanderTimer: 2.5 + idx,
+        getUpTimer: 0,
+        alive: true,
+        hitCooldown: 0,
+        talkCooldown: 2 + idx,
+        talkPauseTimer: 0,
+        convoPartnerId: null,
+        isActivelySpeakingUntil: 0,
+        stationary: false,
+        hasUmbrella: true,
+        loudNoiseCooldown: 0,
+        startleTimer: 0,
+        hp: 60,
+        maxHp: 60,
+      });
+    });
+
+    // Spawn Walking SPPD Patrol Officers on sidewalks, Uptown, Police HQ & Airport Terminal
     const patrolLocations: [number, number, number][] = [
       [-48, 12, 0.3],        // Ocean Beach Plaza patrol
       [-66, 52, Math.PI],    // Ocean Boardwalk patrol
@@ -1102,12 +1195,14 @@ export class SanPalmaEngine {
       [51, 8, 0.2],          // Central Avenue
       [90, -170, 0.6],       // Uptown Skyline Boulevard
       [252, 70, Math.PI],    // Airport Terminal Security
+      [26, -252, 0],         // San Palma Police Dept. HQ Entrance
+      [26.4, -268.2, 0],     // Inside Police Station Dispatch Desk
     ];
     for (const [px, pz, pyaw] of patrolLocations) {
       this.spawnWalkingPoliceOfficer(px, pz, pyaw);
     }
 
-    // Spawn Interior NPCs inside Café, Bank, Bay Motors Showroom, 24/7 Mart & San Palma Iron Gym
+    // Spawn Interior NPCs inside Café, Bank, Bay Motors Showroom, 24/7 Mart, Iron Gym & General Hospital
     const interiorNpcs: [number, number, number, boolean, number][] = [
       [-30, -34.2, 0, true, 1],             // Palma Beach Café barista (female)
       [-26.5, -24.5, 0.8, false, 0],        // Café patron (male)
@@ -1115,6 +1210,7 @@ export class SanPalmaEngine {
       [-25.5, 94.5, Math.PI, true, 4],      // Bay Motors mechanic (male)
       [15.4, 86.5, Math.PI * 0.5, true, 7], // 24/7 Mart clerk (female)
       [-23.2, -85.2, Math.PI, true, 6],     // San Palma Iron Gym trainer (male)
+      [23.2, 265.4, Math.PI, true, 1],      // San Palma General Hospital ER Nurse (female)
     ];
     interiorNpcs.forEach(([ix, iz, iyaw, isStaff, paletteIdx], idx) => {
       const appearance = PED_PALETTE[paletteIdx % PED_PALETTE.length];
@@ -1181,6 +1277,17 @@ export class SanPalmaEngine {
       this.kirsRig.root.position.copy(this.kirsPos);
       this.kirsRig.root.rotation.set(0, this.kirsYaw, 0);
       this.scene.add(this.kirsRig.root);
+
+      // Kirsney's Lemonade Delivery Scooter with lemonade box strapped on the rear rack
+      this.kirsScooter = this.spawnVehicle(
+        'scooter',
+        0xfacc15,
+        141.2,
+        110.6,
+        -Math.PI * 0.38,
+        'parked',
+      );
+      this.ownedVehicleIds.add(this.kirsScooter.id);
     }
   }
 
@@ -1384,6 +1491,12 @@ export class SanPalmaEngine {
           }
           return;
         }
+        if (this.deathCutsceneActive) {
+          if (e.code === 'Escape') {
+            this.respawnPlayer();
+          }
+          return;
+        }
         if (this.industrialTourPhase === 'cutscene' || this.corruptionPhase === 'cutscene') {
           if (e.code === 'Escape') {
             this.skipReunionCutscene();
@@ -1459,8 +1572,12 @@ export class SanPalmaEngine {
         } else if (e.code === 'KeyE' && !this.phoneOpen) {
           if (this.playerAircraft) {
             // Reserved for Pitch Down (Dive) while flying; use [F] to exit/eject
+          } else if (this.playerVehicle && this.playerVehicle === this.kirsScooter && this.canInteractKirsMission) {
+            this.interactKirsScooterMission();
           } else if (!this.playerVehicle && this.nearSavePoint) {
             this.saveGameAtSafehouse();
+          } else if (!this.playerVehicle && this.nearHospitalAid) {
+            this.healAtHospital();
           } else if (!this.playerVehicle && this.nearLemonadeStand) {
             this.interactLemonadeStand();
           } else if (!this.playerVehicle && this.findNearestGymStation()) {
@@ -1715,6 +1832,8 @@ export class SanPalmaEngine {
 
   public respawnPlayer(): void {
     const spec = CHARACTER_SPECS[this.activeCharacter];
+    const wasDeathCutscene = this.deathCutsceneActive;
+    this.cleanupDeathCutscene();
     this.wasted = false;
     this.maxHealth = spec.maxHealth;
     this.health = spec.maxHealth;
@@ -1737,41 +1856,57 @@ export class SanPalmaEngine {
       this.playerVehicle.driverSeat.remove(this.playerRig.root);
       this.playerVehicle.driver = null;
       this.playerVehicle.setDriverDoorAngle(0);
-      this.scene.add(this.playerRig.root);
     }
     if (this.playerAircraft) {
       this.playerAircraft.driverSeat.remove(this.playerRig.root);
       this.playerAircraft.driver = null;
+    }
+    if (this.playerRig.root.parent !== this.scene) {
+      this.playerRig.root.parent?.remove(this.playerRig.root);
       this.scene.add(this.playerRig.root);
     }
     this.playerVehicle = null;
     this.playerAircraft = null;
     this.playerRig.setDoorReach(0);
+    this.weaponAttachment.setEquipped(this.equippedWeapon);
+    this.weaponAttachment.root.visible = this.equippedWeapon !== 'fists';
     this.radioBannerTimer = 0;
     this.audio.setVehicleRadio('off', false, false);
     this.playerRig.stopRagdoll();
+    this.playerRig.root.visible = true;
+    this.playerRig.animRoot.visible = true;
     this.playerRig.setFirstPersonHidden(this.firstPerson);
-    const [hx, hz] = spec.homePos;
+    const isMissionRetry =
+      this.corruptionPhase === 'ambush_fight' ||
+      this.corruptionPhase === 'driveby_hunt' ||
+      this.corruptionPhase === 'done_marker';
+    const [hx, hz] = [30, 251.5] as const;
     const hy = this.world.query.getGroundHeight(hx, hz);
     this.playerPos.set(hx, hy, hz);
-    this.playerYaw = spec.homeYaw;
+    this.playerYaw = Math.PI;
     this.playerVel.set(0, 0, 0);
     this.playerLocomotion = 'idle';
     this.playerGrounded = true;
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.set(0, this.playerYaw, 0);
-    this.camYaw = spec.homeYaw;
+    this.playerRig.updateAnimation('idle', 0.016, 0, this.elapsed, 0, hy);
+    this.camYaw = this.playerYaw;
     this.camPitch = this.firstPerson ? 0.04 : 0.28;
     this.snapCameraToPlayer();
-    if (
-      this.corruptionPhase === 'ambush_fight' ||
-      this.corruptionPhase === 'driveby_hunt' ||
-      this.corruptionPhase === 'done_marker'
-    ) {
-      this.resetCorruptionMissionToAvailable();
-      this.showToast('Mission failed — return to Uptown Skyline marker to retry');
+    if (wasDeathCutscene) {
+      this.introPostFadeDuration = 0.65;
+      this.introPostFadePeak = 1;
+      this.introFadeOpacity = 1;
+      this.introPostFadeTimer = 0.65;
     } else {
-      this.showToast(`${spec.name} recovered in ${spec.homeDistrict}`);
+      this.introPostFadeTimer = 0;
+      this.introFadeOpacity = 0;
+    }
+    if (isMissionRetry) {
+      this.resetCorruptionMissionToAvailable();
+      this.showToast('Treated at San Palma General Hospital — return to Uptown Skyline to retry');
+    } else {
+      this.showToast(`${spec.name} treated at San Palma General Hospital`);
     }
   }
 
@@ -1884,7 +2019,7 @@ export class SanPalmaEngine {
   private getVehicleDriveStyle(v: Vehicle): 'car' | 'sportbike' | 'chopper' {
     return v.spec.type === 'sportbike'
       ? 'sportbike'
-      : v.spec.type === 'chopper'
+      : v.spec.type === 'chopper' || v.spec.type === 'scooter'
         ? 'chopper'
         : 'car';
   }
@@ -1894,11 +2029,24 @@ export class SanPalmaEngine {
     if (!tr) return;
     tr.vehicle.setDriverDoorAngle(0);
     if (
-      tr.vehicle.driverSeat === this.playerRig.root.parent &&
-      this.playerVehicle !== tr.vehicle
+      this.playerRig.root.parent !== this.scene &&
+      this.playerVehicle !== tr.vehicle &&
+      !this.playerAircraft
     ) {
-      tr.vehicle.driverSeat.remove(this.playerRig.root);
+      this.playerRig.root.parent?.remove(this.playerRig.root);
       this.scene.add(this.playerRig.root);
+      const safeExit = tr.vehicle.getExitPosition(1);
+      safeExit.y = Math.max(
+        safeExit.y,
+        this.world.query.getGroundHeight(safeExit.x, safeExit.z),
+      );
+      this.resolveCircleBuildings(safeExit, 0.42);
+      this.playerPos.copy(safeExit);
+      this.playerYaw = tr.vehicle.yaw;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+      this.playerRig.root.visible = true;
+      this.playerRig.animRoot.visible = true;
     }
     if (tr.vehicle.driver === 'player' && this.playerVehicle !== tr.vehicle) {
       if (tr.phase === 'carjack' && !tr.hijackPulledDriver && tr.vehicle.npcDriverRig) {
@@ -1933,8 +2081,10 @@ export class SanPalmaEngine {
       const groundY = this.world.query.getGroundHeight(exitPos.x, exitPos.z);
       const altAboveGround = Math.max(0, plane.pos.y - groundY);
 
-      plane.driverSeat.remove(this.playerRig.root);
+      this.playerRig.root.parent?.remove(this.playerRig.root);
       this.scene.add(this.playerRig.root);
+      this.playerRig.root.visible = true;
+      this.playerRig.animRoot.visible = true;
       this.playerRig.root.position.set(
         exitPos.x,
         Math.max(exitPos.y, groundY + 0.1),
@@ -2001,8 +2151,10 @@ export class SanPalmaEngine {
       if (carSpeed > 6.5) {
         const exitPos = car.getExitPosition(1);
         const groundY = this.world.query.getGroundHeight(exitPos.x, exitPos.z);
-        car.driverSeat.remove(this.playerRig.root);
+        this.playerRig.root.parent?.remove(this.playerRig.root);
         this.scene.add(this.playerRig.root);
+        this.playerRig.root.visible = true;
+        this.playerRig.animRoot.visible = true;
         this.playerRig.root.position.set(
           exitPos.x,
           Math.max(exitPos.y + 0.15, groundY),
@@ -2597,11 +2749,11 @@ export class SanPalmaEngine {
       return false;
     }
     const rx = this.nearestCoord(x, w.roadCoordsX);
-    if (Math.abs(x - rx) < 6.8 && z >= -247 && z <= (rx > 180 ? 67 : 247)) {
+    if (Math.abs(x - rx) < 6.8 && z >= -307 && z <= (rx > 180 ? 67 : 307)) {
       return true;
     }
     const rz = this.nearestCoord(z, w.roadCoordsZ);
-    if (Math.abs(z - rz) < 6.8 && x >= -67 && x <= (rz > 60 ? 187 : 307)) {
+    if (Math.abs(z - rz) < 6.8 && x >= -67 && x <= (rz > 60 ? 187 : 367)) {
       return true;
     }
     return false;
@@ -2754,8 +2906,12 @@ export class SanPalmaEngine {
 
   public triggerTalkNpc(): void {
     this.audio.unlock();
-    if (!this.playerVehicle && !this.playerAircraft && this.nearLemonadeStand) {
-      this.interactLemonadeStand();
+    if (
+      !this.playerAircraft &&
+      this.canInteractKirsMission &&
+      (!this.playerVehicle || this.playerVehicle === this.kirsScooter)
+    ) {
+      this.interactKirsScooterMission();
       return;
     }
     if (this.talkChoicePedId !== null || this.talkChoiceCrewId !== null) {
@@ -3042,7 +3198,13 @@ export class SanPalmaEngine {
     this.skylineCrewStaged = this.corruptionPhase === 'available';
     this.kirsMetBefore = Boolean(save.kirsMet);
     this.kirsDialoguePhase = 'idle';
+    this.kirsScooterMissionPhase = save.kirsScooterMissionCompleted ? 'completed' : 'available';
+    this.kirsScooterAutoAsked = Boolean(save.kirsScooterMissionCompleted);
+    this.kirsLemonadesSold = 0;
     this.ownedVehicleIds.clear();
+    if (this.kirsScooter) {
+      this.ownedVehicleIds.add(this.kirsScooter.id);
+    }
 
     if (save.characterFitness) {
       for (const id of CHARACTER_ORDER) {
@@ -3187,6 +3349,7 @@ export class SanPalmaEngine {
       industrialTourCompleted: this.industrialTourPhase === 'completed',
       corruptionCompleted: this.corruptionPhase === 'completed',
       kirsMet: this.kirsMetBefore,
+      kirsScooterMissionCompleted: this.kirsScooterMissionPhase === 'completed',
     };
 
     try {
@@ -3199,6 +3362,29 @@ export class SanPalmaEngine {
       this.showToast('Unable to access browser save storage.');
       return false;
     }
+  }
+
+  public healAtHospital(): boolean {
+    if (
+      this.introActive ||
+      this.industrialTourPhase === 'cutscene' ||
+      this.corruptionPhase === 'cutscene' ||
+      this.wasted ||
+      this.playerVehicle ||
+      this.playerAircraft
+    ) {
+      return false;
+    }
+    const hpPt = this.world.query.hospitalPoint;
+    if (!hpPt || Math.hypot(this.playerPos.x - hpPt.x, this.playerPos.z - hpPt.z) > 3.4) {
+      return false;
+    }
+    this.health = this.maxHealth;
+    this.stamina = 100;
+    this.audio.playSaveConfirm();
+    this.showToast('San Palma General Hospital: Health fully restored!');
+    this.emitHud();
+    return true;
   }
 
   public skipReunionCutscene(): void {
@@ -5841,6 +6027,11 @@ export class SanPalmaEngine {
       this.introFadeOpacity = 0;
     }
 
+    if (this.deathCutsceneActive) {
+      this.updateDeathCutscene(dt);
+      return;
+    }
+
     if (this.wasted) {
       this.wastedTimer += dt;
       if (this.playerRig.ragdollActive) {
@@ -5888,6 +6079,15 @@ export class SanPalmaEngine {
         !this.vehicleTransition &&
         this.playerLocomotion !== 'ragdoll' &&
         Math.hypot(this.playerPos.x - sp.x, this.playerPos.z - sp.z) < 2.65,
+    );
+    const hpPt = this.world.query.hospitalPoint;
+    this.nearHospitalAid = Boolean(
+      hpPt &&
+        !this.playerVehicle &&
+        !this.playerAircraft &&
+        !this.vehicleTransition &&
+        this.playerLocomotion !== 'ragdoll' &&
+        Math.hypot(this.playerPos.x - hpPt.x, this.playerPos.z - hpPt.z) < 2.9,
     );
     this.updateKirsLemonadeStand(dt);
 
@@ -6035,6 +6235,9 @@ export class SanPalmaEngine {
 
     const exitPos = car.getExitPosition(1);
     exitPos.y = Math.max(exitPos.y, w.getGroundHeight(exitPos.x, exitPos.z));
+    this.resolveCircleBuildings(exitPos, 0.42);
+    exitPos.x = THREE.MathUtils.clamp(exitPos.x, w.worldMinX + 4, w.worldMaxX - 4);
+    exitPos.z = THREE.MathUtils.clamp(exitPos.z, w.worldMinZ + 4, w.worldMaxZ - 4);
 
     if (tr.phase === 'entering' || tr.phase === 'carjack' || tr.phase === 'parked_steal') {
       if (car.waterlogged) {
@@ -6355,14 +6558,21 @@ export class SanPalmaEngine {
         null,
         driveStyle,
       );
-    } else if (t < 0.68) {
-      if (tr.seatedInCabin) {
-        tr.seatedInCabin = false;
-        car.driverSeat.remove(this.playerRig.root);
-        this.scene.add(this.playerRig.root);
-        tr.startPos.copy(seatWorld);
-        tr.startYaw = car.yaw;
-      }
+      return;
+    }
+
+    // Always detach from vehicle seat as soon as exit clears cabin (prevents lag spikes skipping detach)
+    if (tr.seatedInCabin || this.playerRig.root.parent !== this.scene) {
+      tr.seatedInCabin = false;
+      this.playerRig.root.parent?.remove(this.playerRig.root);
+      this.scene.add(this.playerRig.root);
+      this.playerRig.root.visible = true;
+      this.playerRig.animRoot.visible = true;
+      tr.startPos.copy(seatWorld);
+      tr.startYaw = car.yaw;
+    }
+
+    if (t < 0.68) {
       const p = THREE.MathUtils.smoothstep(t, 0.26, 0.68);
       this.playerPos.lerpVectors(tr.startPos, exitPos, p);
       if (car.isMotorcycle) {
@@ -6403,6 +6613,8 @@ export class SanPalmaEngine {
         }
       }
       if (t >= 1) {
+        this.playerRig.root.visible = true;
+        this.playerRig.animRoot.visible = true;
         this.playerRig.setDoorReach(0);
         this.playerVel.set(0, 0, 0);
         this.playerLocomotion = endLoco;
@@ -6871,9 +7083,17 @@ export class SanPalmaEngine {
       this.reloadTimer > 0,
     );
 
-    // Sync Rig
+    // Sync Rig (guarantee on-foot player rig is parented to scene & visible)
+    if (this.playerRig.root.parent !== this.scene) {
+      this.playerRig.root.parent?.remove(this.playerRig.root);
+      this.scene.add(this.playerRig.root);
+    }
+    if (!this.playerRig.ragdollActive) {
+      this.playerRig.root.visible = true;
+      this.playerRig.animRoot.visible = true;
+    }
     this.playerRig.root.position.copy(this.playerPos);
-    this.playerRig.root.rotation.y = this.playerYaw;
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
     this.playerRig.updateAnimation(
       this.playerLocomotion,
       dt,
@@ -7176,9 +7396,9 @@ export class SanPalmaEngine {
       car.pos.x >= w.airportBounds.minX - 6 && car.pos.z >= w.airportBounds.minZ - 4;
     if (
       car.pos.x < -75 ||
-      car.pos.x > 306 ||
-      car.pos.z < -246 ||
-      car.pos.z > 246 ||
+      car.pos.x > 366 ||
+      car.pos.z < -306 ||
+      car.pos.z > 306 ||
       inAirportRestricted
     ) {
       car.aiDir = car.aiDir === 1 ? -1 : 1;
@@ -7405,18 +7625,905 @@ export class SanPalmaEngine {
   }
 
   private damagePlayer(amount: number): void {
-    if (this.wasted) return;
+    if (
+      this.wasted ||
+      this.deathCutsceneActive ||
+      this.introActive ||
+      this.industrialTourPhase === 'cutscene' ||
+      this.corruptionPhase === 'cutscene'
+    ) {
+      return;
+    }
     const resisted = amount * CHARACTER_SPECS[this.activeCharacter].damageResistance;
     this.health = Math.max(0, this.health - resisted);
     if (this.health <= 0) {
-      this.wasted = true;
-      this.wastedTimer = 0;
-      this.radioBannerTimer = 0;
-      this.audio.setVehicleRadio('off', false, false);
-      if (!this.playerRig.ragdollActive && !this.playerVehicle && !this.playerAircraft) {
-        this.playerRig.startRagdoll(this._v1.set(0, 2, 0), this._v2.set(3, 1, 2));
+      this.startDeathCutscene();
+    }
+  }
+
+  private startDeathCutscene(): void {
+    this.wasted = true;
+    this.wastedTimer = 0;
+    this.deathCutsceneActive = true;
+    this.deathCutscenePhase = 'wasted_impact';
+    this.deathStageElapsed = 0;
+    this.deathSpokeLoad = false;
+    this.deathSpokeHospital = false;
+    this.deathAmbRearOpenPlayed = false;
+    this.deathAmbRearClosePlayed = false;
+    this.deathHospRearOpenPlayed = false;
+    this.deathBeepTimer = 0.25;
+    this.weaponWheelOpen = false;
+    this.characterWheelOpen = false;
+    this.phoneOpen = false;
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.reloadTimer = 0;
+    this.crouched = false;
+    this.firstPerson = false;
+    this.kirsDialoguePhase = 'idle';
+    this.exerciseTimer = 0;
+    this.radioBannerTimer = 0;
+    this.audio.setVehicleRadio('off', false, false);
+    this.cancelVehicleTransition();
+    this.bailDoorTimers.clear();
+    this.activeSpeeches.length = 0;
+
+    if (this.playerVehicle) {
+      const car = this.playerVehicle;
+      const dropPos = car.getDoorStandPosition();
+      const gy = this.world.query.getGroundHeight(dropPos.x, dropPos.z);
+      this.vacateCrewFromCraft(car, null);
+      car.driverSeat.remove(this.playerRig.root);
+      car.driver = null;
+      car.setDriverDoorAngle(0.75);
+      this.scene.add(this.playerRig.root);
+      this.playerVehicle = null;
+      this.playerPos.set(dropPos.x, Math.max(dropPos.y, gy), dropPos.z);
+    }
+    if (this.playerAircraft) {
+      const plane = this.playerAircraft;
+      const px = plane.pos.x + Math.cos(plane.yaw) * 2.4;
+      const pz = plane.pos.z - Math.sin(plane.yaw) * 2.4;
+      const gy = this.world.query.getGroundHeight(px, pz);
+      this.vacateCrewFromCraft(null, plane);
+      plane.driverSeat.remove(this.playerRig.root);
+      plane.driver = null;
+      this.scene.add(this.playerRig.root);
+      this.playerAircraft = null;
+      this.playerPos.set(px, gy, pz);
+    }
+    if (this.playerRig.root.parent !== this.scene) {
+      this.playerRig.root.parent?.remove(this.playerRig.root);
+      this.scene.add(this.playerRig.root);
+    }
+
+    this.playerRig.setDoorReach(0);
+    this.playerRig.setWeaponPose('none', false, 0, false, 0);
+    this.weaponAttachment.root.visible = false;
+    this.playerRig.root.visible = true;
+    this.playerRig.animRoot.visible = true;
+    this.playerRig.setFirstPersonHidden(false);
+    this.playerRig.root.position.copy(this.playerPos);
+
+    const interior = this.world.query.interiors.find(
+      (z) =>
+        this.playerPos.x >= z.minX &&
+        this.playerPos.x <= z.maxX &&
+        this.playerPos.z >= z.minZ &&
+        this.playerPos.z <= z.maxZ,
+    );
+    this.deathInsideHospital = interior?.id === 'hospital';
+
+    // Determine clean outdoor pickup coordinate (beach fallback for deep ocean, street curb for interiors)
+    let px = this.playerPos.x;
+    let pz = this.playerPos.z;
+    if (interior && interior.id !== 'hospital') {
+      const roadX = this.nearestCoord(px, this.world.query.roadCoordsX);
+      const roadZ = this.nearestCoord(pz, this.world.query.roadCoordsZ);
+      if (Math.abs(px - roadX) <= Math.abs(pz - roadZ)) {
+        px = roadX + (px >= roadX ? 4.2 : -4.2);
+      } else {
+        pz = roadZ + (pz >= roadZ ? 4.2 : -4.2);
       }
-      this.playerLocomotion = 'ragdoll';
+    } else if (this.world.query.getWaterDepth(px, pz) > 0.25) {
+      px = Math.max(-72.5, px);
+      pz = THREE.MathUtils.clamp(pz, -295, 295);
+    }
+    const py = this.world.query.getGroundHeight(px, pz);
+    this.deathPickupPos.set(px, py, pz);
+
+    if (!this.playerRig.ragdollActive) {
+      this.playerRig.startRagdoll(this._v1.set(0, 1.8, 0), this._v2.set(3, 1, 2));
+    }
+    this.playerLocomotion = 'ragdoll';
+    this.emitHud();
+  }
+
+  private isClearForAmbulance(cx: number, cz: number, pad: number): boolean {
+    const w = this.world.query;
+    if (cx < -72 || cx > 460 || cz < -315 || cz > 315) return false;
+    if (w.getWaterDepth(cx, cz) > 0.15) return false;
+    for (let i = 0; i < w.buildings.length; i++) {
+      const b = w.buildings[i];
+      if (
+        cx >= b.minX - pad &&
+        cx <= b.maxX + pad &&
+        cz >= b.minZ - pad &&
+        cz <= b.maxZ + pad
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private findAmbulanceApproachPath(targetX: number, targetZ: number): void {
+    const yawCandidates = [
+      0,
+      Math.PI * 0.5,
+      Math.PI,
+      -Math.PI * 0.5,
+      Math.PI * 0.25,
+      -Math.PI * 0.25,
+      Math.PI * 0.75,
+      -Math.PI * 0.75,
+    ];
+    for (let yi = 0; yi < yawCandidates.length; yi++) {
+      const yaw = yawCandidates[yi];
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+      for (const side of [1, -1]) {
+        const stopX = targetX + fx * 3.8 + rx * 2.25 * side;
+        const stopZ = targetZ + fz * 3.8 + rz * 2.25 * side;
+        const startX = stopX - fx * 21;
+        const startZ = stopZ - fz * 21;
+        const exitX = stopX + fx * 22;
+        const exitZ = stopZ + fz * 22;
+        let ok = true;
+        for (let s = -21; s <= 22; s += 2.5) {
+          if (!this.isClearForAmbulance(stopX + fx * s, stopZ + fz * s, 1.75)) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          this.deathAmbYaw = yaw;
+          this.deathAmbStartPos.set(
+            startX,
+            this.world.query.getGroundHeight(startX, startZ),
+            startZ,
+          );
+          this.deathAmbStopPos.set(
+            stopX,
+            this.world.query.getGroundHeight(stopX, stopZ),
+            stopZ,
+          );
+          this.deathAmbExitPos.set(
+            exitX,
+            this.world.query.getGroundHeight(exitX, exitZ),
+            exitZ,
+          );
+          return;
+        }
+      }
+    }
+
+    // Fallback to nearest clear road intersection if player died tucked deep inside alleys
+    const roadX = this.nearestCoord(targetX, this.world.query.roadCoordsX);
+    const roadZ = this.nearestCoord(targetZ, this.world.query.roadCoordsZ);
+    const py = this.world.query.getGroundHeight(roadX - 2.3, roadZ);
+    this.deathPickupPos.set(roadX - 2.3, py, roadZ);
+    this.deathAmbYaw = 0;
+    this.deathAmbStartPos.set(roadX, this.world.query.getGroundHeight(roadX, roadZ - 18), roadZ - 18);
+    this.deathAmbStopPos.set(roadX, this.world.query.getGroundHeight(roadX, roadZ + 3.6), roadZ + 3.6);
+    this.deathAmbExitPos.set(roadX, this.world.query.getGroundHeight(roadX, roadZ + 26), roadZ + 26);
+  }
+
+  private buildStretcherProp(): { group: THREE.Group; mount: THREE.Group } {
+    const group = new THREE.Group();
+    const mount = new THREE.Group();
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.78,
+      roughness: 0.25,
+    });
+    const orangeMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      roughness: 0.45,
+      metalness: 0.15,
+    });
+    const padMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.72,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.85,
+    });
+    const wheelGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.04, 10);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const legGeo = new THREE.BoxGeometry(0.04, 0.56, 0.04);
+    const railGeo = new THREE.BoxGeometry(0.05, 0.05, 1.94);
+    const crossGeo = new THREE.BoxGeometry(0.62, 0.05, 0.05);
+    const mattressGeo = new THREE.BoxGeometry(0.58, 0.11, 1.86);
+    const pillowGeo = new THREE.BoxGeometry(0.46, 0.09, 0.34);
+    const strapGeo = new THREE.BoxGeometry(0.6, 0.13, 0.14);
+    const sideRailGeo = new THREE.BoxGeometry(0.03, 0.14, 1.15);
+    this.deathDisposables.push(
+      frameMat,
+      orangeMat,
+      padMat,
+      darkMat,
+      wheelGeo,
+      legGeo,
+      railGeo,
+      crossGeo,
+      mattressGeo,
+      pillowGeo,
+      strapGeo,
+      sideRailGeo,
+    );
+
+    for (const sx of [-0.26, 0.26]) {
+      for (const sz of [-0.72, 0.72]) {
+        const w = new THREE.Mesh(wheelGeo, darkMat);
+        w.position.set(sx, 0.08, sz);
+        group.add(w);
+        const leg = new THREE.Mesh(legGeo, frameMat);
+        leg.position.set(sx, 0.34, sz);
+        group.add(leg);
+      }
+      const rail = new THREE.Mesh(railGeo, frameMat);
+      rail.position.set(sx * 1.15, 0.56, 0);
+      group.add(rail);
+      const sideRail = new THREE.Mesh(sideRailGeo, orangeMat);
+      sideRail.position.set(sx * 1.24, 0.68, 0.04);
+      group.add(sideRail);
+    }
+    for (const sz of [-0.95, 0.95]) {
+      const bar = new THREE.Mesh(crossGeo, frameMat);
+      bar.position.set(0, 0.56, sz);
+      group.add(bar);
+    }
+    // Push handle at foot end (-Z) for paramedic hands
+    const handleBar = new THREE.Mesh(crossGeo, orangeMat);
+    handleBar.position.set(0, 0.88, -0.96);
+    group.add(handleBar);
+    for (const sx of [-0.26, 0.26]) {
+      const post = new THREE.Mesh(legGeo, frameMat);
+      post.scale.set(1, 0.58, 1);
+      post.position.set(sx, 0.72, -0.95);
+      group.add(post);
+    }
+
+    const mattress = new THREE.Mesh(mattressGeo, padMat);
+    mattress.position.set(0, 0.6, 0);
+    group.add(mattress);
+
+    const pillow = new THREE.Mesh(pillowGeo, padMat);
+    pillow.position.set(0, 0.69, 0.66);
+    group.add(pillow);
+
+    const strap = new THREE.Mesh(strapGeo, orangeMat);
+    strap.position.set(0, 0.61, 0.05);
+    group.add(strap);
+
+    mount.position.set(0, 0.66, 0.02);
+    group.add(mount);
+    return { group, mount };
+  }
+
+  private spawnDeathCutsceneCrew(): void {
+    const lowShader = this.isLowShaderMode();
+    const castShadows = this.shouldCastShadows();
+
+    this.findAmbulanceApproachPath(this.deathPickupPos.x, this.deathPickupPos.z);
+
+    const amb = new Vehicle(
+      9992,
+      'ambulance',
+      0xf8fafc,
+      this.textures.contactShadow,
+      this.isSoftwareGl,
+      lowShader,
+      castShadows,
+    );
+    amb.pos.copy(this.deathAmbStartPos);
+    amb.yaw = this.deathAmbYaw;
+    amb.root.position.copy(amb.pos);
+    amb.root.rotation.y = amb.yaw;
+    amb.setNightLightFactor(this.vehicleLightFactor);
+    this.scene.add(amb.root);
+    this.deathAmbulance = amb;
+
+    const p1 = new HumanoidRig(
+      {
+        skinColor: 0xd99b76,
+        shirtColor: 0xf8fafc,
+        pantsColor: 0x0f172a,
+        shoeColor: 0x111827,
+        hairColor: 0x261c15,
+        gender: 'male',
+        hairStyle: 'short',
+      },
+      this.textures.contactShadow,
+      castShadows,
+    );
+    const p2 = new HumanoidRig(
+      {
+        skinColor: 0x8d5524,
+        shirtColor: 0xf8fafc,
+        pantsColor: 0x0f172a,
+        shoeColor: 0x111827,
+        hairColor: 0x1a1412,
+        gender: 'female',
+        hairStyle: 'ponytail',
+      },
+      this.textures.contactShadow,
+      castShadows,
+    );
+    p1.root.visible = false;
+    p2.root.visible = false;
+    this.scene.add(p1.root, p2.root);
+    this.deathParamedic1 = p1;
+    this.deathParamedic2 = p2;
+
+    const stretcher = this.buildStretcherProp();
+    stretcher.group.visible = false;
+    this.scene.add(stretcher.group);
+    this.deathStretcher = stretcher.group;
+    this.deathStretcherMount = stretcher.mount;
+  }
+
+  private cleanupDeathCutscene(): void {
+    this.deathCutsceneActive = false;
+    this.introFadeOpacity = 0;
+
+    if (this.playerRig.root.parent && this.playerRig.root.parent !== this.scene) {
+      this.playerRig.root.parent.remove(this.playerRig.root);
+      this.scene.add(this.playerRig.root);
+    }
+    if (this.deathAmbulance) {
+      this.scene.remove(this.deathAmbulance.root);
+      this.deathAmbulance.dispose();
+      this.deathAmbulance = null;
+    }
+    if (this.deathParamedic1) {
+      this.scene.remove(this.deathParamedic1.root);
+      this.deathParamedic1.dispose();
+      this.deathParamedic1 = null;
+    }
+    if (this.deathParamedic2) {
+      this.scene.remove(this.deathParamedic2.root);
+      this.deathParamedic2.dispose();
+      this.deathParamedic2 = null;
+    }
+    if (this.deathStretcher) {
+      this.deathStretcher.parent?.remove(this.deathStretcher);
+      this.deathStretcher = null;
+    }
+    this.deathStretcherMount = null;
+    for (const d of this.deathDisposables) d.dispose();
+    this.deathDisposables = [];
+    this.activeSpeeches.length = 0;
+  }
+
+  private finishDeathCutscene(): void {
+    this.respawnPlayer();
+  }
+
+  private updateDeathCutscene(dt: number): void {
+    this.wastedTimer += dt;
+    this.deathStageElapsed += dt;
+    const t = this.deathStageElapsed;
+    const w = this.world.query;
+
+    // Step active speech bubbles & anchor to paramedics
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      const s = this.activeSpeeches[i];
+      if (this.stepSpeechEntry(s)) {
+        this.activeSpeeches.splice(i, 1);
+      } else if (s.speakerId === -201 && this.deathParamedic1) {
+        s.worldX = this.deathParamedic1.root.position.x;
+        s.worldY = this.deathParamedic1.root.position.y + 1.88;
+        s.worldZ = this.deathParamedic1.root.position.z;
+      } else if (s.speakerId === -202 && this.deathParamedic2) {
+        s.worldX = this.deathParamedic2.root.position.x;
+        s.worldY = this.deathParamedic2.root.position.y + 1.88;
+        s.worldZ = this.deathParamedic2.root.position.z;
+      }
+    }
+
+    const desiredEye = this._v1;
+    const desiredLook = this._v2;
+    let ambSpeedNorm = 0;
+    let ambThrottle = 0;
+    let siren = 0;
+    let ambActiveAudio = false;
+    let inHospitalInterior = false;
+
+    if (this.deathCutscenePhase === 'wasted_impact') {
+      if (this.playerRig.ragdollActive) {
+        this.playerRig.stepRagdoll(dt, w);
+        this.playerPos.copy(this.playerRig.ragdollNodes[0].pos);
+      }
+      const focus = this.playerRig.ragdollActive
+        ? this.playerRig.ragdollNodes[0].pos
+        : this.playerPos;
+      const orbit = this.playerYaw + 0.55 + t * 0.25;
+      desiredLook.set(focus.x, focus.y + 0.3, focus.z);
+      desiredEye.set(
+        focus.x + Math.sin(orbit) * (4.2 + t * 0.8),
+        focus.y + 2.1 + t * 0.45,
+        focus.z + Math.cos(orbit) * (4.2 + t * 0.8),
+      );
+      if (t > 0.65 && !this.deathInsideHospital) {
+        siren = 0.35;
+      }
+      if (t >= 1.5 && t <= 1.85 && this.deathInsideHospital) {
+        this.introFadeOpacity = THREE.MathUtils.clamp((t - 1.5) / 0.35, 0, 1);
+      }
+      if (t >= 1.85) {
+        if (this.playerRig.ragdollActive) {
+          this.playerRig.stopRagdoll();
+        }
+        this.playerLocomotion = 'lying';
+        this.playerPos.copy(this.deathPickupPos);
+        this.playerRig.root.position.set(
+          this.deathPickupPos.x,
+          this.deathPickupPos.y + 0.05,
+          this.deathPickupPos.z,
+        );
+        this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+        this.playerRig.updateAnimation('lying', 0.016, 0, this.elapsed, 0, this.deathPickupPos.y);
+
+        this.spawnDeathCutsceneCrew();
+        this.deathStageElapsed = 0;
+        if (this.deathInsideHospital) {
+          this.deathCutscenePhase = 'hospital_bed';
+          this.introFadeOpacity = 1;
+        } else {
+          this.deathCutscenePhase = 'ambulance_arrive';
+          this.introFadeOpacity = 0;
+        }
+      }
+    } else if (this.deathCutscenePhase === 'ambulance_arrive') {
+      const amb = this.deathAmbulance!;
+      const p1 = this.deathParamedic1!;
+      const p2 = this.deathParamedic2!;
+      const stretcher = this.deathStretcher!;
+      const fx = Math.sin(this.deathAmbYaw);
+      const fz = Math.cos(this.deathAmbYaw);
+      const rx = Math.cos(this.deathAmbYaw);
+      const rz = -Math.sin(this.deathAmbYaw);
+
+      const driveDur = 2.15;
+      if (t <= driveDur) {
+        const u = THREE.MathUtils.clamp(t / driveDur, 0, 1);
+        const eased = 1 - Math.pow(1 - u, 3);
+        const prevX = amb.pos.x;
+        const prevZ = amb.pos.z;
+        const nx = THREE.MathUtils.lerp(this.deathAmbStartPos.x, this.deathAmbStopPos.x, eased);
+        const nz = THREE.MathUtils.lerp(this.deathAmbStartPos.z, this.deathAmbStopPos.z, eased);
+        amb.pos.set(nx, w.getGroundHeight(nx, nz), nz);
+        const stepDist = Math.hypot(nx - prevX, nz - prevZ);
+        amb.syncCutsceneDrive(stepDist, dt);
+        ambActiveAudio = true;
+        ambSpeedNorm = THREE.MathUtils.clamp((1 - u) * 0.72, 0.06, 0.72);
+        ambThrottle = u < 0.75 ? 0.55 : 0;
+        siren = THREE.MathUtils.lerp(0.68, 0.2, u);
+      } else {
+        amb.syncCutsceneDrive(0, dt);
+        ambActiveAudio = true;
+        ambSpeedNorm = 0;
+        siren = 0.14;
+      }
+      amb.setPoliceLights(true, this.elapsed);
+
+      if (t >= 2.05) {
+        if (!this.deathAmbRearOpenPlayed) {
+          this.deathAmbRearOpenPlayed = true;
+          amb.setRearDoorsAngle(1.68);
+          this.audio.playCarDoorLatch();
+        }
+        const sub = THREE.MathUtils.clamp((t - 2.05) / 0.7, 0, 1);
+        const stX = this.deathAmbStopPos.x - fx * THREE.MathUtils.lerp(2.3, 3.25, sub);
+        const stZ = this.deathAmbStopPos.z - fz * THREE.MathUtils.lerp(2.3, 3.25, sub);
+        const stY = w.getGroundHeight(stX, stZ);
+        stretcher.visible = true;
+        stretcher.position.set(stX, stY, stZ);
+        stretcher.rotation.set(0, this.deathAmbYaw, 0);
+
+        p1.root.visible = true;
+        p1.root.position.set(stX - fx * 1.15, stY, stZ - fz * 1.15);
+        p1.root.rotation.set(0, this.deathAmbYaw, 0);
+        p1.updateAnimation('walk', dt, 2.2, this.elapsed, 0, stY, false, false, false, null, 'car', false, true);
+
+        p2.root.visible = true;
+        p2.root.position.set(stX + rx * 0.75, stY, stZ + rz * 0.75);
+        p2.root.rotation.set(0, this.deathAmbYaw, 0);
+        p2.updateAnimation('walk', dt, 2.2, this.elapsed + 0.3, 0, stY);
+      }
+
+      this.playerRig.updateAnimation('lying', dt, 0, this.elapsed, 0, this.deathPickupPos.y);
+
+      desiredLook.set(
+        THREE.MathUtils.lerp(this.deathPickupPos.x, amb.pos.x, 0.42),
+        this.deathPickupPos.y + 0.85,
+        THREE.MathUtils.lerp(this.deathPickupPos.z, amb.pos.z, 0.42),
+      );
+      desiredEye.set(
+        this.deathPickupPos.x - rx * 5.8 + fx * 2.2,
+        this.deathPickupPos.y + 2.85,
+        this.deathPickupPos.z - rz * 5.8 + fz * 2.2,
+      );
+
+      if (t >= 2.75) {
+        this.deathCutscenePhase = 'load_ambulance';
+        this.deathStageElapsed = 0;
+      }
+    } else if (this.deathCutscenePhase === 'load_ambulance') {
+      const amb = this.deathAmbulance!;
+      const p1 = this.deathParamedic1!;
+      const p2 = this.deathParamedic2!;
+      const stretcher = this.deathStretcher!;
+      const mount = this.deathStretcherMount!;
+      const fx = Math.sin(this.deathAmbYaw);
+      const fz = Math.cos(this.deathAmbYaw);
+      const rx = Math.cos(this.deathAmbYaw);
+      const rz = -Math.sin(this.deathAmbYaw);
+      const stStartX = this.deathAmbStopPos.x - fx * 3.25;
+      const stStartZ = this.deathAmbStopPos.z - fz * 3.25;
+      const stSideX = this.deathPickupPos.x;
+      const stSideZ = this.deathPickupPos.z;
+      const strYaw = Math.atan2(fx, fz);
+
+      amb.setPoliceLights(true, this.elapsed);
+      ambActiveAudio = true;
+
+      if (t < 1.05) {
+        const u = THREE.MathUtils.clamp(t / 1.05, 0, 1);
+        const sx = THREE.MathUtils.lerp(stStartX, stSideX, u);
+        const sz = THREE.MathUtils.lerp(stStartZ, stSideZ, u);
+        const sy = w.getGroundHeight(sx, sz);
+        stretcher.position.set(sx, sy, sz);
+        stretcher.rotation.set(0, this.deathAmbYaw, 0);
+
+        p1.root.position.set(sx - fx * 1.15, sy, sz - fz * 1.15);
+        p1.root.rotation.set(0, this.deathAmbYaw, 0);
+        p1.updateAnimation('walk', dt, 2.4, this.elapsed, 0, sy, false, false, false, null, 'car', false, true);
+
+        p2.root.position.set(sx + rx * 0.85, sy, sz + rz * 0.85);
+        p2.root.rotation.set(0, Math.atan2(this.deathPickupPos.x - p2.root.position.x, this.deathPickupPos.z - p2.root.position.z), 0);
+        p2.updateAnimation('walk', dt, 2.4, this.elapsed + 0.3, 0, sy);
+
+        this.playerRig.updateAnimation('lying', dt, 0, this.elapsed, 0, this.deathPickupPos.y);
+      } else if (t < 1.95) {
+        const sy = w.getGroundHeight(stSideX, stSideZ);
+        stretcher.position.set(stSideX, sy, stSideZ);
+        stretcher.rotation.set(0, strYaw, 0);
+        if (!this.deathSpokeLoad) {
+          this.deathSpokeLoad = true;
+          this.speakLine(
+            -201,
+            'Paramedic',
+            'We got you — lifting onto the stretcher on three!',
+            'calm',
+            p1.root.position.x,
+            p1.root.position.y + 1.88,
+            p1.root.position.z,
+            2.2,
+            false,
+            true,
+            'male',
+          );
+        }
+        const liftU = THREE.MathUtils.clamp((t - 1.1) / 0.65, 0, 1);
+        if (liftU < 1) {
+          this.playerRig.root.position.set(
+            stSideX,
+            THREE.MathUtils.lerp(sy + 0.05, sy + 0.66, liftU),
+            stSideZ,
+          );
+          this.playerRig.root.rotation.set(0, this.deathAmbYaw + Math.PI, 0);
+        } else if (this.playerRig.root.parent !== mount) {
+          this.scene.remove(this.playerRig.root);
+          mount.add(this.playerRig.root);
+          this.playerRig.root.position.set(0, 0, 0);
+          this.playerRig.root.rotation.set(0, Math.PI, 0);
+        }
+        this.playerRig.updateAnimation('lying', dt, 0, this.elapsed, 0, sy);
+        p1.updateAnimation('idle', dt, 0, this.elapsed, 0, sy, this.activeSpeeches.length > 0, false, false, null, 'car', false, true);
+        p2.updateAnimation('idle', dt, 0, this.elapsed + 0.3, 0, sy, false, false, false, null, 'car', false, true);
+      } else if (t < 3.05) {
+        const pushU = THREE.MathUtils.clamp((t - 1.95) / 0.85, 0, 1);
+        if (pushU < 1) {
+          const sx = THREE.MathUtils.lerp(stSideX, this.deathAmbStopPos.x - fx * 2.1, pushU);
+          const sz = THREE.MathUtils.lerp(stSideZ, this.deathAmbStopPos.z - fz * 2.1, pushU);
+          const sy = w.getGroundHeight(sx, sz);
+          stretcher.position.set(sx, THREE.MathUtils.lerp(sy, this.deathAmbStopPos.y + 0.25, pushU), sz);
+          stretcher.rotation.set(0, this.deathAmbYaw, 0);
+          p1.root.position.set(sx - fx * 1.12, sy, sz - fz * 1.12);
+          p1.root.rotation.set(0, this.deathAmbYaw, 0);
+          p1.updateAnimation('walk', dt, 2.2, this.elapsed, 0, sy, false, false, false, null, 'car', false, true);
+          p2.root.position.set(sx + rx * 0.9, sy, sz + rz * 0.9);
+          p2.updateAnimation('walk', dt, 2.0, this.elapsed + 0.3, 0, sy);
+        } else {
+          if (stretcher.parent !== amb.patientSeat) {
+            this.scene.remove(stretcher);
+            amb.patientSeat.add(stretcher);
+            stretcher.position.set(0, -0.44, 0);
+            stretcher.rotation.set(0, 0, 0);
+          }
+          if (!this.deathAmbRearClosePlayed) {
+            this.deathAmbRearClosePlayed = true;
+            amb.setRearDoorsAngle(0);
+            this.audio.playCarDoorLatch();
+          }
+          p2.root.visible = false;
+          const sy = this.deathAmbStopPos.y;
+          p1.root.position.set(this.deathAmbStopPos.x - fx * 3.3, sy, this.deathAmbStopPos.z - fz * 3.3);
+          p1.updateAnimation('idle', dt, 0, this.elapsed, 0, sy);
+        }
+        this.playerRig.updateAnimation('lying', dt, 0, this.elapsed, 0, this.deathAmbStopPos.y);
+      } else {
+        p1.root.visible = false;
+        p2.root.visible = false;
+        const driveU = THREE.MathUtils.clamp((t - 3.05) / 1.05, 0, 1);
+        const eased = driveU * driveU;
+        const prevX = amb.pos.x;
+        const prevZ = amb.pos.z;
+        const nx = THREE.MathUtils.lerp(this.deathAmbStopPos.x, this.deathAmbExitPos.x, eased);
+        const nz = THREE.MathUtils.lerp(this.deathAmbStopPos.z, this.deathAmbExitPos.z, eased);
+        amb.pos.set(nx, w.getGroundHeight(nx, nz), nz);
+        amb.syncCutsceneDrive(Math.hypot(nx - prevX, nz - prevZ), dt);
+        ambSpeedNorm = THREE.MathUtils.clamp(driveU * 0.85, 0.1, 0.85);
+        ambThrottle = 0.85;
+        siren = 0.65;
+        this.introFadeOpacity = THREE.MathUtils.clamp((t - 3.45) / 0.65, 0, 1);
+      }
+
+      amb.syncCutsceneDrive(0, dt);
+      desiredLook.set(amb.pos.x - fx * 1.4, amb.pos.y + 1.15, amb.pos.z - fz * 1.4);
+      desiredEye.set(
+        amb.pos.x - fx * 6.2 - rx * 3.8,
+        amb.pos.y + 2.55,
+        amb.pos.z - fz * 6.2 - rz * 3.8,
+      );
+      this.playerPos.copy(amb.pos);
+
+      if (t >= 4.1) {
+        this.deathCutscenePhase = 'hospital_arrive';
+        this.deathStageElapsed = 0;
+        // Setup Ambulance arriving at San Palma General Hospital ER (30, 248.5) facing South (yaw=PI) so rear doors face +Z ER doorway
+        amb.yaw = Math.PI;
+        amb.pos.set(30, w.getGroundHeight(30, 224), 224);
+        amb.root.position.copy(amb.pos);
+        amb.root.rotation.y = Math.PI;
+        amb.setRearDoorsAngle(0);
+        if (stretcher.parent !== amb.patientSeat) {
+          this.scene.remove(stretcher);
+          amb.patientSeat.add(stretcher);
+          stretcher.position.set(0, -0.44, 0);
+          stretcher.rotation.set(0, 0, 0);
+        }
+        if (this.playerRig.root.parent !== mount) {
+          this.playerRig.root.parent?.remove(this.playerRig.root);
+          mount.add(this.playerRig.root);
+          this.playerRig.root.position.set(0, 0, 0);
+          this.playerRig.root.rotation.set(0, Math.PI, 0);
+        }
+      }
+    } else if (this.deathCutscenePhase === 'hospital_arrive') {
+      const amb = this.deathAmbulance!;
+      const p1 = this.deathParamedic1!;
+      const p2 = this.deathParamedic2!;
+      const stretcher = this.deathStretcher!;
+      ambActiveAudio = true;
+      amb.setPoliceLights(true, this.elapsed);
+
+      if (t < 0.55) {
+        this.introFadeOpacity = THREE.MathUtils.clamp(1 - t / 0.55, 0, 1);
+      } else if (t < 2.75) {
+        this.introFadeOpacity = 0;
+      } else {
+        this.introFadeOpacity = THREE.MathUtils.clamp((t - 2.75) / 0.5, 0, 1);
+      }
+
+      if (t <= 1.75) {
+        const u = THREE.MathUtils.clamp(t / 1.75, 0, 1);
+        const eased = 1 - Math.pow(1 - u, 3);
+        const prevZ = amb.pos.z;
+        const nz = THREE.MathUtils.lerp(224, 248.5, eased);
+        amb.pos.set(30, w.getGroundHeight(30, nz), nz);
+        amb.syncCutsceneDrive(Math.abs(nz - prevZ), dt);
+        ambSpeedNorm = (1 - u) * 0.7;
+        siren = THREE.MathUtils.lerp(0.6, 0.1, u);
+      } else {
+        amb.pos.set(30, w.getGroundHeight(30, 248.5), 248.5);
+        amb.syncCutsceneDrive(0, dt);
+        if (!this.deathHospRearOpenPlayed) {
+          this.deathHospRearOpenPlayed = true;
+          amb.setRearDoorsAngle(1.68);
+          this.audio.playCarDoorLatch();
+        }
+        const rollU = THREE.MathUtils.clamp((t - 1.85) / 1.35, 0, 1);
+        if (stretcher.parent !== this.scene) {
+          amb.patientSeat.remove(stretcher);
+          this.scene.add(stretcher);
+        }
+        const sz = THREE.MathUtils.lerp(251.4, 258.5, rollU);
+        const sy = w.getGroundHeight(30, sz);
+        stretcher.visible = true;
+        stretcher.position.set(30, sy, sz);
+        stretcher.rotation.set(0, 0, 0);
+
+        p1.root.visible = true;
+        p1.root.position.set(30, sy, sz - 1.15);
+        p1.root.rotation.set(0, 0, 0);
+        p1.updateAnimation('walk', dt, 2.5, this.elapsed, 0, sy, false, false, false, null, 'car', false, true);
+
+        p2.root.visible = true;
+        p2.root.position.set(30.9, sy, sz + 0.6);
+        p2.root.rotation.set(0, 0, 0);
+        p2.updateAnimation('walk', dt, 2.5, this.elapsed + 0.3, 0, sy);
+      }
+
+      this.playerRig.updateAnimation('lying', dt, 0, this.elapsed, 0, amb.pos.y);
+      this.playerPos.set(30, amb.pos.y, THREE.MathUtils.lerp(245, 254, Math.min(1, t / 2.6)));
+      desiredLook.set(30, 1.4, 254);
+      desiredEye.set(22.5, 3.6, 246.5);
+
+      if (t >= 3.25) {
+        this.deathCutscenePhase = 'hospital_bed';
+        this.deathStageElapsed = 0;
+        amb.root.visible = false;
+      }
+    } else if (this.deathCutscenePhase === 'hospital_bed') {
+      inHospitalInterior = true;
+      const p1 = this.deathParamedic1!;
+      const p2 = this.deathParamedic2!;
+      const stretcher = this.deathStretcher!;
+      const mount = this.deathStretcherMount!;
+      const floorY = 0.14;
+
+      if (t < 0.55) {
+        this.introFadeOpacity = THREE.MathUtils.clamp(1 - t / 0.55, 0, 1);
+      } else if (t < 3.05) {
+        this.introFadeOpacity = 0;
+      } else {
+        this.introFadeOpacity = THREE.MathUtils.clamp((t - 3.05) / 0.7, 0, 1);
+      }
+
+      // Position stretcher beside ER Patient Bay #2 (bedX = 37.8, bayZ = 270.7)
+      stretcher.visible = true;
+      if (stretcher.parent !== this.scene) {
+        stretcher.parent?.remove(stretcher);
+        this.scene.add(stretcher);
+      }
+      stretcher.position.set(35.6, floorY, 270.7);
+      stretcher.rotation.set(0, Math.PI * 0.5, 0); // Head end (+Z) toward +X pillow
+
+      p1.root.visible = true;
+      p1.root.position.set(35.5, floorY, 269.45);
+      p1.root.rotation.set(0, Math.atan2(37.8 - 35.5, 270.7 - 269.45), 0);
+      p1.updateAnimation('idle', dt, 0, this.elapsed, 0, floorY);
+
+      p2.root.visible = true;
+      p2.root.position.set(36.3, floorY, 272.05);
+      p2.root.rotation.set(0, Math.atan2(37.8 - 36.3, 270.7 - 272.05), 0);
+      p2.updateAnimation('idle', dt, 0, this.elapsed + 0.3, 0, floorY, this.activeSpeeches.length > 0);
+
+      // Transfer player smoothly from stretcher onto Hospital ER Bed #2 (head on pillow at +X = 38.95)
+      const xferU = THREE.MathUtils.clamp((t - 0.55) / 0.85, 0, 1);
+      if (this.playerRig.root.parent === mount) {
+        mount.remove(this.playerRig.root);
+        this.scene.add(this.playerRig.root);
+      }
+      this.playerRig.root.position.set(
+        THREE.MathUtils.lerp(35.6, 37.65, xferU),
+        THREE.MathUtils.lerp(floorY + 0.66, 0.85, xferU),
+        270.7,
+      );
+      this.playerRig.root.rotation.set(0, -Math.PI * 0.5, 0);
+      this.playerRig.updateAnimation('lying', dt, 0, this.elapsed, 0, 0.85);
+      this.playerPos.copy(this.playerRig.root.position);
+
+      if (t >= 1.05 && !this.deathSpokeHospital) {
+        this.deathSpokeHospital = true;
+        this.speakLine(
+          -202,
+          'ER Paramedic',
+          'Vitals are steady — doctor cleared you for discharge.',
+          'calm',
+          p2.root.position.x,
+          p2.root.position.y + 1.88,
+          p2.root.position.z,
+          2.3,
+          false,
+          true,
+          'female',
+        );
+      }
+
+      this.deathBeepTimer -= dt;
+      if (this.deathBeepTimer <= 0) {
+        this.deathBeepTimer = 0.92;
+        this.audio.playHeartMonitorBeep();
+      }
+
+      desiredLook.set(37.5, 1.15, 270.7);
+      desiredEye.set(32.5, 2.72, 267.3);
+
+      if (t >= 3.75) {
+        this.finishDeathCutscene();
+        return;
+      }
+    }
+
+    // Smooth camera tracking (snap immediately on cross-scene transitions)
+    const camSnap =
+      (this.deathCutscenePhase === 'hospital_arrive' || this.deathCutscenePhase === 'hospital_bed') &&
+      t < 0.08;
+    if (camSnap) {
+      this.camPos.copy(desiredEye);
+      this.camTarget.copy(desiredLook);
+    } else {
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, desiredEye.x, 5.5, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, desiredEye.y, 5.5, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, desiredEye.z, 5.5, dt);
+      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, desiredLook.x, 6.5, dt);
+      this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, desiredLook.y, 6.5, dt);
+      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, desiredLook.z, 6.5, dt);
+    }
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      inHospitalInterior,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.vehicleLightFactor = atmo.vehicleLightFactor;
+    if (this.deathAmbulance) {
+      this.deathAmbulance.setNightLightFactor(this.vehicleLightFactor);
+    }
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.particles.update(dt);
+    this.audio.updateContinuous(
+      ambActiveAudio,
+      ambSpeedNorm,
+      ambThrottle,
+      false,
+      siren,
+      this.elapsed,
+      'none',
+      'ambulance',
+    );
+    this.audio.updateWeather(atmo.rainIntensity, inHospitalInterior);
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+    this.updateInteriorLightsVisibility(this.camTarget.x, this.camTarget.z);
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= Math.max(0.05, this.hudEmitInterval)) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
     }
   }
 
@@ -8331,6 +9438,10 @@ export class SanPalmaEngine {
         }
       }
 
+      if ((p.lemonadeCooldown ?? 0) > 0) {
+        p.lemonadeCooldown = Math.max(0, (p.lemonadeCooldown ?? 0) - stepDt);
+      }
+
       // Stationary interior staff hold their post calmly (or raise hands if threatened during a robbery!)
       if (p.stationary) {
         const dPlayer = Math.hypot(
@@ -8361,6 +9472,95 @@ export class SanPalmaEngine {
           p.panicTimer > 0,
         );
         continue;
+      }
+
+      // Attracted lemonade buyers walk toward Kirsney's scooter & complete purchases!
+      if (p.lemonadeState === 'attracted') {
+        const sc = this.kirsScooter;
+        if (
+          !sc ||
+          sc.waterlogged ||
+          this.kirsScooterMissionPhase !== 'active' ||
+          this.playerVehicle !== sc ||
+          p.panicTimer > 0
+        ) {
+          p.lemonadeState = 'none';
+          p.lemonadeTimer = 0;
+        } else {
+          p.lemonadeTimer = (p.lemonadeTimer ?? 0) - stepDt;
+          const dxS = sc.pos.x - p.pos.x;
+          const dzS = sc.pos.z - p.pos.z;
+          const distS = Math.hypot(dxS, dzS);
+          if ((p.lemonadeTimer ?? 0) <= 0 || distS > 28) {
+            p.lemonadeState = 'none';
+            p.lemonadeCooldown = 16;
+          } else if (distS < 3.25 && sc.getSpeed() < 9.0) {
+            p.lemonadeState = 'none';
+            p.lemonadeTimer = 0;
+            p.lemonadeCooldown = 45;
+            p.talkPauseTimer = 2.6;
+            p.targetYaw = Math.atan2(dxS, dzS);
+            p.yaw = dampAngle(p.yaw, p.targetYaw, 10, stepDt);
+            this.kirsLemonadesSold += 1;
+            this.audio.playCheckpointChime(false);
+            const buyerThanks = [
+              'Mmm, refreshing! Thanks!',
+              'Best lemonade in San Palma! Here is $5!',
+              'Ice cold! Thanks for rolling by!',
+              'Awesome lemonade stand on wheels!',
+            ];
+            const reply = buyerThanks[this.kirsLemonadesSold % buyerThanks.length];
+            const buyerName = getNpcSpeakerName(p.id, false, p.gender);
+            p.isActivelySpeakingUntil = this.elapsed + 2.4;
+            this.speakLine(
+              p.id,
+              buyerName,
+              reply,
+              'calm',
+              p.pos.x,
+              p.pos.y + 2.08,
+              p.pos.z,
+              2.6,
+              true,
+              true,
+              p.gender,
+            );
+            this.showToast(
+              `Sold Lemonade #${this.kirsLemonadesSold}! Come back to Kirsney anytime for $100`,
+            );
+            this.emitHud();
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.rotation.y = p.yaw;
+            p.rig.updateAnimation('idle', stepDt, 0, this.elapsed + p.id, 0, p.pos.y, true);
+            continue;
+          } else {
+            p.targetYaw = Math.atan2(dxS, dzS);
+            p.yaw = dampAngle(p.yaw, p.targetYaw, 8, stepDt);
+            const attractSpeed = 3.55;
+            const nx = p.pos.x + Math.sin(p.yaw) * attractSpeed * stepDt;
+            const nz = p.pos.z + Math.cos(p.yaw) * attractSpeed * stepDt;
+            if (w.getWaterDepth(nx, nz) <= 0.35) {
+              p.pos.x = nx;
+              p.pos.z = nz;
+            }
+            this.resolveCircleBuildings(p.pos, 0.38);
+            const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+            p.pos.y = gh;
+            p.state = 'walk';
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.rotation.y = p.yaw;
+            p.rig.updateAnimation(
+              'walk',
+              stepDt,
+              attractSpeed,
+              this.elapsed + p.id,
+              0,
+              gh,
+              this.elapsed < p.isActivelySpeakingUntil,
+            );
+            continue;
+          }
+        }
       }
 
       if (p.wanderTimer <= 0) {
@@ -8563,6 +9763,10 @@ export class SanPalmaEngine {
           s.worldY = pPos.y + 2.08;
           s.worldZ = pPos.z;
         }
+      } else if (s.speakerId === -404) {
+        s.worldX = this.kirsPos.x;
+        s.worldY = this.kirsPos.y + 2.08;
+        s.worldZ = this.kirsPos.z;
       } else if (s.speakerId < 0) {
         const carId = -s.speakerId;
         const car = this.vehicles.find((v) => v.id === carId);
@@ -8966,8 +10170,15 @@ export class SanPalmaEngine {
         this.camera.up.set(0, 1, 0);
         if (inCar && car) {
           car.driverSeat.getWorldPosition(this._v1);
-          const fpOffY = car.spec.type === 'sportbike' ? 0.6 : car.spec.type === 'chopper' ? 0.72 : 0.72;
-          const fpOffZ = car.spec.type === 'sportbike' ? 0.26 : 0.14;
+          const fpOffY =
+            car.spec.type === 'sportbike'
+              ? 0.6
+              : car.spec.type === 'scooter'
+                ? 0.68
+                : car.spec.type === 'chopper'
+                  ? 0.72
+                  : 0.72;
+          const fpOffZ = car.spec.type === 'sportbike' ? 0.26 : car.spec.type === 'scooter' ? 0.16 : 0.14;
           this._v2.set(0, fpOffY, fpOffZ).applyQuaternion(car.root.quaternion);
           this.camPos.copy(this._v1).add(this._v2);
         } else {
@@ -9188,6 +10399,17 @@ export class SanPalmaEngine {
       } else {
         actionPrompt = '[F] Exit Aircraft · Space Takeoff';
       }
+    } else if (
+      car &&
+      car === this.kirsScooter &&
+      this.canInteractKirsMission &&
+      this.kirsScooterMissionPhase === 'active'
+    ) {
+      canTalkNpc = true;
+      actionPrompt =
+        this.kirsLemonadesSold > 0
+          ? `[E / T] Deliver to Kirsney (${this.kirsLemonadesSold} sold · Collect $100)`
+          : '[E / T] Talk to Kirsney · Sell Lemonades First';
     } else if (car) {
       if (car.getSpeed() > 6.5) {
         actionPrompt = '[F] Bail Out (Ragdoll)';
@@ -9204,7 +10426,7 @@ export class SanPalmaEngine {
       const nearCar = this.findNearestStealableVehicle();
       const nearCrew = this.findNearestTalkableCrew(4.6);
       const nearPed = this.findNearestTalkablePedestrian(4.6);
-      canTalkNpc = Boolean(nearCrew || nearPed);
+      canTalkNpc = Boolean(nearCrew || nearPed || this.canInteractKirsMission);
       const talkTargetName = nearCrew
         ? CHARACTER_SPECS[nearCrew].name
         : nearPed
@@ -9213,6 +10435,8 @@ export class SanPalmaEngine {
       const enterVerb = nearCar?.isMotorcycle ? 'Ride' : 'Drive';
       if (this.nearSavePoint) {
         actionPrompt = '[E] Save Game Progress';
+      } else if (this.nearHospitalAid) {
+        actionPrompt = '[E] Hospital Triage · Restore Health';
       } else if (this.nearLemonadeStand) {
         actionPrompt = this.kirsMetBefore
           ? '[E] Buy Lemonade ($5)'
@@ -9321,7 +10545,16 @@ export class SanPalmaEngine {
       this.blipsCache.push({
         x: z.doorX,
         z: z.doorZ,
-        kind: z.id === 'gym' ? 'gym' : z.id === 'safehouse' ? 'safehouse' : 'interior',
+        kind:
+          z.id === 'gym'
+            ? 'gym'
+            : z.id === 'safehouse'
+              ? 'safehouse'
+              : z.id === 'police'
+                ? 'police_station'
+                : z.id === 'hospital'
+                  ? 'hospital'
+                  : 'interior',
       });
     }
     if (this.world.query.lemonadeStand) {
@@ -9330,6 +10563,13 @@ export class SanPalmaEngine {
         z: this.world.query.lemonadeStand.z,
         kind: 'lemonade',
       });
+      if (this.kirsScooterMissionPhase === 'active' && this.kirsLemonadesSold > 0) {
+        this.blipsCache.push({
+          x: this.world.query.lemonadeStand.x,
+          z: this.world.query.lemonadeStand.z,
+          kind: 'check',
+        });
+      }
     }
     if (this.industrialTourPhase === 'available') {
       this.blipsCache.push({
@@ -9514,6 +10754,22 @@ export class SanPalmaEngine {
           : this.industrialTourPhase === 'finish'
             ? 'Drive to the Check Marker in Eastside Industrial'
             : null;
+    } else if (
+      this.kirsScooterMissionPhase === 'active' &&
+      (car === this.kirsScooter ||
+        (this.corruptionPhase !== 'available' && this.industrialTourPhase !== 'available') ||
+        this.kirsLemonadesSold > 0)
+    ) {
+      missionTitle = "Kirsney's Lemonade Scooter";
+      if (this.kirsLemonadesSold > 0) {
+        missionObjective = `Sold ${this.kirsLemonadesSold} lemonade${this.kirsLemonadesSold === 1 ? '' : 's'} (No timer) · Return to Kirsney anytime for $100`;
+      } else if (car === this.kirsScooter) {
+        missionObjective =
+          'Cruise past pedestrians on Kirsney\'s scooter — people will get attracted and buy lemonade (No timer)';
+      } else {
+        missionObjective =
+          'Hop on Kirsney\'s yellow scooter beside her stand & sell lemonades';
+      }
     } else if (this.corruptionPhase === 'available' && closerToSkyline) {
       missionTitle = 'corruption starts...';
       missionObjective = 'Go to the M marker at Uptown Skyline';
@@ -9546,7 +10802,7 @@ export class SanPalmaEngine {
       talkChoiceTarget,
       speechBubbles: this.speechBubblesCache,
       activeSubtitle,
-      wasted: this.wasted,
+      wasted: this.wasted && !this.deathCutsceneActive,
       district: this.world.getDistrictName(this.playerPos.x, this.playerPos.z),
       playerX: this.playerPos.x,
       playerZ: this.playerPos.z,
@@ -9587,9 +10843,25 @@ export class SanPalmaEngine {
       missionObjective,
       missionCutsceneActive,
       missionCanSkip: missionCutsceneActive,
+      deathCutsceneActive: this.deathCutsceneActive,
+      deathCutsceneStageLabel: this.deathCutsceneActive
+        ? this.deathCutscenePhase === 'wasted_impact'
+          ? 'Emergency Dispatched'
+          : this.deathCutscenePhase === 'ambulance_arrive'
+            ? 'Ambulance Arriving'
+            : this.deathCutscenePhase === 'load_ambulance'
+              ? 'Loading Onto Stretcher'
+              : this.deathCutscenePhase === 'hospital_arrive'
+                ? 'Arriving at San Palma General'
+                : 'ER Treatment Bay'
+        : null,
       missionRewardBanner: this.missionRewardBanner,
       nearSavePoint: this.nearSavePoint,
       nearLemonadeStand: this.nearLemonadeStand,
+      nearHospitalAid: this.nearHospitalAid,
+      kirsMissionStatus: this.kirsScooterMissionPhase,
+      kirsLemonadesSold: this.kirsLemonadesSold,
+      canInteractKirsMission: this.canInteractKirsMission,
     });
   }
 
@@ -9664,6 +10936,32 @@ export class SanPalmaEngine {
     this.skylineMarkerGroup.add(skyColMesh, this.skylineMarkerRing);
     this.scene.add(this.skylineMarkerGroup);
 
+    // 4. Kirsney's Lemonade Scooter Side Mission Ring & Beacon
+    this.kirsScooterMarkerGroup = new THREE.Group();
+    this.kirsScooterMarkerGroup.visible = false;
+    const kirsRingGeo = new THREE.RingGeometry(1.45, 1.95, 28);
+    kirsRingGeo.rotateX(-Math.PI / 2);
+    const kirsRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const kirsColGeo = new THREE.CylinderGeometry(0.95, 1.15, 5.5, 18, 1, true);
+    const kirsColMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.kirsScooterMarkerRing = new THREE.Mesh(kirsRingGeo, kirsRingMat);
+    this.kirsScooterMarkerRing.position.y = 0.08;
+    const kirsColMesh = new THREE.Mesh(kirsColGeo, kirsColMat);
+    kirsColMesh.position.y = 2.75;
+    this.kirsScooterMarkerGroup.add(kirsColMesh, this.kirsScooterMarkerRing);
+    this.scene.add(this.kirsScooterMarkerGroup);
+
     this.missionMarkerDisposables.push(
       missionColGeo,
       missionColMat,
@@ -9673,6 +10971,10 @@ export class SanPalmaEngine {
       this.tourCheckpointMat,
       cpRingGeo,
       this.tourCheckpointRingMat,
+      kirsRingGeo,
+      kirsRingMat,
+      kirsColGeo,
+      kirsColMat,
     );
   }
 
@@ -11485,6 +12787,193 @@ export class SanPalmaEngine {
     }
   }
 
+  public interactKirsScooterMission(): void {
+    if (
+      this.introActive ||
+      this.industrialTourPhase === 'cutscene' ||
+      this.corruptionPhase === 'cutscene' ||
+      this.wasted ||
+      this.playerAircraft
+    ) {
+      return;
+    }
+    this.audio.unlock();
+    const stand = this.world.query.lemonadeStand;
+    if (!stand) return;
+
+    if (this.kirsScooterMissionPhase === 'active') {
+      if (this.kirsLemonadesSold > 0) {
+        const soldCount = this.kirsLemonadesSold;
+        this.cash += 100;
+        this.respect += 75;
+        this.kirsScooterMissionPhase = 'completed';
+        this.kirsScooterAutoAsked = true;
+        this.kirsLemonadesSold = 0;
+        for (const p of this.pedestrians) {
+          if (p.lemonadeState === 'attracted') {
+            p.lemonadeState = 'none';
+            p.lemonadeTimer = 0;
+          }
+        }
+        this.audio.playMissionPassed();
+        this.missionRewardBanner = {
+          title: "KIRSNEY'S LEMONADE RUN",
+          respectText: 'RESPECT +',
+          cashBonus: 100,
+        };
+        this.missionRewardTimer = 6.0;
+        this.speakLine(
+          -404,
+          'Kirsney',
+          `Woohoo! You sold ${soldCount} lemonade${soldCount === 1 ? '' : 's'}! Here's your $100, thank you so much!`,
+          'calm',
+          this.kirsPos.x,
+          this.kirsPos.y + 2.08,
+          this.kirsPos.z,
+          4.2,
+          true,
+          true,
+          'female',
+        );
+        this.kirsTalkUntil = Math.max(this.kirsTalkUntil, this.elapsed + 4.2);
+        this.showToast(`Side Mission Complete! +$100 & Respect + (${soldCount} lemonades sold)`);
+        this.emitHud();
+        return;
+      }
+
+      this.speakLine(
+        -404,
+        'Kirsney',
+        'Hop on my yellow scooter right beside the stand and ride around town — people will see the lemonade box and buy some, then come back anytime!',
+        'calm',
+        this.kirsPos.x,
+        this.kirsPos.y + 2.08,
+        this.kirsPos.z,
+        5.0,
+        true,
+        true,
+        'female',
+      );
+      this.kirsTalkUntil = Math.max(this.kirsTalkUntil, this.elapsed + 5.0);
+      this.showToast("Ride Kirsney's yellow scooter around town to sell lemonades!");
+      this.emitHud();
+      return;
+    }
+
+    // Start (or replay) Kirsney's Lemonade Scooter side mission
+    this.kirsScooterAutoAsked = true;
+    this.kirsScooterMissionPhase = 'active';
+    this.kirsLemonadesSold = 0;
+    if (!this.kirsScooter || this.kirsScooter.waterlogged) {
+      this.kirsScooter = this.spawnVehicle(
+        'scooter',
+        0xfacc15,
+        141.2,
+        110.6,
+        -Math.PI * 0.38,
+        'parked',
+      );
+      this.ownedVehicleIds.add(this.kirsScooter.id);
+    }
+    this.speakLine(
+      -404,
+      'Kirsney',
+      "Hey, I need help, can you take my scooter and sell lemonades so people will get attracted and they will buy it and I'll get so much money? There is no timer just sell lemonades, come back anytime and I will also give you $100, it's easy, ride my scooter and people will see it sometimes they'll get attracted and buy it.",
+      'calm',
+      this.kirsPos.x,
+      this.kirsPos.y + 2.08,
+      this.kirsPos.z,
+      9.2,
+      true,
+      true,
+      'female',
+    );
+    this.kirsTalkUntil = Math.max(this.kirsTalkUntil, this.elapsed + 9.2);
+    this.showToast("Side Mission Active: Ride Kirsney's Scooter & sell lemonades (No timer · $100 reward)");
+    this.emitHud();
+  }
+
+  private updateKirsScooterSales(dt: number): void {
+    const sc = this.kirsScooter;
+    if (
+      !sc ||
+      sc.waterlogged ||
+      this.kirsScooterMissionPhase !== 'active' ||
+      this.playerVehicle !== sc
+    ) {
+      return;
+    }
+    if (sc.getSpeed() > 18.5) return;
+
+    this.kirsScooterScanTimer -= dt;
+    if (this.kirsScooterScanTimer > 0) return;
+    this.kirsScooterScanTimer = 0.6;
+
+    let activeAttracted = 0;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      if (this.pedestrians[i].lemonadeState === 'attracted') {
+        activeAttracted++;
+      }
+    }
+    if (activeAttracted >= 2) return;
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (
+        !p.alive ||
+        p.stationary ||
+        p.isPolice ||
+        p.isRobber ||
+        p.isCorruptedAttacker ||
+        p.state !== 'walk' ||
+        p.panicTimer > 0 ||
+        p.lemonadeState === 'attracted' ||
+        (p.lemonadeCooldown ?? 0) > 0
+      ) {
+        continue;
+      }
+      const d = Math.hypot(p.pos.x - sc.pos.x, p.pos.z - sc.pos.z);
+      if (d < 3.6 || d > 20.5) continue;
+
+      // Sometimes pedestrians notice the lemonade box and get attracted!
+      if (Math.random() < 0.45) {
+        if (p.convoPartnerId !== null) {
+          this.clearPedConversation(p.id);
+        }
+        p.lemonadeState = 'attracted';
+        p.lemonadeTimer = 11.0;
+        p.talkPauseTimer = 0;
+        p.isActivelySpeakingUntil = this.elapsed + 2.4;
+        const lines = [
+          'Ooh, lemonade! Hold up!',
+          'Hey! Ice-cold lemonade on that scooter!',
+          'Wait up! Can I buy a lemonade?',
+          'Whoa, lemonade delivery! Let me get one!',
+        ];
+        const line = lines[Math.floor(Math.random() * lines.length)];
+        const buyerName = getNpcSpeakerName(p.id, false, p.gender);
+        this.speakLine(
+          p.id,
+          buyerName,
+          line,
+          'calm',
+          p.pos.x,
+          p.pos.y + 2.08,
+          p.pos.z,
+          2.6,
+          true,
+          true,
+          p.gender,
+        );
+        activeAttracted++;
+        if (activeAttracted >= 2) break;
+      } else {
+        // Brief cooldown so we don't roll every frame on the same passerby
+        p.lemonadeCooldown = 4.5;
+      }
+    }
+  }
+
   private updateKirsLemonadeStand(dt: number): void {
     const stand = this.world.query.lemonadeStand;
     this.nearLemonadeStand = Boolean(
@@ -11496,6 +12985,68 @@ export class SanPalmaEngine {
         !this.wasted &&
         Math.hypot(this.playerPos.x - stand.x, this.playerPos.z - stand.z) < 2.9,
     );
+
+    const distToStand = stand
+      ? Math.hypot(this.playerPos.x - stand.x, this.playerPos.z - stand.z)
+      : Infinity;
+    this.canInteractKirsMission = Boolean(
+      stand &&
+        !this.introActive &&
+        this.industrialTourPhase !== 'cutscene' &&
+        this.corruptionPhase !== 'cutscene' &&
+        !this.wasted &&
+        !this.playerAircraft &&
+        !this.vehicleTransition &&
+        this.playerLocomotion !== 'ragdoll' &&
+        (!this.playerVehicle || this.playerVehicle === this.kirsScooter) &&
+        distToStand < (this.playerVehicle === this.kirsScooter ? 5.2 : 3.2),
+    );
+
+    // Auto-pitch Kirsney's Scooter Side Mission on first arrival or boarding her scooter
+    if (
+      !this.introActive &&
+      this.industrialTourPhase !== 'cutscene' &&
+      this.corruptionPhase !== 'cutscene' &&
+      !this.wasted &&
+      this.kirsScooterMissionPhase === 'available' &&
+      !this.kirsScooterAutoAsked &&
+      this.kirsDialoguePhase === 'idle' &&
+      !this.audio.isSpeakingVoice() &&
+      (this.nearLemonadeStand || (this.kirsScooter !== null && this.playerVehicle === this.kirsScooter))
+    ) {
+      this.interactKirsScooterMission();
+    }
+
+    this.updateKirsScooterSales(dt);
+
+    if (this.kirsScooterMarkerGroup) {
+      const showScooterBeacon =
+        this.kirsScooterMissionPhase === 'active' &&
+        this.kirsScooter !== null &&
+        !this.kirsScooter.waterlogged &&
+        this.playerVehicle !== this.kirsScooter;
+      const showReturnBeacon =
+        stand !== null &&
+        this.kirsScooterMissionPhase === 'active' &&
+        this.kirsLemonadesSold > 0 &&
+        this.playerVehicle === this.kirsScooter;
+      this.kirsScooterMarkerGroup.visible = showScooterBeacon || showReturnBeacon;
+      if (this.kirsScooterMarkerGroup.visible) {
+        if (showReturnBeacon && stand) {
+          this.kirsScooterMarkerGroup.position.set(stand.x, stand.y, stand.z + 0.5);
+        } else if (this.kirsScooter) {
+          this.kirsScooterMarkerGroup.position.set(
+            this.kirsScooter.pos.x,
+            this.world.query.getGroundHeight(this.kirsScooter.pos.x, this.kirsScooter.pos.z),
+            this.kirsScooter.pos.z,
+          );
+        }
+        if (this.kirsScooterMarkerRing) {
+          const s = 1 + Math.sin(this.elapsed * 4.5) * 0.1;
+          this.kirsScooterMarkerRing.scale.set(s, 1, s);
+        }
+      }
+    }
 
     if (this.kirsRig && stand) {
       const d = Math.hypot(this.playerPos.x - this.kirsPos.x, this.playerPos.z - this.kirsPos.z);
@@ -11588,6 +13139,7 @@ export class SanPalmaEngine {
     this.corruptionMarcWeapon?.dispose();
     this.corruptionZachWeapon?.dispose();
     this.corruptionMiggyWeapon?.dispose();
+    this.cleanupDeathCutscene();
     this.introMiggyWeapon?.dispose();
     this.introZachWeapon?.dispose();
     if (this.introCar) {

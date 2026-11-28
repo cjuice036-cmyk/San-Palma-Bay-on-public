@@ -111,6 +111,23 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     wheelBase: 2.76,
     trackWidth: 1.72,
   },
+  ambulance: {
+    type: 'ambulance',
+    label: 'San Palma EMS',
+    length: 5.35,
+    width: 2.12,
+    height: 2.24,
+    maxSpeed: 33,
+    accel: 17,
+    brakeDecel: 28,
+    turnRate: 2.15,
+    grip: 9.2,
+    driftGrip: 3.0,
+    mass: 2600,
+    wheelRadius: 0.41,
+    wheelBase: 3.16,
+    trackWidth: 1.82,
+  },
   sportbike: {
     type: 'sportbike',
     label: 'Vortex RR',
@@ -143,6 +160,23 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     mass: 310,
     wheelRadius: 0.33,
     wheelBase: 1.66,
+    trackWidth: 0,
+  },
+  scooter: {
+    type: 'scooter',
+    label: "Kirsney's Lemonade Scooter",
+    length: 1.98,
+    width: 0.74,
+    height: 1.12,
+    maxSpeed: 29,
+    accel: 18,
+    brakeDecel: 28,
+    turnRate: 3.15,
+    grip: 10.6,
+    driftGrip: 3.9,
+    mass: 145,
+    wheelRadius: 0.25,
+    wheelBase: 1.32,
     trackWidth: 0,
   },
 };
@@ -208,10 +242,10 @@ const SHARED_HUB_GEO_BY_TYPE = new Map<VehicleType, THREE.BoxGeometry>();
 const SHARED_SH_GEO_BY_TYPE = new Map<VehicleType, THREE.PlaneGeometry>();
 
 function getVehicleGeos(type: VehicleType, s: VehicleSpec) {
-  const isBike = type === 'sportbike' || type === 'chopper';
-  const tireW = isBike ? 0.15 : 0.24;
-  const rimW = isBike ? 0.165 : 0.255;
-  const hubW = isBike ? 0.175 : 0.265;
+  const isBike = type === 'sportbike' || type === 'chopper' || type === 'scooter';
+  const tireW = type === 'scooter' ? 0.13 : isBike ? 0.15 : 0.24;
+  const rimW = type === 'scooter' ? 0.145 : isBike ? 0.165 : 0.255;
+  const hubW = type === 'scooter' ? 0.155 : isBike ? 0.175 : 0.265;
   let well = SHARED_WELL_GEO_BY_TYPE.get(type);
   if (!well) {
     well = new THREE.CylinderGeometry(s.wheelRadius * 1.18, s.wheelRadius * 1.18, tireW, 10);
@@ -343,6 +377,7 @@ export class Vehicle {
   public readonly passengerSeat = new THREE.Group();
   public readonly rearPassengerSeat = new THREE.Group();
   public readonly rearPassengerSeat2 = new THREE.Group();
+  public readonly patientSeat = new THREE.Group();
   private shadowMeshes: THREE.Mesh[] = [];
 
   private wheelSteerPivots: THREE.Group[] = [];
@@ -357,6 +392,10 @@ export class Vehicle {
   private driverDoorPivot = new THREE.Group();
   private driverDoorAngle = 0;
   private driverDoorTargetAngle = 0;
+  private rearLeftDoorPivot = new THREE.Group();
+  private rearRightDoorPivot = new THREE.Group();
+  private rearDoorAngle = 0;
+  private rearDoorTargetAngle = 0;
   private cabinZ = -0.1;
 
   private headlightMat: THREE.MeshStandardMaterial;
@@ -409,7 +448,7 @@ export class Vehicle {
   ) {
     this.id = id;
     this.spec = VEHICLE_SPECS[type];
-    this.isMotorcycle = type === 'sportbike' || type === 'chopper';
+    this.isMotorcycle = type === 'sportbike' || type === 'chopper' || type === 'scooter';
     this.radioStation = getDefaultStationForVehicle(type, id);
     const s = this.spec;
     const { well: wellGeo, wheel: wheelGeo, rim: rimGeo, hub: hubGeo, sh: shGeo } = getVehicleGeos(type, s);
@@ -529,74 +568,198 @@ export class Vehicle {
 
     if (this.isMotorcycle) {
       const isChopper = type === 'chopper';
+      const isScooter = type === 'scooter';
       const frontZ = s.wheelBase * 0.5;
       const rearZ = -s.wheelBase * 0.5;
 
-      // 1. Frame, Engine Block, Swingarm, Exhaust & Kickstand
-      addBox(0.16, 0.14, s.wheelBase * 0.68, darkTrimMat, 0, 0.52, 0.02, 0.1, 0, 0, true);
-      addBox(0.14, 0.26, 0.1, darkTrimMat, 0, 0.58, 0.36, -0.35, 0, 0, true);
-      addBox(0.28, 0.24, 0.34, darkTrimMat, 0, 0.42, 0.12, 0, 0, 0, true);
-      addBox(0.32, 0.14, 0.24, chromeMat, 0, 0.38, 0.12, 0, 0, 0, false);
+      if (isScooter) {
+        // Step-through Scooter Chassis, Floorboard, Leg Shield, Saddle & Strapped Rear Lemonade Box
+        const creamMat = new THREE.MeshStandardMaterial({
+          color: 0xfef9c3,
+          roughness: 0.38,
+          metalness: 0.15,
+        });
+        const strapMat = new THREE.MeshStandardMaterial({
+          color: 0x0f172a,
+          roughness: 0.85,
+          metalness: 0.1,
+        });
+        const lemonBoxMat = new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          roughness: 0.48,
+          metalness: 0.08,
+        });
+        const latchRedMat = new THREE.MeshStandardMaterial({
+          color: 0xef4444,
+          roughness: 0.35,
+          metalness: 0.25,
+        });
+        const signCanvas = document.createElement('canvas');
+        signCanvas.width = 256;
+        signCanvas.height = 160;
+        const sCtx = signCanvas.getContext('2d');
+        if (sCtx) {
+          sCtx.fillStyle = '#fef08a';
+          sCtx.fillRect(0, 0, 256, 160);
+          sCtx.strokeStyle = '#ca8a04';
+          sCtx.lineWidth = 8;
+          sCtx.strokeRect(6, 6, 244, 148);
+          sCtx.fillStyle = '#eab308';
+          sCtx.beginPath();
+          sCtx.ellipse(42, 80, 18, 13, -0.25, 0, Math.PI * 2);
+          sCtx.fill();
+          sCtx.fillStyle = '#15803d';
+          sCtx.beginPath();
+          sCtx.ellipse(54, 65, 8, 4, -0.5, 0, Math.PI * 2);
+          sCtx.fill();
+          sCtx.fillStyle = '#854d0e';
+          sCtx.font = 'bold 28px system-ui, sans-serif';
+          sCtx.textAlign = 'center';
+          sCtx.fillText('LEMONADE', 148, 72);
+          sCtx.fillStyle = '#15803d';
+          sCtx.font = 'bold 26px system-ui, sans-serif';
+          sCtx.fillText('ICE COLD · $5', 148, 114);
+        }
+        const boxSignTex = new THREE.CanvasTexture(signCanvas);
+        boxSignTex.colorSpace = THREE.SRGBColorSpace;
+        const boxSignMat = new THREE.MeshStandardMaterial({
+          map: boxSignTex,
+          roughness: 0.45,
+        });
+        const boxSignGeo = new THREE.PlaneGeometry(0.38, 0.25);
+        this.disposables.push(
+          creamMat,
+          strapMat,
+          lemonBoxMat,
+          latchRedMat,
+          boxSignTex,
+          boxSignMat,
+          boxSignGeo,
+        );
 
-      if (isChopper) {
-        // V-Twin angled chrome cylinders
-        addPart(SHARED_BIKE_ENGINE_CYL_GEO, chromeMat, 0, 0.54, 0.2, 0.36, 0, 0, true);
-        addPart(SHARED_BIKE_ENGINE_CYL_GEO, chromeMat, 0, 0.54, 0.06, -0.36, 0, 0, true);
-        // Long twin chrome shotgun pipes
+        // Floorboard, lower frame & center stand
+        addBox(0.34, 0.06, 0.56, darkTrimMat, 0, 0.26, 0.08, 0, 0, 0, true);
+        addBox(0.38, 0.09, 0.62, creamMat, 0, 0.22, 0.08, 0, 0, 0, true);
+        addBox(0.14, 0.16, 0.42, darkTrimMat, 0, 0.32, -0.32, 0, 0, 0, true);
+        addPart(SHARED_BIKE_EXHAUST_GEO, chromeMat, -0.15, 0.26, -0.34, -0.05, 0, 0, true).scale.set(0.82, 0.82, 0.68);
+        addBox(0.03, 0.2, 0.03, darkTrimMat, 0.15, 0.14, -0.06, 0.15, 0, -0.4, false);
+
+        // Rear bulbous scooter bodywork + front leg shield apron + fender + taillight
+        addBox(0.36, 0.32, 0.66, paintMat, 0, 0.48, -0.34, 0.04, 0, 0, true);
+        addBox(0.38, 0.07, 0.62, creamMat, 0, 0.42, -0.34, 0.04, 0, 0, false);
+        addBox(0.36, 0.54, 0.12, paintMat, 0, 0.55, 0.42, -0.22, 0, 0, true);
+        addBox(0.28, 0.48, 0.04, creamMat, 0, 0.53, 0.35, -0.22, 0, 0, false);
+        addBox(0.16, 0.06, 0.04, this.brakeMat, 0, 0.58, -0.7, 0, 0, 0, false);
+
+        // Cushioned scooter bench seat
+        addBox(0.29, 0.09, 0.54, seatMat, 0, 0.68, -0.14, -0.02, 0, 0, true);
+        this.driverSeat.position.set(0, 0.61, -0.04);
+        this.passengerSeat.position.set(0, 0.65, -0.32);
+
+        // Rear luggage rack + Lemonade Delivery Box STRAPPED to the back of the scooter
+        const boxZ = -0.58;
+        addBox(0.38, 0.035, 0.42, chromeMat, 0, 0.72, boxZ, 0, 0, 0, true);
         for (const sx of [-1, 1]) {
-          addPart(SHARED_BIKE_EXHAUST_GEO, chromeMat, sx * 0.15, 0.28, -0.26, 0.02, 0, 0, true).scale.set(0.95, 0.95, 1.35);
-          // Forward cruiser footpegs
-          addBox(0.12, 0.03, 0.05, chromeMat, sx * 0.22, 0.25, 0.36, 0, 0, 0, false);
+          addBox(0.03, 0.18, 0.03, chromeMat, sx * 0.16, 0.63, boxZ - 0.14, -0.22, 0, 0, false);
+          addBox(0.03, 0.18, 0.03, chromeMat, sx * 0.16, 0.63, boxZ + 0.12, 0.18, 0, 0, false);
+        }
+
+        // Insulated Yellow Lemonade Box & Cream Lid
+        addBox(0.46, 0.36, 0.44, lemonBoxMat, 0, 0.92, boxZ, 0, 0, 0, true);
+        addBox(0.49, 0.06, 0.47, creamMat, 0, 1.12, boxZ, 0, 0, 0, true);
+        addBox(0.08, 0.06, 0.035, latchRedMat, 0, 1.07, boxZ - 0.23, 0, 0, 0, false);
+
+        // Side & Rear Painted "LEMONADE · ICE COLD $5" Signs
+        const rightSign = new THREE.Mesh(boxSignGeo, boxSignMat);
+        rightSign.rotation.y = Math.PI * 0.5;
+        rightSign.position.set(0.234, 0.92, boxZ);
+        this.bodyPivot.add(rightSign);
+
+        const leftSign = new THREE.Mesh(boxSignGeo, boxSignMat);
+        leftSign.rotation.y = -Math.PI * 0.5;
+        leftSign.position.set(-0.234, 0.92, boxZ);
+        this.bodyPivot.add(leftSign);
+
+        const backSign = new THREE.Mesh(boxSignGeo, boxSignMat);
+        backSign.rotation.y = Math.PI;
+        backSign.position.set(0, 0.92, boxZ - 0.224);
+        this.bodyPivot.add(backSign);
+
+        // Two dark nylon ratchet straps wrapped over the top & sides down to the rack, with chrome buckles!
+        for (const sz of [boxZ - 0.13, boxZ + 0.13]) {
+          addBox(0.51, 0.025, 0.04, strapMat, 0, 1.155, sz, 0, 0, 0, false);
+          for (const sx of [-1, 1]) {
+            addBox(0.025, 0.44, 0.04, strapMat, sx * 0.248, 0.935, sz, 0, 0, 0, false);
+            addBox(0.036, 0.05, 0.055, chromeMat, sx * 0.252, 0.84, sz, 0, 0, 0, false);
+          }
         }
       } else {
-        // Sportbike underbelly fairing + upswept GP exhaust + rearset footpegs
-        addBox(0.28, 0.18, 0.56, darkTrimMat, 0, 0.29, 0.18, 0.08, 0, 0, true);
-        addPart(SHARED_BIKE_EXHAUST_GEO, chromeMat, -0.15, 0.43, -0.44, -0.32, -0.06, 0, true).scale.set(1.05, 1.05, 0.78);
-        for (const sx of [-1, 1]) {
-          addBox(0.1, 0.028, 0.045, chromeMat, sx * 0.2, 0.28, -0.06, 0, 0, 0, false);
+        // 1. Frame, Engine Block, Swingarm, Exhaust & Kickstand
+        addBox(0.16, 0.14, s.wheelBase * 0.68, darkTrimMat, 0, 0.52, 0.02, 0.1, 0, 0, true);
+        addBox(0.14, 0.26, 0.1, darkTrimMat, 0, 0.58, 0.36, -0.35, 0, 0, true);
+        addBox(0.28, 0.24, 0.34, darkTrimMat, 0, 0.42, 0.12, 0, 0, 0, true);
+        addBox(0.32, 0.14, 0.24, chromeMat, 0, 0.38, 0.12, 0, 0, 0, false);
+
+        if (isChopper) {
+          // V-Twin angled chrome cylinders
+          addPart(SHARED_BIKE_ENGINE_CYL_GEO, chromeMat, 0, 0.54, 0.2, 0.36, 0, 0, true);
+          addPart(SHARED_BIKE_ENGINE_CYL_GEO, chromeMat, 0, 0.54, 0.06, -0.36, 0, 0, true);
+          // Long twin chrome shotgun pipes
+          for (const sx of [-1, 1]) {
+            addPart(SHARED_BIKE_EXHAUST_GEO, chromeMat, sx * 0.15, 0.28, -0.26, 0.02, 0, 0, true).scale.set(0.95, 0.95, 1.35);
+            // Forward cruiser footpegs
+            addBox(0.12, 0.03, 0.05, chromeMat, sx * 0.22, 0.25, 0.36, 0, 0, 0, false);
+          }
+        } else {
+          // Sportbike underbelly fairing + upswept GP exhaust + rearset footpegs
+          addBox(0.28, 0.18, 0.56, darkTrimMat, 0, 0.29, 0.18, 0.08, 0, 0, true);
+          addPart(SHARED_BIKE_EXHAUST_GEO, chromeMat, -0.15, 0.43, -0.44, -0.32, -0.06, 0, true).scale.set(1.05, 1.05, 0.78);
+          for (const sx of [-1, 1]) {
+            addBox(0.1, 0.028, 0.045, chromeMat, sx * 0.2, 0.28, -0.06, 0, 0, 0, false);
+          }
         }
-      }
 
-      // Rear swingarm & shocks
-      for (const sx of [-1, 1]) {
-        addBox(0.045, 0.06, s.wheelBase * 0.44, darkTrimMat, sx * 0.11, 0.34, rearZ + s.wheelBase * 0.22, -0.05, 0, 0, true);
-        addBox(0.036, 0.26, 0.036, chromeMat, sx * 0.1, 0.48, rearZ + 0.22, 0.36, 0, 0, false);
-      }
+        // Rear swingarm & shocks
+        for (const sx of [-1, 1]) {
+          addBox(0.045, 0.06, s.wheelBase * 0.44, darkTrimMat, sx * 0.11, 0.34, rearZ + s.wheelBase * 0.22, -0.05, 0, 0, true);
+          addBox(0.036, 0.26, 0.036, chromeMat, sx * 0.1, 0.48, rearZ + 0.22, 0.36, 0, 0, false);
+        }
 
-      // Left kickstand strut
-      addBox(0.03, 0.26, 0.03, darkTrimMat, 0.14, 0.17, -0.06, 0.15, 0, -0.45, false);
+        // Left kickstand strut
+        addBox(0.03, 0.26, 0.03, darkTrimMat, 0.14, 0.17, -0.06, 0.15, 0, -0.45, false);
 
-      // 2. Fuel Tank, Saddle, Fairing / Tail & Brake Taillight
-      const tank = addPart(
-        SHARED_BIKE_TANK_GEO,
-        paintMat,
-        0,
-        isChopper ? 0.8 : 0.82,
-        isChopper ? 0.18 : 0.22,
-        isChopper ? -0.14 : -0.06,
-        0,
-        0,
-        true,
-      );
-      tank.scale.set(isChopper ? 1.05 : 0.96, isChopper ? 0.86 : 0.82, isChopper ? 1.05 : 1.1);
-      addBox(0.055, 0.025, 0.055, chromeMat, 0, isChopper ? 0.91 : 0.93, isChopper ? 0.2 : 0.24, 0, 0, 0, false);
+        // 2. Fuel Tank, Saddle, Fairing / Tail & Brake Taillight
+        const tank = addPart(
+          SHARED_BIKE_TANK_GEO,
+          paintMat,
+          0,
+          isChopper ? 0.8 : 0.82,
+          isChopper ? 0.18 : 0.22,
+          isChopper ? -0.14 : -0.06,
+          0,
+          0,
+          true,
+        );
+        tank.scale.set(isChopper ? 1.05 : 0.96, isChopper ? 0.86 : 0.82, isChopper ? 1.05 : 1.1);
+        addBox(0.055, 0.025, 0.055, chromeMat, 0, isChopper ? 0.91 : 0.93, isChopper ? 0.2 : 0.24, 0, 0, 0, false);
 
-      if (isChopper) {
-        // Low cruiser saddle + sissy bar + rear fender
-        addBox(0.28, 0.09, 0.42, seatMat, 0, 0.65, -0.16, -0.06, 0, 0, true);
-        addBox(0.24, 0.12, 0.46, paintMat, 0, 0.62, rearZ + 0.12, 0.34, 0, 0, true);
-        addBox(0.18, 0.32, 0.035, chromeMat, 0, 0.84, -0.56, -0.22, 0, 0, true);
-        addBox(0.12, 0.06, 0.05, this.brakeMat, 0, 0.6, rearZ - 0.14, 0, 0, 0, false);
-        this.driverSeat.position.set(0, 0.59, -0.16);
-        this.passengerSeat.position.set(0, 0.65, -0.46);
-      } else {
-        // Sportbike stepped saddle + pillion + upswept tail cowl
-        addBox(0.25, 0.085, 0.4, seatMat, 0, 0.72, -0.14, 0.02, 0, 0, true);
-        addBox(0.22, 0.12, 0.56, paintMat, 0, 0.78, -0.58, 0.22, 0, 0, true);
-        addBox(0.19, 0.075, 0.26, seatMat, 0, 0.82, -0.46, 0.14, 0, 0, true);
-        addBox(0.14, 0.05, 0.04, this.brakeMat, 0, 0.84, -0.87, 0.2, 0, 0, false);
-        this.driverSeat.position.set(0, 0.64, -0.14);
-        this.passengerSeat.position.set(0, 0.72, -0.46);
+        if (isChopper) {
+          // Low cruiser saddle + sissy bar + rear fender
+          addBox(0.28, 0.09, 0.42, seatMat, 0, 0.65, -0.16, -0.06, 0, 0, true);
+          addBox(0.24, 0.12, 0.46, paintMat, 0, 0.62, rearZ + 0.12, 0.34, 0, 0, true);
+          addBox(0.18, 0.32, 0.035, chromeMat, 0, 0.84, -0.56, -0.22, 0, 0, true);
+          addBox(0.12, 0.06, 0.05, this.brakeMat, 0, 0.6, rearZ - 0.14, 0, 0, 0, false);
+          this.driverSeat.position.set(0, 0.59, -0.16);
+          this.passengerSeat.position.set(0, 0.65, -0.46);
+        } else {
+          // Sportbike stepped saddle + pillion + upswept tail cowl
+          addBox(0.25, 0.085, 0.4, seatMat, 0, 0.72, -0.14, 0.02, 0, 0, true);
+          addBox(0.22, 0.12, 0.56, paintMat, 0, 0.78, -0.58, 0.22, 0, 0, true);
+          addBox(0.19, 0.075, 0.26, seatMat, 0, 0.82, -0.46, 0.14, 0, 0, true);
+          addBox(0.14, 0.05, 0.04, this.brakeMat, 0, 0.84, -0.87, 0.2, 0, 0, false);
+          this.driverSeat.position.set(0, 0.64, -0.14);
+          this.passengerSeat.position.set(0, 0.72, -0.46);
+        }
       }
       this.bodyPivot.add(this.driverSeat);
       this.bodyPivot.add(this.passengerSeat);
@@ -606,8 +769,8 @@ export class Vehicle {
       this.bodyPivot.add(this.rearPassengerSeat2);
 
       // 3. Steerable Front Fork (tilted steering head -> coaxial steer pivot -> fork legs, fender, bars & front wheel)
-      const forkHeadY = isChopper ? 0.84 : 0.76;
-      const forkHeadZ = isChopper ? 0.46 : 0.48;
+      const forkHeadY = isScooter ? 0.74 : isChopper ? 0.84 : 0.76;
+      const forkHeadZ = isScooter ? 0.44 : isChopper ? 0.46 : 0.48;
       const dyAxle = s.wheelRadius - forkHeadY;
       const dzAxle = frontZ - forkHeadZ;
       const forkLen = Math.hypot(dyAxle, dzAxle);
@@ -665,7 +828,17 @@ export class Vehicle {
       forkTopMount.rotation.x = -rakeAngle;
       forkPivot.add(forkTopMount);
 
-      if (isChopper) {
+      if (isScooter) {
+        // Compact scooter handlebar cowl, chrome bar, retro round headlamp & speedometer
+        addBox(0.24, 0.14, 0.16, paintMat, 0, 0.12, 0.04, 0.15, 0, 0, true, forkTopMount);
+        addPart(SHARED_BIKE_HANDLEBAR_GEO, chromeMat, 0, 0.16, -0.02, 0, 0, 0, false, forkTopMount).scale.set(0.84, 1, 1);
+        for (const sx of [-1, 1]) {
+          addPart(SHARED_BIKE_GRIP_GEO, darkTrimMat, sx * 0.24, 0.16, -0.04, 0, sx * 0.15, 0, false, forkTopMount);
+        }
+        addPart(SHARED_BIKE_HEADLIGHT_GEO, chromeMat, 0, 0.12, 0.13, 0, 0, 0, false, forkTopMount);
+        addBox(0.11, 0.11, 0.03, this.headlightMat, 0, 0.12, 0.175, 0, 0, 0, false, forkTopMount);
+        addBox(0.09, 0.035, 0.08, dashGaugeMat, 0, 0.19, 0.02, -0.45, 0, 0, false, forkTopMount);
+      } else if (isChopper) {
         // Tall risers + high swept cruiser bar + round chrome headlamp
         for (const sx of [-1, 1]) {
           addBox(0.03, 0.24, 0.03, chromeMat, sx * 0.08, 0.14, -0.05, -0.25, 0, 0, false, forkTopMount);
@@ -730,31 +903,35 @@ export class Vehicle {
       return;
     }
 
+    const isAmbulance = type === 'ambulance';
     const clearance = s.wheelRadius * 0.72;
-    const lowerH = s.height * 0.42;
+    const lowerH = isAmbulance ? 0.68 : s.height * 0.42;
     const lowerY = clearance + lowerH * 0.5;
-    const cabinLen =
-      type === 'suv'
+    const cabinLen = isAmbulance
+      ? 1.48
+      : type === 'suv'
         ? s.length * 0.66
         : type === 'sports'
           ? s.length * 0.46
           : s.length * 0.52;
-    const cabinH = s.height * 0.44;
+    const cabinH = isAmbulance ? 0.72 : s.height * 0.44;
     const cabinY = clearance + lowerH + cabinH * 0.45;
-    const cabinZ = type === 'sports' ? -0.22 : -0.1;
+    const cabinZ = isAmbulance ? s.length * 0.5 - 1.56 : type === 'sports' ? -0.22 : -0.1;
     this.cabinZ = cabinZ;
     const cabinFrontZ = cabinZ + cabinLen * 0.5;
     const cabinRearZ = cabinZ - cabinLen * 0.5;
-    const doorLen = Math.min(1.12, cabinLen * 0.58);
+    const doorLen = Math.min(1.12, cabinLen * (isAmbulance ? 0.76 : 0.58));
     const doorHingeZ = cabinFrontZ - 0.04;
     const doorRearZ = doorHingeZ - doorLen;
 
-    // 1. Hollow Lower Chassis: Hood Block + Trunk Block + Cabin Floor Pan + Side Walls + Hinged Driver Door
+    // 1. Hollow Lower Chassis: Hood Block + Trunk Block (or Ambulance Box) + Cabin Floor Pan + Side Walls + Hinged Driver Door
     const hoodLen = Math.max(0.45, s.length * 0.5 - cabinFrontZ);
     addBox(s.width * 0.94, lowerH, hoodLen, paintMat, 0, lowerY, cabinFrontZ + hoodLen * 0.5);
 
-    const trunkLen = Math.max(0.45, cabinRearZ + s.length * 0.5);
-    addBox(s.width * 0.94, lowerH, trunkLen, paintMat, 0, lowerY, -s.length * 0.5 + trunkLen * 0.5);
+    if (!isAmbulance) {
+      const trunkLen = Math.max(0.45, cabinRearZ + s.length * 0.5);
+      addBox(s.width * 0.94, lowerH, trunkLen, paintMat, 0, lowerY, -s.length * 0.5 + trunkLen * 0.5);
+    }
 
     // Cabin carpeted floor pan + rocker sills
     addBox(s.width * 0.88, 0.09, cabinLen + 0.06, interiorTrimMat, 0, clearance + 0.045, cabinZ, 0, 0, 0, false);
@@ -828,9 +1005,11 @@ export class Vehicle {
 
     // 2. Open Cabin Greenhouse: Windshield, Rear Window, Side Windows, Roof, Headliner & Mirror
     addBox(s.width * 0.78, cabinH * 0.95, 0.025, glassMat, 0, cabinY, cabinFrontZ - 0.1, -0.25, 0, 0, false);
-    addBox(s.width * 0.78, cabinH * 0.95, 0.025, glassMat, 0, cabinY, cabinRearZ + 0.09, 0.2, 0, 0, false);
+    if (!isAmbulance) {
+      addBox(s.width * 0.78, cabinH * 0.95, 0.025, glassMat, 0, cabinY, cabinRearZ + 0.09, 0.2, 0, 0, false);
+    }
     addBox(0.022, cabinH * 0.84, cabinLen * 0.78, glassMat, -s.width * 0.4, cabinY - 0.02, cabinZ, 0, 0, 0, false);
-    if (leftRearLen > 0.18) {
+    if (!isAmbulance && leftRearLen > 0.18) {
       addBox(0.022, cabinH * 0.82, Math.max(0.1, leftRearLen - 0.12), glassMat, s.width * 0.4, cabinY - 0.02, cabinRearZ + leftRearLen * 0.5, 0, 0, 0, false);
     }
 
@@ -871,7 +1050,7 @@ export class Vehicle {
       }
     }
 
-    // 5. Type-specific trim: spoiler, hood scoop, taxi sign, or police lightbar
+    // 5. Type-specific trim: spoiler, hood scoop, taxi sign, police lightbar, or ambulance medical module
     if (type === 'sports') {
       addBox(s.width * 0.86, 0.05, 0.26, darkTrimMat, 0, clearance + lowerH + 0.2, -s.length * 0.44, -0.1);
       for (const sx of [-1, 1]) {
@@ -896,6 +1075,94 @@ export class Vehicle {
       addBox(0.46, 0.11, 0.22, this.policeRedMat, 0.25, cabinY + cabinH * 0.5 + 0.09, cabinZ);
       addBox(0.46, 0.11, 0.22, this.policeBlueMat, -0.25, cabinY + cabinH * 0.5 + 0.09, cabinZ);
       addBox(s.width * 0.5, 0.32, 0.14, darkTrimMat, 0, lowerY, s.length * 0.5 + 0.1);
+    } else if (isAmbulance) {
+      const emsRedMat = new THREE.MeshStandardMaterial({
+        color: 0xdc2626,
+        roughness: 0.38,
+        metalness: 0.15,
+      });
+      const emsCabinetMat = new THREE.MeshStandardMaterial({
+        color: 0x0d9488,
+        roughness: 0.48,
+      });
+      const emsBayLightMat = new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        emissive: 0xe0f2fe,
+        emissiveIntensity: 1.4,
+      });
+      this.policeRedMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xef4444,
+        emissiveIntensity: 0.25,
+      });
+      this.policeBlueMat = new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.25,
+      });
+      this.disposables.push(
+        emsRedMat,
+        emsCabinetMat,
+        emsBayLightMat,
+        this.policeRedMat,
+        this.policeBlueMat,
+      );
+
+      // Rear EMS Medical Patient Box Module (hollow inside with cabinets, roof lights & double rear doors)
+      const boxFrontZ = cabinRearZ + 0.04;
+      const boxRearZ = -s.length * 0.5 + 0.04;
+      const boxLen = boxFrontZ - boxRearZ;
+      const boxCenterZ = (boxFrontZ + boxRearZ) * 0.5;
+      const boxW = s.width * 0.97;
+      const boxH = 1.66;
+      const boxFloorY = clearance + 0.06;
+      const boxMidY = boxFloorY + boxH * 0.5;
+      const boxTopY = boxFloorY + boxH;
+
+      // Floor pan + roof + front bulkhead + left/right side walls
+      addBox(boxW, 0.1, boxLen, interiorTrimMat, 0, boxFloorY, boxCenterZ);
+      addBox(boxW, 0.1, boxLen, paintMat, 0, boxTopY, boxCenterZ);
+      addBox(boxW * 0.86, 0.05, boxLen * 0.84, emsBayLightMat, 0, boxTopY - 0.06, boxCenterZ, 0, 0, 0, false);
+      addBox(boxW, boxH, 0.1, paintMat, 0, boxMidY, boxFrontZ - 0.05);
+      for (const sx of [-1, 1]) {
+        addBox(0.11, boxH, boxLen, paintMat, sx * (boxW * 0.5 - 0.05), boxMidY, boxCenterZ);
+        // Bright red EMS stripe + 3D Red Cross on each side
+        addBox(0.03, 0.22, boxLen * 0.96, emsRedMat, sx * (boxW * 0.5 + 0.015), boxFloorY + 0.52, boxCenterZ, 0, 0, 0, false);
+        addBox(0.03, 0.54, 0.18, emsRedMat, sx * (boxW * 0.5 + 0.02), boxMidY + 0.16, boxCenterZ, 0, 0, 0, false);
+        addBox(0.03, 0.18, 0.54, emsRedMat, sx * (boxW * 0.5 + 0.02), boxMidY + 0.16, boxCenterZ, 0, 0, 0, false);
+      }
+      // Interior medical supply cabinet along left inner wall
+      addBox(0.36, 1.05, boxLen * 0.72, emsCabinetMat, boxW * 0.5 - 0.28, boxFloorY + 0.58, boxCenterZ + 0.15, 0, 0, 0, false);
+
+      // Hinged Double Rear Doors (hinge outward on left +X and right -X edges)
+      const rearDoorW = boxW * 0.47;
+      const rearDoorH = boxH - 0.12;
+      this.rearLeftDoorPivot.position.set(boxW * 0.47, boxMidY, boxRearZ);
+      this.rearRightDoorPivot.position.set(-boxW * 0.47, boxMidY, boxRearZ);
+      this.bodyPivot.add(this.rearLeftDoorPivot, this.rearRightDoorPivot);
+
+      // Left Rear Door (+X hinge -> extends toward -X)
+      addBox(rearDoorW, rearDoorH, 0.08, paintMat, -rearDoorW * 0.5, 0, 0, 0, 0, 0, true, this.rearLeftDoorPivot);
+      addBox(rearDoorW * 0.92, 0.2, 0.02, emsRedMat, -rearDoorW * 0.5, -rearDoorH * 0.18, -0.045, 0, 0, 0, false, this.rearLeftDoorPivot);
+      addBox(rearDoorW * 0.52, 0.42, 0.02, glassMat, -rearDoorW * 0.5, rearDoorH * 0.22, -0.04, 0, 0, 0, false, this.rearLeftDoorPivot);
+      addBox(0.06, 0.18, 0.04, chromeMat, -rearDoorW + 0.1, -0.05, -0.05, 0, 0, 0, false, this.rearLeftDoorPivot);
+
+      // Right Rear Door (-X hinge -> extends toward +X)
+      addBox(rearDoorW, rearDoorH, 0.08, paintMat, rearDoorW * 0.5, 0, 0, 0, 0, 0, true, this.rearRightDoorPivot);
+      addBox(rearDoorW * 0.92, 0.2, 0.02, emsRedMat, rearDoorW * 0.5, -rearDoorH * 0.18, -0.045, 0, 0, 0, false, this.rearRightDoorPivot);
+      addBox(rearDoorW * 0.52, 0.42, 0.02, glassMat, rearDoorW * 0.5, rearDoorH * 0.22, -0.04, 0, 0, 0, false, this.rearRightDoorPivot);
+
+      // Cab roof & rear box emergency flashing red/white beacons
+      addBox(0.52, 0.14, 0.24, this.policeRedMat, 0.28, cabinY + cabinH * 0.5 + 0.1, cabinZ);
+      addBox(0.52, 0.14, 0.24, this.policeBlueMat, -0.28, cabinY + cabinH * 0.5 + 0.1, cabinZ);
+      addBox(0.32, 0.14, 0.14, this.policeRedMat, 0.65, boxTopY + 0.08, boxFrontZ - 0.18, 0, 0, 0, false);
+      addBox(0.32, 0.14, 0.14, this.policeBlueMat, -0.65, boxTopY + 0.08, boxFrontZ - 0.18, 0, 0, 0, false);
+      addBox(0.28, 0.14, 0.12, this.policeRedMat, 0.68, boxTopY + 0.08, boxRearZ + 0.14, 0, 0, 0, false);
+      addBox(0.28, 0.14, 0.12, this.policeBlueMat, -0.68, boxTopY + 0.08, boxRearZ + 0.14, 0, 0, 0, false);
+
+      // Patient stretcher mount inside rear bay
+      this.patientSeat.position.set(-0.1, boxFloorY + 0.14, boxCenterZ + 0.05);
+      this.bodyPivot.add(this.patientSeat);
     }
 
     // 6. Detailed Car Interior: Dashboard, Gauge Cluster, Infotainment Screen, Center Console, Seats & Steering Wheel
@@ -924,7 +1191,7 @@ export class Vehicle {
     }
 
     // Rear Bench Seat
-    if (type !== 'sports' && cabinLen > 1.8) {
+    if (!isAmbulance && type !== 'sports' && cabinLen > 1.8) {
       const rearZ = cabinZ - 0.62;
       addBox(s.width * 0.72, 0.11, 0.42, seatMat, 0, cushionY + 0.01, rearZ, 0, 0, 0, false);
       addBox(s.width * 0.72, 0.44, 0.1, seatMat, 0, cushionY + 0.26, rearZ - 0.18, -0.16, 0, 0, false);
@@ -1008,11 +1275,15 @@ export class Vehicle {
   }
 
   public hasRearSeats(): boolean {
-    return !this.isMotorcycle && this.spec.type !== 'sports';
+    return !this.isMotorcycle && this.spec.type !== 'sports' && this.spec.type !== 'ambulance';
   }
 
   public setDriverDoorAngle(targetAngle: number): void {
     this.driverDoorTargetAngle = THREE.MathUtils.clamp(targetAngle, 0, 1.12);
+  }
+
+  public setRearDoorsAngle(targetAngle: number): void {
+    this.rearDoorTargetAngle = THREE.MathUtils.clamp(targetAngle, 0, 1.85);
   }
 
   public updateDoorAnimation(dt: number): void {
@@ -1030,6 +1301,29 @@ export class Vehicle {
       }
       this.driverDoorPivot.rotation.y = -this.driverDoorAngle;
     }
+    if (Math.abs(this.rearDoorAngle - this.rearDoorTargetAngle) > 0.002) {
+      this.rearDoorAngle = THREE.MathUtils.damp(
+        this.rearDoorAngle,
+        this.rearDoorTargetAngle,
+        12,
+        dt,
+      );
+      if (Math.abs(this.rearDoorAngle - this.rearDoorTargetAngle) <= 0.004) {
+        this.rearDoorAngle = this.rearDoorTargetAngle;
+      }
+      this.rearLeftDoorPivot.rotation.y = -this.rearDoorAngle;
+      this.rearRightDoorPivot.rotation.y = this.rearDoorAngle;
+    }
+  }
+
+  public syncCutsceneDrive(signedDistance: number, dt: number): void {
+    this.root.position.copy(this.pos);
+    this.root.rotation.y = this.yaw;
+    this.wheelSpinAngle += signedDistance / Math.max(0.2, this.spec.wheelRadius);
+    for (let i = 0; i < this.wheelSpinMeshes.length; i++) {
+      this.wheelSpinMeshes[i].rotation.x = this.wheelSpinAngle;
+    }
+    this.updateDoorAnimation(dt);
   }
 
   public getDoorStandPosition(): THREE.Vector3 {

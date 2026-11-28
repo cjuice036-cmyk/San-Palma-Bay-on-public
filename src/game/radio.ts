@@ -108,7 +108,7 @@ export function getDefaultStationForVehicle(
   if (type === 'taxi') {
     return vehicleId % 3 === 0 ? 'lofi' : 'latin';
   }
-  if (type === 'police') {
+  if (type === 'police' || type === 'ambulance') {
     return vehicleId % 2 === 0 ? 'rock' : 'synthwave';
   }
   if (type === 'sportbike') {
@@ -116,6 +116,9 @@ export function getDefaultStationForVehicle(
   }
   if (type === 'chopper') {
     return vehicleId % 3 === 0 ? 'hiphop' : 'rock';
+  }
+  if (type === 'scooter') {
+    return 'lofi';
   }
   // sedan
   return ACTIVE_RADIO_STATIONS[Math.abs(vehicleId) % ACTIVE_RADIO_STATIONS.length];

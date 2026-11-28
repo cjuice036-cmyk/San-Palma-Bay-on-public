@@ -57,10 +57,11 @@ export interface InteriorBuildContext {
   lowShader?: boolean;
   castShadows?: boolean;
   onSavePoint?: (point: { x: number; y: number; z: number }, pivot: THREE.Group) => void;
+  onHospitalPoint?: (point: { x: number; y: number; z: number }, pivot: THREE.Group) => void;
 }
 
 export interface EnterableSpec {
-  id: 'cafe' | 'bank' | 'showroom' | 'mart' | 'gym' | 'safehouse';
+  id: 'cafe' | 'bank' | 'showroom' | 'mart' | 'gym' | 'safehouse' | 'police' | 'hospital';
   name: string;
   bx: number;
   bz: number;
@@ -143,13 +144,15 @@ export function buildEnterableBuilding(
         ? 0xfef3c7
         : id === 'safehouse'
           ? 0xfaf5ef
-          : id === 'bank'
+          : id === 'bank' || id === 'police'
             ? 0xe2e8f0
-            : id === 'showroom'
-              ? 0x334155
-              : id === 'gym'
-                ? 0x1e293b
-                : 0xf1f5f9,
+            : id === 'hospital'
+              ? 0xf8fafc
+              : id === 'showroom'
+                ? 0x334155
+                : id === 'gym'
+                  ? 0x1e293b
+                  : 0xf1f5f9,
     roughness: 0.85,
     metalness: 0.04,
   });
@@ -160,11 +163,13 @@ export function buildEnterableBuilding(
   const warmCeilingMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive:
-      id === 'bank'
+      id === 'bank' || id === 'police'
         ? 0xe0f2fe
-        : id === 'showroom' || id === 'gym'
-          ? 0xf0f9ff
-          : 0xfef3c7,
+        : id === 'hospital'
+          ? 0xf0fdfa
+          : id === 'showroom' || id === 'gym'
+            ? 0xf0f9ff
+            : 0xfef3c7,
     emissiveIntensity: 1.5,
     roughness: 0.2,
   });
@@ -176,13 +181,17 @@ export function buildEnterableBuilding(
     color:
       id === 'bank'
         ? 0xf8fafc
-        : id === 'mart'
-          ? 0xe2e8f0
-          : id === 'gym'
-            ? 0x334155
-            : 0xffffff,
-    roughness: id === 'bank' || id === 'showroom' ? 0.24 : id === 'gym' ? 0.72 : 0.52,
-    metalness: id === 'bank' ? 0.12 : 0.04,
+        : id === 'hospital'
+          ? 0xf0fdfa
+          : id === 'police'
+            ? 0xdbeafe
+            : id === 'mart'
+              ? 0xe2e8f0
+              : id === 'gym'
+                ? 0x334155
+                : 0xffffff,
+    roughness: id === 'bank' || id === 'showroom' || id === 'hospital' ? 0.24 : id === 'gym' ? 0.72 : 0.52,
+    metalness: id === 'bank' || id === 'hospital' ? 0.1 : 0.04,
   });
   disposables.push(floorMat);
   addBox(bw - 0.2, 0.04, bd - 0.2, bx, baseY + 0.02, bz, floorMat, false, true);
@@ -314,11 +323,15 @@ export function buildEnterableBuilding(
         ? 0x38bdf8
         : id === 'bank'
           ? 0xfacc15
-          : id === 'showroom'
-            ? 0x38bdf8
-            : id === 'gym'
-              ? 0xf97316
-              : 0x4ade80;
+          : id === 'police'
+            ? 0x3b82f6
+            : id === 'hospital'
+              ? 0xef4444
+              : id === 'showroom'
+                ? 0x38bdf8
+                : id === 'gym'
+                  ? 0xf97316
+                  : 0x4ade80;
   const signMat = new THREE.MeshStandardMaterial({
     color: signColor,
     emissive: signColor,
@@ -346,11 +359,13 @@ export function buildEnterableBuilding(
   const lightColor =
     id === 'cafe'
       ? 0xffedd5
-      : id === 'bank'
+      : id === 'bank' || id === 'police'
         ? 0xe0f2fe
-        : id === 'showroom' || id === 'gym'
-          ? 0xf8fafc
-          : 0xfef9c3;
+        : id === 'hospital'
+          ? 0xf0fdfa
+          : id === 'showroom' || id === 'gym'
+            ? 0xf8fafc
+            : 0xfef9c3;
   const roomLight = new THREE.PointLight(
     lightColor,
     isSoftwareGl ? 1.8 : 2.6,
@@ -833,6 +848,292 @@ export function buildEnterableBuilding(
     savePivot.add(diskBody, diskShutter, diskLabel);
 
     ctx.onSavePoint?.({ x: saveX, y: baseY + 1.28, z: saveZ }, savePivot);
+  } else if (id === 'police') {
+    const policeNavyMat = new THREE.MeshStandardMaterial({
+      color: 0x1e3a8a,
+      roughness: 0.48,
+      metalness: 0.25,
+    });
+    const policeRedLightMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.7,
+      roughness: 0.2,
+    });
+    const policeBlueLightMat = new THREE.MeshStandardMaterial({
+      color: 0x3b82f6,
+      emissive: 0x2563eb,
+      emissiveIntensity: 1.9,
+      roughness: 0.2,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.25,
+      metalness: 0.85,
+    });
+
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 128;
+    const sCtx = signCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.fillStyle = '#0f172a';
+      sCtx.fillRect(0, 0, 512, 128);
+      sCtx.strokeStyle = '#3b82f6';
+      sCtx.lineWidth = 8;
+      sCtx.strokeRect(6, 6, 500, 116);
+      sCtx.fillStyle = '#f8fafc';
+      sCtx.font = 'bold 46px system-ui, sans-serif';
+      sCtx.textAlign = 'center';
+      sCtx.fillText('SAN PALMA POLICE', 256, 64);
+      sCtx.fillStyle = '#60a5fa';
+      sCtx.font = 'bold 28px system-ui, sans-serif';
+      sCtx.fillText('SPPD PRECINCT HQ', 256, 102);
+    }
+    const pdSignTex = new THREE.CanvasTexture(signCanvas);
+    pdSignTex.colorSpace = THREE.SRGBColorSpace;
+    const pdSignGeo = new THREE.PlaneGeometry(11.0, 2.75);
+    const pdSignMat = new THREE.MeshStandardMaterial({
+      map: pdSignTex,
+      emissive: 0x1d4ed8,
+      emissiveIntensity: 0.28,
+      roughness: 0.35,
+    });
+    disposables.push(
+      policeNavyMat,
+      policeRedLightMat,
+      policeBlueLightMat,
+      goldMat,
+      pdSignTex,
+      pdSignGeo,
+      pdSignMat,
+    );
+
+    // Exterior Precinct Entrance Canopy, Blue/Red Beacon & Facade Sign (facing +Z / doorSide N)
+    const canopyZ = bz + bd * 0.5 + 2.1;
+    addBox(doorWidth + 3.2, 0.32, 3.8, bx, baseY + doorHeight + 0.15, canopyZ, policeNavyMat);
+    addBox(0.32, doorHeight, 0.32, bx - doorWidth * 0.5 - 1.2, baseY + doorHeight * 0.5, bz + bd * 0.5 + 3.7, steelMat);
+    addBox(0.32, doorHeight, 0.32, bx + doorWidth * 0.5 + 1.2, baseY + doorHeight * 0.5, bz + bd * 0.5 + 3.7, steelMat);
+    // Glowing precinct beacon strip on canopy edge
+    addBox(2.0, 0.22, 0.28, bx - 1.2, baseY + doorHeight + 0.42, bz + bd * 0.5 + 3.9, policeRedLightMat, false, false);
+    addBox(2.0, 0.22, 0.28, bx + 1.2, baseY + doorHeight + 0.42, bz + bd * 0.5 + 3.9, policeBlueLightMat, false, false);
+    // Exterior Facade Sign Banner above ground floor
+    const facadeBanner = new THREE.Mesh(pdSignGeo, pdSignMat);
+    facadeBanner.position.set(bx, baseY + groundH + 1.9, bz + bd * 0.5 + 0.12);
+    group.add(facadeBanner);
+
+    // Interior: Precinct Front Desk & Dispatch Terminal (Center-West)
+    const deskX = bx - 3.6;
+    const deskZ = bz - 0.5;
+    addBox(7.2, 1.08, 1.3, deskX, baseY + 0.54, deskZ, policeNavyMat);
+    addBox(7.4, 0.08, 1.45, deskX, baseY + 1.12, deskZ, steelMat);
+    addBox(0.08, 1.05, 6.8, deskX, baseY + 1.65, deskZ + 0.35, windowGlassMat, false, false);
+    // Dual Dispatch Monitors on Desk
+    for (const mx of [deskX - 1.6, deskX + 1.6]) {
+      addBox(0.75, 0.5, 0.1, mx, baseY + 1.44, deskZ - 0.1, policeBlueLightMat, false, false);
+    }
+    addWallCollider(deskX - 3.7, deskX + 3.7, deskZ - 0.75, deskZ + 0.75, baseY + 1.4);
+
+    // SPPD Wall Crest / Emblem Behind Dispatch Desk
+    const wallCrest = new THREE.Mesh(pdSignGeo, pdSignMat);
+    wallCrest.scale.set(0.62, 0.62, 1);
+    wallCrest.position.set(deskX, baseY + 2.85, bz - bd * 0.5 + 0.66);
+    group.add(wallCrest);
+    addBox(0.85, 0.95, 0.12, deskX - 4.2, baseY + 2.75, bz - bd * 0.5 + 0.68, goldMat);
+
+    // Interior: Holding Cell Block (North-East / Back-Right corner)
+    const cellMinX = bx + 4.4;
+    const cellMaxX = bx + bw * 0.5 - 0.8;
+    const cellFrontZ = bz - 3.4;
+    const cellBackZ = bz - bd * 0.5 + 0.8;
+    // Steel bars along cell front (with doorway gap on left of cell)
+    for (let barX = cellMinX + 1.8; barX <= cellMaxX; barX += 0.55) {
+      addBox(0.09, groundH - 0.5, 0.09, barX, baseY + (groundH - 0.5) * 0.5, cellFrontZ, steelMat);
+    }
+    addBox(cellMaxX - cellMinX, 0.24, 0.16, (cellMinX + cellMaxX) * 0.5, baseY + 2.9, cellFrontZ, trimDarkMat);
+    addWallCollider(cellMinX + 1.5, cellMaxX, cellFrontZ - 0.25, cellFrontZ + 0.25, baseY + groundH);
+    // Cell Bench inside holding cell
+    addBox(3.4, 0.45, 0.9, (cellMinX + cellMaxX) * 0.5 + 0.8, baseY + 0.23, cellBackZ + 1.0, steelMat);
+    addWallCollider(cellMinX + 1.4, cellMaxX, cellBackZ + 0.5, cellBackZ + 1.6, baseY + 0.8);
+
+    // Officer Lockers along West wall + Lobby Waiting Bench
+    addBox(1.1, 2.4, 6.4, bx - bw * 0.5 + 1.25, baseY + 1.2, bz + 2.8, policeNavyMat);
+    addWallCollider(bx - bw * 0.5 + 0.6, bx - bw * 0.5 + 1.9, bz - 0.5, bz + 6.1, baseY + 2.4);
+    addBox(3.6, 0.5, 1.0, bx + 6.8, baseY + 0.25, bz + 4.6, woodCounterMat);
+    addWallCollider(bx + 4.9, bx + 8.7, bz + 4.0, bz + 5.2, baseY + 0.8);
+  } else if (id === 'hospital') {
+    const medRedMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xdc2626,
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+    });
+    const medTealMat = new THREE.MeshStandardMaterial({
+      color: 0x0d9488,
+      roughness: 0.48,
+      metalness: 0.08,
+    });
+    const medWhiteMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.38,
+      metalness: 0.06,
+    });
+    const monitorGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.2,
+      roughness: 0.2,
+    });
+    const healRingMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x16a34a,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+    });
+
+    const erCanvas = document.createElement('canvas');
+    erCanvas.width = 512;
+    erCanvas.height = 128;
+    const hCtx = erCanvas.getContext('2d');
+    if (hCtx) {
+      hCtx.fillStyle = '#f8fafc';
+      hCtx.fillRect(0, 0, 512, 128);
+      hCtx.strokeStyle = '#dc2626';
+      hCtx.lineWidth = 8;
+      hCtx.strokeRect(6, 6, 500, 116);
+      hCtx.fillStyle = '#dc2626';
+      hCtx.fillRect(28, 48, 56, 22);
+      hCtx.fillRect(45, 31, 22, 56);
+      hCtx.fillStyle = '#0f172a';
+      hCtx.font = 'bold 36px system-ui, sans-serif';
+      hCtx.textAlign = 'center';
+      hCtx.fillText('SAN PALMA HOSPITAL', 282, 58);
+      hCtx.fillStyle = '#0d9488';
+      hCtx.font = 'bold 26px system-ui, sans-serif';
+      hCtx.fillText('EMERGENCY · TRAUMA CENTER', 282, 98);
+    }
+    const erSignTex = new THREE.CanvasTexture(erCanvas);
+    erSignTex.colorSpace = THREE.SRGBColorSpace;
+    const erSignGeo = new THREE.PlaneGeometry(12.0, 3.0);
+    const erSignMat = new THREE.MeshStandardMaterial({
+      map: erSignTex,
+      emissive: 0xf1f5f9,
+      emissiveIntensity: 0.18,
+      roughness: 0.35,
+    });
+
+    // Rooftop Helipad ("H" circle)
+    const padCanvas = document.createElement('canvas');
+    padCanvas.width = 256;
+    padCanvas.height = 256;
+    const pCtx = padCanvas.getContext('2d');
+    if (pCtx) {
+      pCtx.fillStyle = '#334155';
+      pCtx.fillRect(0, 0, 256, 256);
+      pCtx.strokeStyle = '#facc15';
+      pCtx.lineWidth = 14;
+      pCtx.beginPath();
+      pCtx.arc(128, 128, 96, 0, Math.PI * 2);
+      pCtx.stroke();
+      pCtx.fillStyle = '#f8fafc';
+      pCtx.font = 'bold 124px system-ui, sans-serif';
+      pCtx.textAlign = 'center';
+      pCtx.textBaseline = 'middle';
+      pCtx.fillText('H', 128, 134);
+    }
+    const padTex = new THREE.CanvasTexture(padCanvas);
+    padTex.colorSpace = THREE.SRGBColorSpace;
+    const padGeo = new THREE.PlaneGeometry(12, 12);
+    padGeo.rotateX(-Math.PI / 2);
+    const padMat = new THREE.MeshStandardMaterial({ map: padTex, roughness: 0.72 });
+
+    disposables.push(
+      medRedMat,
+      medTealMat,
+      medWhiteMat,
+      monitorGlowMat,
+      healRingMat,
+      erSignTex,
+      erSignGeo,
+      erSignMat,
+      padTex,
+      padGeo,
+      padMat,
+    );
+
+    // Exterior ER Ambulance Port Canopy (facing -Z / doorSide S) + 3D Glowing Red Cross
+    const canopyZ = bz - bd * 0.5 - 2.4;
+    addBox(doorWidth + 4.0, 0.34, 4.4, bx, baseY + doorHeight + 0.16, canopyZ, medWhiteMat);
+    addBox(0.36, doorHeight, 0.36, bx - doorWidth * 0.5 - 1.5, baseY + doorHeight * 0.5, bz - bd * 0.5 - 4.3, medWhiteMat);
+    addBox(0.36, doorHeight, 0.36, bx + doorWidth * 0.5 + 1.5, baseY + doorHeight * 0.5, bz - bd * 0.5 - 4.3, medWhiteMat);
+    // 3D Glowing Red Cross on Ambulance Canopy Face
+    addBox(1.5, 0.42, 0.24, bx, baseY + doorHeight + 0.9, bz - bd * 0.5 - 4.55, medRedMat, false, false);
+    addBox(0.42, 1.5, 0.24, bx, baseY + doorHeight + 0.9, bz - bd * 0.5 - 4.55, medRedMat, false, false);
+    // Exterior Facade Sign Facing -Z Road
+    const erBanner = new THREE.Mesh(erSignGeo, erSignMat);
+    erBanner.rotation.y = Math.PI;
+    erBanner.position.set(bx, baseY + groundH + 2.2, bz - bd * 0.5 - 0.12);
+    group.add(erBanner);
+
+    // Rooftop Helipad positioned beside penthouse
+    const helipad = new THREE.Mesh(padGeo, padMat);
+    helipad.position.set(bx + 7.2, baseY + totalH + 0.04, bz);
+    group.add(helipad);
+
+    // Interior: ER Triage Reception Counter (West side)
+    const triX = bx - 6.8;
+    const triZ = bz - 2.2;
+    addBox(6.8, 1.04, 1.3, triX, baseY + 0.52, triZ, medWhiteMat);
+    addBox(7.0, 0.08, 1.42, triX, baseY + 1.07, triZ, medTealMat);
+    addBox(0.85, 0.52, 0.1, triX - 1.4, baseY + 1.38, triZ - 0.1, monitorGlowMat, false, false);
+    addWallCollider(triX - 3.5, triX + 3.5, triZ - 0.75, triZ + 0.75, baseY + 1.35);
+
+    // Interior: 3 ER Patient Bays along East side (Bed frame, Teal Blanket, Pillow, IV Stand, Heart Monitor)
+    for (let bi = 0; bi < 3; bi++) {
+      const bayZ = bz - 4.5 + bi * 5.2;
+      const bedX = bx + 7.8;
+      addBox(3.4, 0.48, 1.65, bedX, baseY + 0.24, bayZ, steelMat);
+      addBox(3.2, 0.22, 1.48, bedX, baseY + 0.58, bayZ, medWhiteMat);
+      addBox(2.2, 0.24, 1.5, bedX - 0.45, baseY + 0.6, bayZ, medTealMat);
+      addBox(0.55, 0.16, 0.95, bedX + 1.15, baseY + 0.74, bayZ, medWhiteMat);
+      // IV pole & glowing ECG monitor
+      addBox(0.08, 2.1, 0.08, bedX + 1.4, baseY + 1.05, bayZ - 1.05, steelMat);
+      addBox(0.5, 0.42, 0.14, bedX + 1.4, baseY + 1.55, bayZ + 1.05, monitorGlowMat, false, false);
+      // Privacy partition curtain between bays
+      if (bi < 2) {
+        addBox(3.8, 2.2, 0.08, bedX, baseY + 1.45, bayZ + 2.6, windowGlassMat, false, false);
+      }
+      addWallCollider(bedX - 1.85, bedX + 1.85, bayZ - 0.95, bayZ + 0.95, baseY + 1.2);
+    }
+
+    // Waiting Room Seats near Front-Right entrance
+    for (let wi = 0; wi < 3; wi++) {
+      addBox(0.75, 0.48, 0.75, bx + 4.8 + wi * 1.1, baseY + 0.24, bz - 8.4, medTealMat);
+    }
+    addWallCollider(bx + 4.3, bx + 7.5, bz - 8.9, bz - 7.9, baseY + 0.8);
+
+    // Floating Rotating 3D Medical Heal Cross + Glowing Floor Ring inside ER Lobby
+    const healX = bx - 5.4;
+    const healZ = bz + 3.4;
+    const hRingGeo = new THREE.RingGeometry(0.68, 0.88, 28);
+    hRingGeo.rotateX(-Math.PI / 2);
+    const hRingMesh = new THREE.Mesh(hRingGeo, healRingMat);
+    hRingMesh.position.set(healX, baseY + 0.06, healZ);
+    group.add(hRingMesh);
+    disposables.push(hRingGeo);
+
+    const healPivot = new THREE.Group();
+    healPivot.position.set(healX, baseY + 1.32, healZ);
+    group.add(healPivot);
+
+    const crossHGeo = new THREE.BoxGeometry(0.74, 0.24, 0.18);
+    const crossVGeo = new THREE.BoxGeometry(0.24, 0.74, 0.18);
+    disposables.push(crossHGeo, crossVGeo);
+    const crossH = new THREE.Mesh(crossHGeo, healRingMat);
+    const crossV = new THREE.Mesh(crossVGeo, healRingMat);
+    healPivot.add(crossH, crossV);
+
+    ctx.onHospitalPoint?.({ x: healX, y: baseY + 1.32, z: healZ }, healPivot);
   }
 
   const zone: InteriorZone = {

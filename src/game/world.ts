@@ -40,14 +40,14 @@ export function buildSanPalmaWorld(
   const WATER_LEVEL = -0.35;
   const BEACH_TOP_X = -75;
   const WORLD_MIN_X = -250;
-  const WORLD_MAX_X = 485;
-  const WORLD_MIN_Z = -290;
-  const WORLD_MAX_Z = 295;
-  const WORLD_MIN = -280;
-  const WORLD_MAX = 485;
+  const WORLD_MAX_X = 500;
+  const WORLD_MIN_Z = -355;
+  const WORLD_MAX_Z = 355;
+  const WORLD_MIN = -355;
+  const WORLD_MAX = 500;
 
-  const roadCoordsX = [-60, 0, 60, 120, 180, 240, 300];
-  const roadCoordsZ = [-240, -180, -120, -60, 0, 60, 120, 180, 240];
+  const roadCoordsX = [-60, 0, 60, 120, 180, 240, 300, 360];
+  const roadCoordsZ = [-300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300];
 
   const AIRPORT_BOUNDS = {
     minX: 204,
@@ -61,6 +61,8 @@ export function buildSanPalmaWorld(
   const gymStations: GymStation[] = [];
   let savePoint: { x: number; y: number; z: number } | null = null;
   let saveIconPivot: THREE.Group | null = null;
+  let hospitalPoint: { x: number; y: number; z: number } | null = null;
+  let hospitalIconPivot: THREE.Group | null = null;
   let lemonadeStand: LemonadeStandInfo | null = null;
   const ramps: RampCollider[] = [
     // 1. Harbor Pier Stunt Ramp launching west into the bay
@@ -153,9 +155,9 @@ export function buildSanPalmaWorld(
     // Sidewalk curb height inside expanded city blocks (outside 14m wide roads & dirt lot)
     if (
       x > -53 &&
-      x < 307 &&
-      z > -247 &&
-      z < 247 &&
+      x < 367 &&
+      z > -307 &&
+      z < 307 &&
       !(x > 187 && z > 67) &&
       !(x >= 127 && x <= 173 && z >= 127 && z <= 173)
     ) {
@@ -228,8 +230,8 @@ export function buildSanPalmaWorld(
   const dirtZones: [number, number, number, number][] = [
     [150, 150, 46, 46], // Eastside Dirt & Gravel Yard
     [196, 169, 18, 202], // Airport Perimeter Dirt Shoulder
-    [350, 0, 72, 112], // Eastside Off-Road Dirt Track / Lot
-    [1, -262.5, 108, 25], // North Coastal Dirt Trail
+    [412, -10, 76, 124], // Eastside Off-Road Dirt Track / Lot
+    [1, -322.5, 108, 25], // North Coastal Dirt Trail
   ];
   disposables.push(dirtMat);
   for (const [dx, dz, dw, dd] of dirtZones) {
@@ -354,11 +356,11 @@ export function buildSanPalmaWorld(
   });
   disposables.push(roadMat);
 
-  // North-South Avenues (x = 240, 300 stop at z = 67 Terminal Boulevard)
+  // North-South Avenues (x = 240, 300, 360 stop at z = 67 Terminal Boulevard)
   for (const rx of roadCoordsX) {
     const isEastTerminalAve = rx > 180;
-    const len = isEastTerminalAve ? 314 : 494; // [-247..67] or [-247..247]
-    const centerZ = isEastTerminalAve ? -90 : 0;
+    const len = isEastTerminalAve ? 374 : 614; // [-307..67] or [-307..307]
+    const centerZ = isEastTerminalAve ? -120 : 0;
     const geo = new THREE.PlaneGeometry(14, len);
     scalePlaneUvY(geo, Math.round(len / 15));
     geo.rotateX(-Math.PI / 2);
@@ -372,8 +374,8 @@ export function buildSanPalmaWorld(
   // East-West Cross Streets (z >= 120 stop at x = 187 West Airport Perimeter Ave)
   for (const rz of roadCoordsZ) {
     const isSouthOfAirportTop = rz > 60;
-    const len = isSouthOfAirportTop ? 254 : 374; // [-67..187] or [-67..307]
-    const centerX = isSouthOfAirportTop ? 60 : 120;
+    const len = isSouthOfAirportTop ? 254 : 434; // [-67..187] or [-67..367]
+    const centerX = isSouthOfAirportTop ? 60 : 150;
     const geo = new THREE.PlaneGeometry(14, len);
     scalePlaneUvY(geo, Math.round(len / 15));
     geo.rotateX(-Math.PI / 2);
@@ -449,7 +451,25 @@ export function buildSanPalmaWorld(
     roughness: 0.55,
     metalness: 0.45,
   });
-  disposables.push(glassMat, airportStuccoMat, industrialFacadeMat);
+  const policeFacadeMat = new THREE.MeshStandardMaterial({
+    map: textures.facadeStucco,
+    color: 0x334155,
+    roughness: 0.62,
+    metalness: 0.14,
+  });
+  const hospitalFacadeMat = new THREE.MeshStandardMaterial({
+    map: textures.facadeStucco,
+    color: 0xf1f5f9,
+    roughness: 0.45,
+    metalness: 0.06,
+  });
+  disposables.push(
+    glassMat,
+    airportStuccoMat,
+    industrialFacadeMat,
+    policeFacadeMat,
+    hospitalFacadeMat,
+  );
 
   const palmPositions: [number, number][] = [];
   const lampPositions: [number, number][] = [];
@@ -558,14 +578,21 @@ export function buildSanPalmaWorld(
         continue;
       }
 
-      // Generate 1-2 architectural buildings per city block
+      // Generate 1-2 architectural buildings per city block (dedicated single civic block for Police HQ & Hospital)
+      const isPoliceBlock = cx === 30 && cz === -270;
+      const isHospitalBlock = cx === 30 && cz === 270;
       const isOceanfront = cx < 0;
-      const isUptown = cz <= -130 && cx >= 0 && cx <= 220;
+      const isUptown = cz <= -130 && cx >= 0 && cx <= 260;
       const isDowntown = cx >= 0 && cx <= 90 && Math.abs(cz) <= 90;
-      const isAirportHotels = cx >= 200;
+      const isAirportHotels = cx >= 200 && cx < 300;
       const isIndustrial = cx > 120 && cx < 200;
 
-      const buildCount = isDowntown || isUptown ? 2 : 1;
+      const buildCount =
+        isPoliceBlock || isHospitalBlock
+          ? 1
+          : isDowntown || isUptown
+            ? 2
+            : 1;
       for (let bi = 0; bi < buildCount; bi++) {
         const bw =
           buildCount === 2
@@ -629,8 +656,19 @@ export function buildSanPalmaWorld(
         const isBank = cx === 30 && cz === -30 && bi === 0;
         const isShowroom = cx === -30 && cz === 90 && bi === 0;
         const isMart = cx === 30 && cz === 90 && bi === 0;
+        const isPoliceStation = isPoliceBlock && bi === 0;
+        const isHospital = isHospitalBlock && bi === 0;
 
-        if (isCafe || isGym || isSafehouse || isBank || isShowroom || isMart) {
+        if (
+          isCafe ||
+          isGym ||
+          isSafehouse ||
+          isBank ||
+          isShowroom ||
+          isMart ||
+          isPoliceStation ||
+          isHospital
+        ) {
           const interiorSpec = isCafe
             ? {
                 id: 'cafe' as const,
@@ -691,17 +729,41 @@ export function buildSanPalmaWorld(
                         doorWidth: 5.4,
                         doorHeight: 3.8,
                       }
-                    : {
-                        id: 'mart' as const,
-                        name: 'Palma 24/7 Mart',
-                        bw: 17,
-                        bd: 24,
-                        groundH: 4.4,
-                        totalH: 14,
-                        doorSide: 'S' as const,
-                        doorWidth: 3.8,
-                        doorHeight: 3.4,
-                      };
+                    : isPoliceStation
+                      ? {
+                          id: 'police' as const,
+                          name: 'San Palma Police Dept. HQ',
+                          bw: 28,
+                          bd: 24,
+                          groundH: 5.2,
+                          totalH: 14,
+                          doorSide: 'N' as const,
+                          doorWidth: 4.8,
+                          doorHeight: 3.6,
+                        }
+                      : isHospital
+                        ? {
+                            id: 'hospital' as const,
+                            name: 'San Palma General Hospital',
+                            bw: 30,
+                            bd: 24,
+                            groundH: 5.2,
+                            totalH: 22,
+                            doorSide: 'S' as const,
+                            doorWidth: 5.0,
+                            doorHeight: 3.8,
+                          }
+                        : {
+                            id: 'mart' as const,
+                            name: 'Palma 24/7 Mart',
+                            bw: 17,
+                            bd: 24,
+                            groundH: 4.4,
+                            totalH: 14,
+                            doorSide: 'S' as const,
+                            doorWidth: 3.8,
+                            doorHeight: 3.4,
+                          };
 
           buildEnterableBuilding(
             {
@@ -720,13 +782,25 @@ export function buildSanPalmaWorld(
                 savePoint = pt;
                 saveIconPivot = pivot;
               },
+              onHospitalPoint: (pt, pivot) => {
+                hospitalPoint = pt;
+                hospitalIconPivot = pivot;
+              },
             },
             {
               ...interiorSpec,
               bx,
               bz,
-              outerWallMat: facadeMat,
-              upperTowerMat: facadeMat,
+              outerWallMat: isPoliceStation
+                ? policeFacadeMat
+                : isHospital
+                  ? hospitalFacadeMat
+                  : facadeMat,
+              upperTowerMat: isPoliceStation
+                ? policeFacadeMat
+                : isHospital
+                  ? glassMat
+                  : facadeMat,
               isSoftwareGl,
             },
           );
@@ -976,7 +1050,7 @@ export function buildSanPalmaWorld(
   }
 
   // Coastal Ocean Boulevard Palm Trees (extended north & south)
-  for (let pz = -245; pz <= 245; pz += 26) {
+  for (let pz = -305; pz <= 305; pz += 26) {
     if (Math.abs(pz - 39) > 10) {
       palmPositions.push([-71, pz]);
     }
@@ -1476,7 +1550,10 @@ export function buildSanPalmaWorld(
     }
     if (x < BEACH_TOP_X - 6) return 'San Palma Bay';
     if (x < -30) return 'Ocean Beach & Pier';
+    if (z < -247 && x >= 0) return 'North Bay Civic Heights';
     if (z < -125 && x >= 0) return 'Uptown Skyline';
+    if (z > 247 && x >= -30) return 'South Bay Medical District';
+    if (x > 307 && z <= 67) return 'Eastside Boulevard';
     if (x >= 0 && x <= 115 && Math.abs(z) <= 100) return 'Downtown Financial';
     if (x > 180) return 'Eastside Airport District';
     if (x > 115) return 'Eastside Industrial';
@@ -1532,14 +1609,14 @@ export function buildSanPalmaWorld(
     if (
       (x >= 127 && x <= 173 && z >= 127 && z <= 173) ||
       (x >= 187 && x < 204 && z >= 68 && z <= 270) ||
-      (x >= 314 && x <= 386 && z >= -56 && z <= 56) ||
-      (x >= -53 && x <= 55 && z >= -275 && z <= -250)
+      (x >= 374 && x <= 450 && z >= -72 && z <= 52) ||
+      (x >= -53 && x <= 55 && z >= -335 && z <= -310)
     ) {
       return 'dirt';
     }
 
     // Beach sand
-    if (x < -67 || (x < -53 && (z < -247 || z > 247))) {
+    if (x < -67 || (x < -53 && (z < -307 || z > 307))) {
       return 'sand';
     }
 
@@ -1555,7 +1632,7 @@ export function buildSanPalmaWorld(
     }
 
     // Road grid (14m wide)
-    if (x >= -67 && x <= 307 && z >= -247 && z <= 247) {
+    if (x >= -67 && x <= 367 && z >= -307 && z <= 307) {
       for (let i = 0; i < roadCoordsX.length; i++) {
         const rx = roadCoordsX[i];
         if (rx > 180 && z > 67) continue;
@@ -1566,7 +1643,7 @@ export function buildSanPalmaWorld(
         if (rz > 60 && x > 187) continue;
         if (Math.abs(z - rz) <= 7.0) return 'asphalt';
       }
-      if (x > -53 && x < 307 && !(x > 187 && z > 67)) {
+      if (x > -53 && x < 367 && !(x > 187 && z > 67)) {
         return 'concrete';
       }
     }
@@ -1596,6 +1673,7 @@ export function buildSanPalmaWorld(
       interiors,
       gymStations,
       savePoint,
+      hospitalPoint,
       lemonadeStand,
       roadCoordsX,
       roadCoordsZ,
@@ -1618,6 +1696,10 @@ export function buildSanPalmaWorld(
       if (saveIconPivot && savePoint) {
         saveIconPivot.rotation.y = elapsed * 1.85;
         saveIconPivot.position.y = savePoint.y + Math.sin(elapsed * 2.8) * 0.14;
+      }
+      if (hospitalIconPivot && hospitalPoint) {
+        hospitalIconPivot.rotation.y = -elapsed * 1.7;
+        hospitalIconPivot.position.y = hospitalPoint.y + Math.sin(elapsed * 2.6 + 1.0) * 0.14;
       }
     },
     updateAtmosphere: (

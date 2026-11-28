@@ -73,6 +73,7 @@ interface GameHUDProps {
   onSkipMissionCutscene: () => void;
   onSaveGame: () => void;
   onBuyLemonade: () => void;
+  onHospitalHeal: () => void;
 }
 
 const LOCOMOTION_LABELS: Record<LocomotionState, string> = {
@@ -90,6 +91,7 @@ const LOCOMOTION_LABELS: Record<LocomotionState, string> = {
   fly: 'Piloting',
   ragdoll: 'Ragdoll',
   getUp: 'Recovering',
+  lying: 'Resting',
 };
 
 function WeatherIcon({ weather }: { weather: WeatherType }) {
@@ -140,6 +142,7 @@ export function GameHUD({
   onSkipMissionCutscene,
   onSaveGame,
   onBuyLemonade,
+  onHospitalHeal,
 }: GameHUDProps) {
   const [controlsOpen, setControlsOpen] = useState(true);
   const activeWeapon =
@@ -152,12 +155,15 @@ export function GameHUD({
     Math.min(100, (hud.health / Math.max(1, hud.maxHealth)) * 100),
   );
 
-  if (hud.introActive || hud.missionCutsceneActive) {
+  if (hud.introActive || hud.missionCutsceneActive || hud.deathCutsceneActive) {
     const isIntro = hud.introActive;
-    const canSkip = isIntro ? hud.introCanSkip : hud.missionCanSkip;
+    const isDeath = hud.deathCutsceneActive;
+    const canSkip = isIntro ? hud.introCanSkip : isDeath ? true : hud.missionCanSkip;
     const cutsceneSubtitle = isIntro
       ? 'Ocean Ave Ambush'
-      : hud.missionTitle ?? 'Eastside Reunion';
+      : isDeath
+        ? hud.deathCutsceneStageLabel ?? 'Emergency Dispatch'
+        : hud.missionTitle ?? 'Eastside Reunion';
 
     return (
       <>
@@ -168,19 +174,37 @@ export function GameHUD({
         >
           <div className="flex items-center gap-2.5">
             <span className="font-display text-xs sm:text-sm font-bold tracking-widest uppercase text-white">
-              San Palma Bay
+              {isDeath ? 'San Palma EMS' : 'San Palma Bay'}
             </span>
-            <span className="text-[11px] font-medium tracking-wider uppercase text-amber-300/90">
+            <span
+              className={`text-[11px] font-medium tracking-wider uppercase ${
+                isDeath ? 'text-rose-400' : 'text-amber-300/90'
+              }`}
+            >
               {cutsceneSubtitle}
             </span>
           </div>
         </div>
 
+        {/* Brief Non-Blocking WASTED Badge During Initial Impact */}
+        {isDeath && hud.deathCutsceneStageLabel === 'Emergency Dispatched' && (
+          <div className="pointer-events-none fixed inset-x-0 top-20 sm:top-24 z-20 flex justify-center">
+            <div
+              className="rounded-xl border border-red-500/60 px-5 py-2 shadow-2xl"
+              style={{ backgroundColor: 'rgba(15, 6, 10, 0.84)' }}
+            >
+              <span className="font-display text-2xl sm:text-3xl font-extrabold tracking-widest text-red-500">
+                WASTED
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Top-Right Skip Button */}
         {canSkip && (
           <button
             type="button"
-            onClick={isIntro ? onSkipIntro : onSkipMissionCutscene}
+            onClick={isIntro ? onSkipIntro : isDeath ? onRespawn : onSkipMissionCutscene}
             aria-label="Skip cutscene"
             className="pointer-events-auto fixed top-3 right-3 sm:top-4 sm:right-5 z-30 flex items-center gap-1.5 rounded-lg border border-white/25 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white shadow-lg transition-colors hover:border-amber-400/75 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-amber-400"
             style={{ backgroundColor: 'rgba(15, 23, 42, 0.92)' }}
@@ -933,11 +957,47 @@ export function GameHUD({
                 >
                   {hud.actionPrompt}
                 </button>
-              ) : hud.nearLemonadeStand ? (
+              ) : hud.nearHospitalAid ? (
                 <button
                   type="button"
-                  onClick={onBuyLemonade}
-                  className="pointer-events-auto rounded-lg border border-yellow-400/80 px-4 py-2 text-sm font-semibold text-yellow-200 shadow-lg transition-colors hover:bg-yellow-500/25 focus-visible:outline-2 focus-visible:outline-yellow-400"
+                  onClick={onHospitalHeal}
+                  className="pointer-events-auto rounded-lg border border-emerald-400/80 px-4 py-2 text-sm font-semibold text-emerald-200 shadow-lg transition-colors hover:bg-emerald-500/25 focus-visible:outline-2 focus-visible:outline-emerald-400"
+                  style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                >
+                  {hud.actionPrompt}
+                </button>
+              ) : hud.nearLemonadeStand ? (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onBuyLemonade}
+                    className="pointer-events-auto rounded-lg border border-yellow-400/80 px-4 py-2 text-sm font-semibold text-yellow-200 shadow-lg transition-colors hover:bg-yellow-500/25 focus-visible:outline-2 focus-visible:outline-yellow-400"
+                    style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                  >
+                    {hud.actionPrompt}
+                  </button>
+                  {hud.canInteractKirsMission && (
+                    <button
+                      type="button"
+                      onClick={onTalkNpc}
+                      className="pointer-events-auto rounded-lg border border-amber-400/85 px-4 py-2 text-sm font-semibold text-amber-200 shadow-lg transition-colors hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-amber-400"
+                      style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                    >
+                      {hud.kirsMissionStatus === 'active'
+                        ? hud.kirsLemonadesSold > 0
+                          ? `[T] Collect $100 from Kirsney (${hud.kirsLemonadesSold} sold)`
+                          : '[T] Kirsney: Sell Lemonades on Scooter'
+                        : hud.kirsMissionStatus === 'completed'
+                          ? '[T] Replay Scooter Delivery ($100)'
+                          : '[T] Help Kirsney · Scooter Job ($100)'}
+                    </button>
+                  )}
+                </div>
+              ) : hud.inVehicle && hud.canInteractKirsMission ? (
+                <button
+                  type="button"
+                  onClick={onTalkNpc}
+                  className="pointer-events-auto rounded-lg border border-amber-400/85 px-4 py-2 text-sm font-semibold text-amber-200 shadow-lg transition-colors hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-amber-400"
                   style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                 >
                   {hud.actionPrompt}
@@ -1246,11 +1306,45 @@ export function GameHUD({
                   >
                     {hud.actionPrompt}
                   </button>
-                ) : hud.nearLemonadeStand ? (
+                ) : hud.nearHospitalAid ? (
                   <button
                     type="button"
-                    onClick={onBuyLemonade}
-                    className="pointer-events-auto rounded-lg border border-yellow-400/80 px-3.5 py-1.5 text-xs font-semibold text-yellow-200 shadow-lg whitespace-nowrap"
+                    onClick={onHospitalHeal}
+                    className="pointer-events-auto rounded-lg border border-emerald-400/80 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg whitespace-nowrap"
+                    style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                  >
+                    {hud.actionPrompt}
+                  </button>
+                ) : hud.nearLemonadeStand ? (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onBuyLemonade}
+                      className="pointer-events-auto rounded-lg border border-yellow-400/80 px-3.5 py-1.5 text-xs font-semibold text-yellow-200 shadow-lg whitespace-nowrap"
+                      style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                    >
+                      {hud.actionPrompt}
+                    </button>
+                    {hud.canInteractKirsMission && (
+                      <button
+                        type="button"
+                        onClick={onTalkNpc}
+                        className="pointer-events-auto rounded-lg border border-amber-400/85 px-3.5 py-1.5 text-xs font-semibold text-amber-200 shadow-lg whitespace-nowrap"
+                        style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                      >
+                        {hud.kirsMissionStatus === 'active'
+                          ? hud.kirsLemonadesSold > 0
+                            ? `Collect $100 (${hud.kirsLemonadesSold} sold)`
+                            : 'Scooter Job'
+                          : 'Scooter Job ($100)'}
+                      </button>
+                    )}
+                  </div>
+                ) : hud.inVehicle && hud.canInteractKirsMission ? (
+                  <button
+                    type="button"
+                    onClick={onTalkNpc}
+                    className="pointer-events-auto rounded-lg border border-amber-400/85 px-3.5 py-1.5 text-xs font-semibold text-amber-200 shadow-lg whitespace-nowrap"
                     style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                   >
                     {hud.actionPrompt}
@@ -1285,6 +1379,10 @@ export function GameHUD({
               nearGymStation={hud.nearGymStation}
               nearSavePoint={hud.nearSavePoint}
               nearLemonadeStand={hud.nearLemonadeStand}
+              nearHospitalAid={hud.nearHospitalAid}
+              canInteractKirsMission={hud.canInteractKirsMission}
+              kirsMissionStatus={hud.kirsMissionStatus}
+              kirsLemonadesSold={hud.kirsLemonadesSold}
               onJoystickChange={onJoystickChange}
               onSprintChange={onSprintChange}
               onFireChange={onFireChange}
@@ -1298,6 +1396,7 @@ export function GameHUD({
               onExercise={onExercise}
               onSaveGame={onSaveGame}
               onBuyLemonade={onBuyLemonade}
+              onHospitalHeal={onHospitalHeal}
               onRagdollDive={onRagdollDive}
               onDriveInputChange={onDriveInputChange}
               onFlightPitchChange={onFlightPitchChange}
