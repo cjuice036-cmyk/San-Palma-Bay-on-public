@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ProceduralTexturePack } from './textures';
-import { BuildingCollider, GymStation, InteriorZone } from './types';
+import { BuildingCollider, ElevatorPortal, GymStation, InteriorZone, RooftopDeck } from './types';
 
 const SHARED_UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 
@@ -48,6 +48,8 @@ export interface InteriorBuildContext {
   group: THREE.Group;
   buildings: BuildingCollider[];
   interiors: InteriorZone[];
+  rooftopDecks?: RooftopDeck[];
+  elevatorPortals?: ElevatorPortal[];
   gymStations: GymStation[];
   disposables: { dispose: () => void }[];
   textures: ProceduralTexturePack;
@@ -61,7 +63,16 @@ export interface InteriorBuildContext {
 }
 
 export interface EnterableSpec {
-  id: 'cafe' | 'bank' | 'showroom' | 'mart' | 'gym' | 'safehouse' | 'police' | 'hospital';
+  id:
+    | 'cafe'
+    | 'bank'
+    | 'showroom'
+    | 'mart'
+    | 'gym'
+    | 'safehouse'
+    | 'police'
+    | 'hospital'
+    | 'financial_tower';
   name: string;
   bx: number;
   bz: number;
@@ -133,8 +144,10 @@ export function buildEnterableBuilding(
     minZ: number,
     maxZ: number,
     height = baseY + totalH,
+    allowBullets = false,
+    minY = 0,
   ) => {
-    buildings.push({ minX, maxX, minZ, maxZ, height });
+    buildings.push({ minX, maxX, minZ, maxZ, height, minY, allowBullets });
   };
 
   // Shared interior materials (varied roughness/metalness)
@@ -215,12 +228,14 @@ export function buildEnterableBuilding(
     if (ctx.shadowMeshes) ctx.shadowMeshes.push(upperMesh);
     group.add(upperMesh);
 
-    const pent = new THREE.Mesh(SHARED_UNIT_BOX, roofMat);
-    pent.scale.set(bw * 0.42, 1.6, bd * 0.42);
-    pent.position.set(bx, baseY + totalH + 0.8, bz);
-    pent.castShadow = allowShadows;
-    if (ctx.shadowMeshes) ctx.shadowMeshes.push(pent);
-    group.add(pent);
+    if (id !== 'financial_tower') {
+      const pent = new THREE.Mesh(SHARED_UNIT_BOX, roofMat);
+      pent.scale.set(bw * 0.42, 1.6, bd * 0.42);
+      pent.position.set(bx, baseY + totalH + 0.8, bz);
+      pent.castShadow = allowShadows;
+      if (ctx.shadowMeshes) ctx.shadowMeshes.push(pent);
+      group.add(pent);
+    }
   } else {
     const terracottaMat = new THREE.MeshStandardMaterial({
       color: 0x9a3412,
@@ -306,7 +321,14 @@ export function buildEnterableBuilding(
       addBox(wallT, sillH, wingD, frontX, baseY + sillH * 0.5, wz, outerWallMat);
       addBox(0.1, winH, wingD - 0.8, frontX, baseY + sillH + winH * 0.5, wz, windowGlassMat, false, false);
       addBox(wallT, topH, wingD, frontX, baseY + doorHeight + topH * 0.5, wz, outerWallMat);
-      addWallCollider(frontX - wallT * 0.5, frontX + wallT * 0.5, wz - wingD * 0.5, wz + wingD * 0.5);
+      addWallCollider(
+        frontX - wallT * 0.5,
+        frontX + wallT * 0.5,
+        wz - wingD * 0.5,
+        wz + wingD * 0.5,
+        baseY + totalH,
+        id === 'financial_tower',
+      );
     }
     addBox(wallT + 0.08, groundH, 0.6, frontX, baseY + groundH * 0.5, bz + bd * 0.5 - 0.3, trimDarkMat);
     addBox(wallT + 0.08, groundH, 0.6, frontX, baseY + groundH * 0.5, bz - bd * 0.5 + 0.3, trimDarkMat);
@@ -327,11 +349,13 @@ export function buildEnterableBuilding(
             ? 0x3b82f6
             : id === 'hospital'
               ? 0xef4444
-              : id === 'showroom'
+              : id === 'financial_tower'
                 ? 0x38bdf8
-                : id === 'gym'
-                  ? 0xf97316
-                  : 0x4ade80;
+                : id === 'showroom'
+                  ? 0x38bdf8
+                  : id === 'gym'
+                    ? 0xf97316
+                    : 0x4ade80;
   const signMat = new THREE.MeshStandardMaterial({
     color: signColor,
     emissive: signColor,
@@ -1134,6 +1158,201 @@ export function buildEnterableBuilding(
     healPivot.add(crossH, crossV);
 
     ctx.onHospitalPoint?.({ x: healX, y: baseY + 1.32, z: healZ }, healPivot);
+  } else if (id === 'financial_tower') {
+    // Apex Financial Tower (Downtown Financial) — spacious lobby with tactical cover + rooftop helipad deck
+    const marbleMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.25,
+      metalness: 0.14,
+    });
+    const darkGraniteMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.34,
+      metalness: 0.22,
+    });
+    const liftCyanMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+    });
+
+    // Rooftop Access Sign CanvasTexture
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 128;
+    const sCtx = signCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.fillStyle = '#0f172a';
+      sCtx.fillRect(0, 0, 512, 128);
+      sCtx.strokeStyle = '#38bdf8';
+      sCtx.lineWidth = 6;
+      sCtx.strokeRect(5, 5, 502, 118);
+      sCtx.fillStyle = '#38bdf8';
+      sCtx.font = 'bold 34px system-ui, sans-serif';
+      sCtx.textAlign = 'center';
+      sCtx.fillText('APEX FINANCIAL TOWER', 256, 54);
+      sCtx.fillStyle = '#fde047';
+      sCtx.font = 'bold 28px system-ui, sans-serif';
+      sCtx.fillText('ROOFTOP STAIRS & HELIPAD ↑', 256, 98);
+    }
+    const towerSignTex = new THREE.CanvasTexture(signCanvas);
+    towerSignTex.colorSpace = THREE.SRGBColorSpace;
+    const towerSignGeo = new THREE.PlaneGeometry(7.2, 1.8);
+    const towerSignMat = new THREE.MeshStandardMaterial({
+      map: towerSignTex,
+      emissive: 0xffffff,
+      emissiveMap: towerSignTex,
+      emissiveIntensity: 0.35,
+      roughness: 0.3,
+    });
+
+    // Rooftop Helipad ("H")
+    const padCanvas = document.createElement('canvas');
+    padCanvas.width = 256;
+    padCanvas.height = 256;
+    const pCtx = padCanvas.getContext('2d');
+    if (pCtx) {
+      pCtx.fillStyle = '#334155';
+      pCtx.fillRect(0, 0, 256, 256);
+      pCtx.strokeStyle = '#facc15';
+      pCtx.lineWidth = 14;
+      pCtx.beginPath();
+      pCtx.arc(128, 128, 98, 0, Math.PI * 2);
+      pCtx.stroke();
+      pCtx.fillStyle = '#f8fafc';
+      pCtx.font = 'bold 124px system-ui, sans-serif';
+      pCtx.textAlign = 'center';
+      pCtx.textBaseline = 'middle';
+      pCtx.fillText('H', 128, 134);
+    }
+    const padTex = new THREE.CanvasTexture(padCanvas);
+    padTex.colorSpace = THREE.SRGBColorSpace;
+    const padGeo = new THREE.PlaneGeometry(13.2, 13.2);
+    padGeo.rotateX(-Math.PI / 2);
+    const padMat = new THREE.MeshStandardMaterial({ map: padTex, roughness: 0.72 });
+
+    const liftRingGeo = new THREE.RingGeometry(0.95, 1.25, 28);
+    liftRingGeo.rotateX(-Math.PI / 2);
+    disposables.push(
+      marbleMat,
+      darkGraniteMat,
+      liftCyanMat,
+      towerSignTex,
+      towerSignGeo,
+      towerSignMat,
+      padTex,
+      padGeo,
+      padMat,
+      liftRingGeo,
+    );
+
+    // Exterior West Facade Banner over entrance
+    const extSign = new THREE.Mesh(towerSignGeo, towerSignMat);
+    extSign.rotation.y = -Math.PI * 0.5;
+    extSign.position.set(bx - bw * 0.5 - 0.14, baseY + groundH + 1.8, bz);
+    group.add(extSign);
+
+    // Interior Cover: Security Desk facing West plaza + 4 Outer Marble Columns
+    const secX = bx - 0.2;
+    addBox(1.3, 1.12, 4.8, secX, baseY + 0.56, bz, darkGraniteMat);
+    addBox(1.45, 0.08, 5.0, secX, baseY + 1.16, bz, steelMat);
+    addWallCollider(secX - 0.78, secX + 0.78, bz - 2.5, bz + 2.5, baseY + 1.45);
+
+    for (const px of [bx - 2.0, bx + 3.6]) {
+      for (const pz of [bz - 8.6, bz + 8.6]) {
+        addBox(1.1, groundH - 0.2, 1.1, px, baseY + (groundH - 0.2) * 0.5, pz, marbleMat);
+        addWallCollider(px - 0.6, px + 0.6, pz - 0.6, pz + 0.6, baseY + groundH);
+      }
+    }
+
+    // Back-East Elevator / Rooftop Stairwell Alcove inside Lobby
+    const liftX = bx + bw * 0.5 - 2.3;
+    addBox(0.3, 3.3, 4.4, bx + bw * 0.5 - 0.72, baseY + 1.65, bz, darkGraniteMat);
+    addBox(0.18, 2.9, 3.2, bx + bw * 0.5 - 0.62, baseY + 1.45, bz, liftCyanMat, false, false);
+    const innerSign = new THREE.Mesh(towerSignGeo, towerSignMat);
+    innerSign.scale.set(0.55, 0.55, 1);
+    innerSign.rotation.y = -Math.PI * 0.5;
+    innerSign.position.set(bx + bw * 0.5 - 0.75, baseY + 3.85, bz);
+    group.add(innerSign);
+
+    const lobbyLiftRing = new THREE.Mesh(liftRingGeo, liftCyanMat);
+    lobbyLiftRing.position.set(liftX, baseY + 0.06, bz);
+    group.add(lobbyLiftRing);
+
+    // Rooftop Deck (y = baseY + totalH) — West Rooftop Vestibule + Open Helipad + Safety Parapets
+    const roofY = baseY + totalH;
+    const heliX = bx + 2.2;
+    const helipad = new THREE.Mesh(padGeo, padMat);
+    helipad.position.set(heliX, roofY + 0.04, bz);
+    group.add(helipad);
+
+    // West-side Rooftop Stairwell Vestibule (enclosed on N, S, W; open East doorway facing Helipad!)
+    const vestW = 5.0;
+    const vestD = 7.4;
+    const vestCx = bx - bw * 0.5 + vestW * 0.5 + 0.75;
+    const vestH = 4.2;
+    addBox(vestW, 0.25, vestD, vestCx, roofY + vestH, bz, roofMat); // vestibule roof
+    addBox(0.45, vestH, vestD, vestCx - vestW * 0.5 + 0.22, roofY + vestH * 0.5, bz, outerWallMat);
+    addBox(vestW, vestH, 0.45, vestCx, roofY + vestH * 0.5, bz - vestD * 0.5 + 0.22, outerWallMat);
+    addBox(vestW, vestH, 0.45, vestCx, roofY + vestH * 0.5, bz + vestD * 0.5 - 0.22, outerWallMat);
+    addWallCollider(vestCx - vestW * 0.5, vestCx - vestW * 0.5 + 0.5, bz - vestD * 0.5, bz + vestD * 0.5, roofY + vestH, false, roofY);
+    addWallCollider(vestCx - vestW * 0.5, vestCx + vestW * 0.5, bz - vestD * 0.5, bz - vestD * 0.5 + 0.5, roofY + vestH, false, roofY);
+    addWallCollider(vestCx - vestW * 0.5, vestCx + vestW * 0.5, bz + vestD * 0.5 - 0.5, bz + vestD * 0.5, roofY + vestH, false, roofY);
+
+    // Return elevator beacon inside rooftop vestibule (for descending back to lobby anytime)
+    const roofLiftRing = new THREE.Mesh(liftRingGeo, liftCyanMat);
+    roofLiftRing.position.set(vestCx - 1.05, roofY + 0.05, bz);
+    group.add(roofLiftRing);
+
+    // Low Perimeter Safety Parapet Walls around Rooftop Rim
+    const parH = 1.08;
+    const parT = 0.5;
+    addBox(bw, parH, parT, bx, roofY + parH * 0.5, bz - bd * 0.5 + parT * 0.5, darkGraniteMat);
+    addBox(bw, parH, parT, bx, roofY + parH * 0.5, bz + bd * 0.5 - parT * 0.5, darkGraniteMat);
+    addBox(parT, parH, bd, bx - bw * 0.5 + parT * 0.5, roofY + parH * 0.5, bz, darkGraniteMat);
+    addBox(parT, parH, bd, bx + bw * 0.5 - parT * 0.5, roofY + parH * 0.5, bz, darkGraniteMat);
+    addWallCollider(bx - bw * 0.5, bx + bw * 0.5, bz - bd * 0.5, bz - bd * 0.5 + parT, roofY + parH, false, roofY);
+    addWallCollider(bx - bw * 0.5, bx + bw * 0.5, bz + bd * 0.5 - parT, bz + bd * 0.5, roofY + parH, false, roofY);
+    addWallCollider(bx - bw * 0.5, bx - bw * 0.5 + parT, bz - bd * 0.5, bz + bd * 0.5, roofY + parH, false, roofY);
+    addWallCollider(bx + bw * 0.5 - parT, bx + bw * 0.5, bz - bd * 0.5, bz + bd * 0.5, roofY + parH, false, roofY);
+
+    ctx.rooftopDecks?.push({
+      id: 'financial_tower_roof',
+      name: 'Apex Financial Rooftop',
+      minX: bx - bw * 0.5 + 0.45,
+      maxX: bx + bw * 0.5 - 0.45,
+      minZ: bz - bd * 0.5 + 0.45,
+      maxZ: bz + bd * 0.5 - 0.45,
+      y: roofY,
+      helipadX: heliX,
+      helipadZ: bz,
+    });
+
+    ctx.elevatorPortals?.push(
+      {
+        id: 'fin_up',
+        label: 'Take Stairs / Lift to Rooftop',
+        fromX: liftX,
+        fromY: baseY,
+        fromZ: bz,
+        toX: vestCx + 1.65,
+        toY: roofY,
+        toZ: bz,
+        toYaw: Math.PI * 0.5, // Facing East out onto the open Helipad!
+      },
+      {
+        id: 'fin_down',
+        label: 'Take Lift to Ground Lobby',
+        fromX: vestCx - 1.05,
+        fromY: roofY,
+        fromZ: bz,
+        toX: liftX - 2.6,
+        toY: baseY,
+        toZ: bz,
+        toYaw: -Math.PI * 0.5,
+      },
+    );
   }
 
   const zone: InteriorZone = {

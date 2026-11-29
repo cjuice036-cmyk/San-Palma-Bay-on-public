@@ -76,6 +76,8 @@ export interface BuildingCollider {
   minZ: number;
   maxZ: number;
   height: number;
+  minY?: number;
+  allowBullets?: boolean;
 }
 
 export interface RampCollider {
@@ -148,6 +150,30 @@ export interface InteriorZone {
   ceilingY: number;
   doorX: number;
   doorZ: number;
+}
+
+export interface RooftopDeck {
+  id: string;
+  name: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y: number;
+  helipadX: number;
+  helipadZ: number;
+}
+
+export interface ElevatorPortal {
+  id: string;
+  label: string;
+  fromX: number;
+  fromY: number;
+  fromZ: number;
+  toX: number;
+  toY: number;
+  toZ: number;
+  toYaw: number;
 }
 
 export type WeatherType = 'clear' | 'overcast' | 'foggy' | 'rain' | 'storm';
@@ -353,11 +379,13 @@ export interface HudSnapshot {
   nearSavePoint: boolean;
   nearLemonadeStand: boolean;
   nearHospitalAid: boolean;
+  nearElevatorLabel: string | null;
   kirsMissionStatus: 'available' | 'active' | 'completed';
   kirsLemonadesSold: number;
   canInteractKirsMission: boolean;
   deathCutsceneActive: boolean;
   deathCutsceneStageLabel: string | null;
+  inHelicopterGunner: boolean;
 }
 
 export interface SanPalmaSaveData {
@@ -386,6 +414,7 @@ export interface SanPalmaSaveData {
   weather: WeatherType;
   industrialTourCompleted: boolean;
   corruptionCompleted?: boolean;
+  corruptionWorseCompleted?: boolean;
   kirsMet?: boolean;
   kirsScooterMissionCompleted?: boolean;
 }
@@ -409,6 +438,8 @@ export interface WorldQuery {
   buildings: BuildingCollider[];
   ramps: RampCollider[];
   interiors: InteriorZone[];
+  rooftopDecks: RooftopDeck[];
+  elevatorPortals: ElevatorPortal[];
   gymStations: GymStation[];
   savePoint: { x: number; y: number; z: number } | null;
   hospitalPoint: { x: number; y: number; z: number } | null;

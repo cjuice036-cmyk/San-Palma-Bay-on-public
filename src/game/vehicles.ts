@@ -1613,7 +1613,7 @@ export class Vehicle {
       const cz = this.pos.z + Math.cos(this.yaw) * halfSpan * k;
       for (let i = 0; i < world.buildings.length; i++) {
         const b = world.buildings[i];
-        if (this.pos.y > b.height) continue;
+        if (this.pos.y > b.height || this.pos.y + 1.8 < (b.minY ?? 0)) continue;
         const nearX = THREE.MathUtils.clamp(cx, b.minX, b.maxX);
         const nearZ = THREE.MathUtils.clamp(cz, b.minZ, b.maxZ);
         const dx = cx - nearX;

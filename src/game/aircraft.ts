@@ -1305,7 +1305,7 @@ export class Airplane {
       const wz = this.pos.z + rz * lx + fz * lz;
       for (let i = 0; i < world.buildings.length; i++) {
         const b = world.buildings[i];
-        if (this.pos.y > b.height) continue;
+        if (this.pos.y > b.height || this.pos.y + 1.8 < (b.minY ?? 0)) continue;
         const nearX = THREE.MathUtils.clamp(wx, b.minX, b.maxX);
         const nearZ = THREE.MathUtils.clamp(wz, b.minZ, b.maxZ);
         const dx = wx - nearX;

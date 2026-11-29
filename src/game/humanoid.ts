@@ -11,6 +11,8 @@ export interface HumanoidAppearance {
   hairStyle?: 'short' | 'long' | 'ponytail' | 'bob';
   hasSunglasses?: boolean;
   isPolice?: boolean;
+  hasCap?: boolean;
+  capColor?: number;
 }
 
 export interface RagdollNode {
@@ -570,10 +572,28 @@ export class HumanoidRig {
 
     addHairStyle(this.head, 0.17);
 
-    if (appearance.isPolice) {
+    if (appearance.isPolice || appearance.hasCap) {
+      const capColor = appearance.capColor ?? appearance.shirtColor;
+      const capMat = appearance.capColor !== undefined
+        ? getSharedMat(`cap-${capColor}`, () =>
+            new THREE.MeshStandardMaterial({
+              color: capColor,
+              roughness: 0.78,
+              metalness: 0.08,
+            }),
+          )
+        : shirtMat;
+      if (appearance.hasCap) {
+        const capCrown = makeShadowed(
+          getSharedGeo('cap-crown', () => new THREE.SphereGeometry(0.125, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+          capMat,
+        );
+        capCrown.position.set(0, 0.2, 0);
+        this.head.add(capCrown);
+      }
       const capBrim = makeShadowed(
         getSharedGeo('cap-brim', () => new THREE.BoxGeometry(0.2, 0.02, 0.14)),
-        shirtMat,
+        capMat,
       );
       capBrim.position.set(0, 0.24, 0.1);
       this.head.add(capBrim);
@@ -1092,7 +1112,7 @@ export class HumanoidRig {
         // Building AABB collisions
         for (let b = 0; b < world.buildings.length; b++) {
           const bld = world.buildings[b];
-          if (n.pos.y > bld.height) continue;
+          if (n.pos.y > bld.height || n.pos.y < (bld.minY ?? 0)) continue;
           const pad = radius + 0.04;
           if (
             n.pos.x > bld.minX - pad &&

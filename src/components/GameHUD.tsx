@@ -74,6 +74,7 @@ interface GameHUDProps {
   onSaveGame: () => void;
   onBuyLemonade: () => void;
   onHospitalHeal: () => void;
+  onUseElevator: () => void;
 }
 
 const LOCOMOTION_LABELS: Record<LocomotionState, string> = {
@@ -143,6 +144,7 @@ export function GameHUD({
   onSaveGame,
   onBuyLemonade,
   onHospitalHeal,
+  onUseElevator,
 }: GameHUDProps) {
   const [controlsOpen, setControlsOpen] = useState(true);
   const activeWeapon =
@@ -368,7 +370,7 @@ export function GameHUD({
                 )}
               </button>
 
-              {!hud.inVehicle && (
+              {!hud.inVehicle && !hud.inHelicopterGunner && (
                 <button
                   type="button"
                   onClick={onToggleCrouch}
@@ -574,7 +576,22 @@ export function GameHUD({
           </div>
 
           {/* Equipped Weapon & Ammo Card + Aim Toggle Button (On Foot & Drive-By in Car) */}
-          {activeWeapon && !hud.inAircraft && (
+          {hud.inHelicopterGunner ? (
+            <div
+              className="pointer-events-none flex items-center gap-2.5 rounded-xl border border-emerald-400/50 px-3 py-1.5 text-right shadow-lg"
+              style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
+            >
+              <div className="flex flex-col items-end leading-tight">
+                <span className="text-[11px] font-extrabold tracking-wide text-emerald-300 uppercase">
+                  Army Helicopter M134
+                </span>
+                <span className="text-[10px] font-semibold text-slate-200 tabular-nums">
+                  Heavy Machine Gun · ∞ Ammo
+                </span>
+              </div>
+            </div>
+          ) : (
+            activeWeapon && !hud.inAircraft && (
             <div className="pointer-events-auto flex items-center gap-2">
               {(isFirearm || hud.inVehicle) && (
                 <button
@@ -632,6 +649,7 @@ export function GameHUD({
                 </div>
               </button>
             </div>
+            )
           )}
 
           {touchControls && hud.inVehicle && !hud.wasted && (
@@ -667,13 +685,13 @@ export function GameHUD({
         </div>
       </div>
 
-      {/* Center Reticle Crosshair when holding a firearm (On Foot or Drive-By in Vehicle) */}
+      {/* Center Reticle Crosshair when holding a firearm OR manning Helicopter M134 */}
       {!hud.wasted &&
         !hud.inAircraft &&
         !hud.phoneOpen &&
         !hud.weaponWheelOpen &&
         !hud.characterWheelOpen &&
-        isFirearm &&
+        (isFirearm || hud.inHelicopterGunner) &&
         hud.locomotion !== 'swim' &&
         hud.locomotion !== 'swimSprint' &&
         hud.locomotion !== 'treadWater' && (
@@ -966,6 +984,15 @@ export function GameHUD({
                 >
                   {hud.actionPrompt}
                 </button>
+              ) : hud.nearElevatorLabel ? (
+                <button
+                  type="button"
+                  onClick={onUseElevator}
+                  className="pointer-events-auto rounded-lg border border-cyan-400/85 px-4 py-2 text-sm font-semibold text-cyan-200 shadow-lg transition-colors hover:bg-cyan-500/25 focus-visible:outline-2 focus-visible:outline-cyan-400"
+                  style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                >
+                  {hud.actionPrompt}
+                </button>
               ) : hud.nearLemonadeStand ? (
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -1041,7 +1068,17 @@ export function GameHUD({
                   className="hidden md:flex flex-wrap justify-center max-w-[660px] items-center gap-x-2 gap-y-1 rounded-xl border border-white/10 px-3.5 py-2 text-[11px] text-slate-300 shadow-xl"
                   style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
                 >
-                  {hud.inAircraft ? (
+                  {hud.inHelicopterGunner ? (
+                    <>
+                      <span>
+                        <strong className="font-semibold text-emerald-300">Mouse / Drag</strong> Aim Door Gun
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        <strong className="font-semibold text-amber-300">Hold Click / J / E</strong> Fire Heavy Machine Gun (∞)
+                      </span>
+                    </>
+                  ) : hud.inAircraft ? (
                     <>
                       <span>
                         <strong className="font-semibold text-emerald-300">W / S</strong> Thrust / Brake
@@ -1134,7 +1171,7 @@ export function GameHUD({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        <strong className="font-semibold text-cyan-300">E</strong> Gym / Save
+                        <strong className="font-semibold text-cyan-300">E</strong> Use / Lift
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
@@ -1174,7 +1211,19 @@ export function GameHUD({
               className="flex min-w-[168px] flex-col items-end rounded-xl border border-white/10 px-4 py-3 shadow-lg"
               style={{ backgroundColor: 'rgba(9, 13, 22, 0.84)' }}
             >
-              {hud.inVehicle ? (
+              {hud.inHelicopterGunner ? (
+                <>
+                  <div className="text-[11px] font-bold tracking-wider uppercase text-emerald-300">
+                    ARMY UH-60 GUNNER
+                  </div>
+                  <div className="font-display mt-0.5 text-lg font-extrabold tracking-wide text-white">
+                    Heavy MG · ∞
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-300">
+                    Low-Altitude Support
+                  </div>
+                </>
+              ) : hud.inVehicle ? (
                 <>
                   <div className="text-xs font-medium text-slate-300 truncate max-w-[160px]">
                     {hud.vehicleName}
@@ -1315,6 +1364,15 @@ export function GameHUD({
                   >
                     {hud.actionPrompt}
                   </button>
+                ) : hud.nearElevatorLabel ? (
+                  <button
+                    type="button"
+                    onClick={onUseElevator}
+                    className="pointer-events-auto rounded-lg border border-cyan-400/85 px-3.5 py-1.5 text-xs font-semibold text-cyan-200 shadow-lg whitespace-nowrap"
+                    style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                  >
+                    {hud.actionPrompt}
+                  </button>
                 ) : hud.nearLemonadeStand ? (
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
                     <button
@@ -1369,6 +1427,7 @@ export function GameHUD({
             <MobileControls
               inVehicle={hud.inVehicle}
               inAircraft={hud.inAircraft}
+              inHelicopterGunner={hud.inHelicopterGunner}
               canStealCar={Boolean(hud.actionPrompt && !hud.inVehicle && hud.actionPrompt.includes('[F]'))}
               canTalkNpc={hud.canTalkNpc}
               bailOutDanger={hud.actionDanger}
@@ -1380,6 +1439,7 @@ export function GameHUD({
               nearSavePoint={hud.nearSavePoint}
               nearLemonadeStand={hud.nearLemonadeStand}
               nearHospitalAid={hud.nearHospitalAid}
+              nearElevatorLabel={hud.nearElevatorLabel}
               canInteractKirsMission={hud.canInteractKirsMission}
               kirsMissionStatus={hud.kirsMissionStatus}
               kirsLemonadesSold={hud.kirsLemonadesSold}
@@ -1397,6 +1457,7 @@ export function GameHUD({
               onSaveGame={onSaveGame}
               onBuyLemonade={onBuyLemonade}
               onHospitalHeal={onHospitalHeal}
+              onUseElevator={onUseElevator}
               onRagdollDive={onRagdollDive}
               onDriveInputChange={onDriveInputChange}
               onFlightPitchChange={onFlightPitchChange}

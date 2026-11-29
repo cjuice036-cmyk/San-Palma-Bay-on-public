@@ -35,6 +35,7 @@ const INITIAL_HUD: HudSnapshot = {
   locomotion: 'idle',
   inVehicle: false,
   inAircraft: false,
+  inHelicopterGunner: false,
   aircraftAirborne: false,
   altitudeMeters: 0,
   vehicleName: '',
@@ -110,6 +111,7 @@ const INITIAL_HUD: HudSnapshot = {
   nearSavePoint: false,
   nearLemonadeStand: false,
   nearHospitalAid: false,
+  nearElevatorLabel: null,
   kirsMissionStatus: 'available',
   kirsLemonadesSold: 0,
   canInteractKirsMission: false,
@@ -830,6 +832,10 @@ export default function App() {
     engineRef.current?.healAtHospital();
   }, []);
 
+  const handleUseElevator = useCallback(() => {
+    engineRef.current?.useNearestElevator();
+  }, []);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 touch-none">
       {/* Dedicated isolated WebGL canvas container */}
@@ -914,6 +920,7 @@ export default function App() {
                 onSaveGame={handleSaveGame}
                 onBuyLemonade={handleBuyLemonade}
                 onHospitalHeal={handleHospitalHeal}
+                onUseElevator={handleUseElevator}
               />
 
               {hud.phoneOpen && !hud.wasted && !hud.introActive && !hud.missionCutsceneActive && (

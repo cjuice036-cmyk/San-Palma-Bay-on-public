@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   Car,
   Crosshair,
   CupSoda,
@@ -27,6 +28,7 @@ import { WeaponId } from '../game/types';
 interface MobileControlsProps {
   inVehicle: boolean;
   inAircraft: boolean;
+  inHelicopterGunner: boolean;
   canStealCar: boolean;
   canTalkNpc: boolean;
   bailOutDanger: boolean;
@@ -38,6 +40,7 @@ interface MobileControlsProps {
   nearSavePoint: boolean;
   nearLemonadeStand: boolean;
   nearHospitalAid: boolean;
+  nearElevatorLabel: string | null;
   canInteractKirsMission: boolean;
   kirsMissionStatus: 'available' | 'active' | 'completed';
   kirsLemonadesSold: number;
@@ -55,6 +58,7 @@ interface MobileControlsProps {
   onSaveGame: () => void;
   onBuyLemonade: () => void;
   onHospitalHeal: () => void;
+  onUseElevator: () => void;
   onRagdollDive: () => void;
   onDriveInputChange: (throttle: number, steer: number, handbrake: boolean) => void;
   onFlightPitchChange: (pitch: number) => void;
@@ -65,6 +69,7 @@ interface MobileControlsProps {
 export function MobileControls({
   inVehicle,
   inAircraft,
+  inHelicopterGunner,
   canStealCar,
   canTalkNpc,
   bailOutDanger,
@@ -76,6 +81,7 @@ export function MobileControls({
   nearSavePoint,
   nearLemonadeStand,
   nearHospitalAid,
+  nearElevatorLabel,
   canInteractKirsMission,
   kirsMissionStatus,
   kirsLemonadesSold,
@@ -93,6 +99,7 @@ export function MobileControls({
   onSaveGame,
   onBuyLemonade,
   onHospitalHeal,
+  onUseElevator,
   onRagdollDive,
   onDriveInputChange,
   onFlightPitchChange,
@@ -192,9 +199,16 @@ export function MobileControls({
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-5 sm:px-7 sm:pb-7">
-      {/* LEFT THUMB ZONE: GTA SA Analog Stick (On Foot) or Left/Right Steer (Driving) */}
+      {/* LEFT THUMB ZONE: Analog Stick, Steer Pad, or Gunner Aim Hint */}
       <div className="pointer-events-auto touch-none select-none">
-        {inVehicle ? (
+        {inHelicopterGunner ? (
+          <div
+            className="pointer-events-none rounded-xl border border-emerald-400/40 px-3 py-2 text-[11px] font-bold text-emerald-200 shadow-lg"
+            style={{ backgroundColor: 'rgba(9, 13, 22, 0.72)' }}
+          >
+            Drag Screen to Aim M134
+          </div>
+        ) : inVehicle ? (
           <div className="flex flex-col items-start gap-2.5">
             {/* Drive-By Action Row (hidden when piloting aircraft) */}
             {!inAircraft && (
@@ -344,9 +358,31 @@ export function MobileControls({
         )}
       </div>
 
-      {/* RIGHT THUMB ZONE: GTA SA Action Cluster (Run, Punch, Jump, Car / Pedals) */}
+      {/* RIGHT THUMB ZONE: Gunner Fire, Action Cluster, or Pedals */}
       <div className="pointer-events-auto touch-none select-none">
-        {inVehicle ? (
+        {inHelicopterGunner ? (
+          <div className="flex flex-col items-end gap-2">
+            <button
+              type="button"
+              aria-label="Fire Helicopter Machine Gun"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                onFireChange(true);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                onFireChange(false);
+              }}
+              onPointerCancel={() => onFireChange(false)}
+              className="flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 border-red-400/85 text-xs font-extrabold tracking-wide text-red-100 shadow-2xl active:scale-90"
+              style={{ backgroundColor: 'rgba(185, 28, 28, 0.78)' }}
+            >
+              <Crosshair className="h-7 w-7" />
+              <span>FIRE MG</span>
+            </button>
+          </div>
+        ) : inVehicle ? (
           <div className="flex flex-col items-end gap-3">
             {/* Upper driving/flight actions */}
             <div className="flex items-center gap-2.5">
@@ -671,6 +707,20 @@ export function MobileControls({
                 >
                   <HeartPulse className="h-3.5 w-3.5" />
                   <span>HEAL</span>
+                </button>
+              )}
+              {nearElevatorLabel && (
+                <button
+                  type="button"
+                  aria-label={nearElevatorLabel}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onUseElevator();
+                  }}
+                  className="flex h-10 items-center gap-1 rounded-full border border-cyan-400 bg-cyan-500/45 px-3 text-[10px] font-extrabold text-cyan-100 shadow-lg active:scale-95"
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5" />
+                  <span>{nearElevatorLabel.toLowerCase().includes('rooftop') ? 'LIFT UP' : 'LIFT DOWN'}</span>
                 </button>
               )}
               {nearLemonadeStand && (

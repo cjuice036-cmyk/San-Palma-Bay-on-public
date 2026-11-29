@@ -60,6 +60,15 @@ export class SoundEngine {
   private rainFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
 
+  // Helicopter twin-turbine + rotor blade thump
+  private heliNoiseSource: AudioBufferSourceNode | null = null;
+  private heliFilter: BiquadFilterNode | null = null;
+  private heliGain: GainNode | null = null;
+  private heliLfo: OscillatorNode | null = null;
+  private heliLfoGain: GainNode | null = null;
+  private heliBassOsc: OscillatorNode | null = null;
+  private heliBassGain: GainNode | null = null;
+
   private radioGain: GainNode | null = null;
   private radioFilter: BiquadFilterNode | null = null;
   private activeRadioStation: RadioStationId = 'off';
@@ -349,6 +358,51 @@ export class SoundEngine {
       this.rainSource = rainSrc;
       this.rainFilter = rainFilter;
       this.rainGain = rainGain;
+
+      // Helicopter rotor blade chop + turbine bass
+      const heliSrc = ctx.createBufferSource();
+      heliSrc.buffer = noiseBuf;
+      heliSrc.loop = true;
+
+      const heliFilter = ctx.createBiquadFilter();
+      heliFilter.type = 'bandpass';
+      heliFilter.frequency.value = 165;
+      heliFilter.Q.value = 1.6;
+
+      const heliGain = ctx.createGain();
+      heliGain.gain.value = 0;
+
+      const heliLfo = ctx.createOscillator();
+      heliLfo.type = 'triangle';
+      heliLfo.frequency.value = 15.5;
+      const heliLfoGain = ctx.createGain();
+      heliLfoGain.gain.value = 0.08;
+      heliLfo.connect(heliLfoGain);
+      heliLfoGain.connect(heliGain.gain);
+
+      const heliBassOsc = ctx.createOscillator();
+      heliBassOsc.type = 'sawtooth';
+      heliBassOsc.frequency.value = 62;
+      const heliBassGain = ctx.createGain();
+      heliBassGain.gain.value = 0;
+
+      heliSrc.connect(heliFilter);
+      heliFilter.connect(heliGain);
+      heliGain.connect(master);
+      heliBassOsc.connect(heliFilter);
+      heliBassGain.connect(master);
+
+      heliSrc.start();
+      heliLfo.start();
+      heliBassOsc.start();
+
+      this.heliNoiseSource = heliSrc;
+      this.heliFilter = heliFilter;
+      this.heliGain = heliGain;
+      this.heliLfo = heliLfo;
+      this.heliLfoGain = heliLfoGain;
+      this.heliBassOsc = heliBassOsc;
+      this.heliBassGain = heliBassGain;
 
       // Dedicated vehicle radio bus (filtered cleanly beneath SFX & speech)
       const radioFilter = ctx.createBiquadFilter();
@@ -966,6 +1020,25 @@ export class SoundEngine {
     this.rainFilter.frequency.setTargetAtTime(cutoff, t, 0.25);
   }
 
+  public updateHelicopterAudio(active: boolean, volumeScale = 1): void {
+    if (!this.initialized || !this.ctx || !this.heliGain || !this.heliLfoGain || !this.heliBassGain || !this.heliFilter || !this.heliLfo) {
+      return;
+    }
+    const t = this.ctx.currentTime;
+    if (!active || this.muted) {
+      this.heliGain.gain.setTargetAtTime(0, t, 0.14);
+      this.heliLfoGain.gain.setTargetAtTime(0, t, 0.14);
+      this.heliBassGain.gain.setTargetAtTime(0, t, 0.14);
+      return;
+    }
+    const v = Math.max(0.08, Math.min(1.1, volumeScale));
+    this.heliFilter.frequency.setTargetAtTime(140 + v * 75, t, 0.12);
+    this.heliLfo.frequency.setTargetAtTime(14.5 + v * 2.5, t, 0.12);
+    this.heliGain.gain.setTargetAtTime(0.11 * v, t, 0.12);
+    this.heliLfoGain.gain.setTargetAtTime(0.075 * v, t, 0.12);
+    this.heliBassGain.gain.setTargetAtTime(0.032 * v, t, 0.12);
+  }
+
   public playHeartMonitorBeep(): void {
     if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
     const t = this.ctx.currentTime;
@@ -1527,6 +1600,49 @@ export class SoundEngine {
     gain.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.1);
+  }
+
+  public playHeavyMgShot(volumeScale = 1): void {
+    if (
+      !this.initialized ||
+      !this.ctx ||
+      !this.masterGain ||
+      !this.noiseBuffer ||
+      !this.gunShaper ||
+      this.muted
+    ) {
+      return;
+    }
+    const vol = Math.max(0.1, Math.min(1.15, volumeScale));
+    const t = this.ctx.currentTime;
+    const nOff = Math.random() * 0.65;
+
+    const cSrc = this.ctx.createBufferSource();
+    cSrc.buffer = this.noiseBuffer;
+    const cFilter = this.ctx.createBiquadFilter();
+    cFilter.type = 'bandpass';
+    cFilter.frequency.setValueAtTime(1750, t);
+    cFilter.Q.value = 1.1;
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(0.55 * vol, t);
+    cGain.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+    cSrc.connect(cFilter);
+    cFilter.connect(cGain);
+    cGain.connect(this.gunShaper);
+    cSrc.start(t, nOff, 0.1);
+    cSrc.stop(t + 0.11);
+
+    const pOsc = this.ctx.createOscillator();
+    const pGain = this.ctx.createGain();
+    pOsc.type = 'sawtooth';
+    pOsc.frequency.setValueAtTime(155, t);
+    pOsc.frequency.exponentialRampToValueAtTime(42, t + 0.09);
+    pGain.gain.setValueAtTime(0.42 * vol, t);
+    pGain.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+    pOsc.connect(pGain);
+    pGain.connect(this.gunShaper);
+    pOsc.start(t);
+    pOsc.stop(t + 0.1);
   }
 
   public playGunshot(
@@ -2584,6 +2700,9 @@ export class SoundEngine {
       this.sirenOsc?.stop();
       this.sirenOsc2?.stop();
       this.rainSource?.stop();
+      this.heliNoiseSource?.stop();
+      this.heliLfo?.stop();
+      this.heliBassOsc?.stop();
       if (this.ctx && this.ctx.state !== 'closed') {
         void this.ctx.close();
       }
