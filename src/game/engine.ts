@@ -112,13 +112,24 @@ interface Pedestrian {
   angryAtPlayerTimer?: number;
   talkEmotion?: 'calm' | 'angry';
   isCorruptedAttacker?: boolean;
-  corruptionStage?: 'ambush' | 'patrol' | 'ground_worse' | 'air_worse';
+  corruptionStage?:
+    | 'ambush'
+    | 'patrol'
+    | 'ground_worse'
+    | 'air_worse'
+    | 'fc_ground'
+    | 'fc_air'
+    | 'fc_helipad';
   enemyKind?: 'corrupted' | 'dealer';
   cwCountedDead?: boolean;
   corpseDisposeTimer?: number;
   lemonadeState?: 'none' | 'attracted';
   lemonadeTimer?: number;
   lemonadeCooldown?: number;
+  hostileMode?: 'punch' | 'gun';
+  hostileTimer?: number;
+  attackCooldown?: number;
+  punchHitDelay?: number;
 }
 
 interface NpcConversation {
@@ -175,6 +186,7 @@ export const SAVE_STORAGE_KEY = 'san_palma_save_v1';
 const INDUSTRIAL_MISSION_POS = { x: 148, z: 148 };
 const SKYLINE_MISSION_POS = { x: 89.5, z: -195.0 };
 const DOWNTOWN_WORSE_MISSION_POS = { x: 70.5, z: 30.0 };
+const FULL_CORRUPT_MISSION_POS = { x: 70.5, z: 19.5 };
 
 const TOUR_CHECKPOINTS: { x: number; z: number; label: string }[] = [
   { x: 180, z: 60, label: 'Eastside Industrial' },
@@ -494,6 +506,61 @@ export class SanPalmaEngine {
   private cwHeliStartYaw = 0;
   private cwHeliAimPos = new THREE.Vector3();
 
+  // Mission: "full of corrupt"
+  private fullCorruptPhase:
+    | 'available'
+    | 'cutscene_intro'
+    | 'building_fight'
+    | 'go_to_roof'
+    | 'roof_dialogue'
+    | 'heli_arrive'
+    | 'heli_fight'
+    | 'heli_boss'
+    | 'heli_explosion_dialogue'
+    | 'helipad_clear'
+    | 'heli_land_exhausted'
+    | 'elevator_prompt'
+    | 'elevator_cutscene'
+    | 'going_home'
+    | 'completed' = 'available';
+  private fullCorruptMarkerGroup!: THREE.Group;
+  private fullCorruptMarkerRing!: THREE.Mesh;
+  private fcKirsRig: HumanoidRig | null = null;
+  private fcMackenzieRig: HumanoidRig | null = null;
+  private fcEnemyHeli: ArmyHelicopter | null = null;
+  private fcEnemyHeliPassengers: HumanoidRig[] = [];
+  private fcEnemyHeliHp = 900;
+  private fcEnemyHeliMaxHp = 900;
+  private fcEnemyHeliAngle = 0;
+  private fcEnemyHeliFireCooldown = 0;
+  private fcEnemyHeliOnFireTriggered = false;
+  private fcGroundSpawned = 0;
+  private fcGroundKills = 0;
+  private fcAirSpawned = 0;
+  private fcAirKills = 0;
+  private fcHelipadSpawned = 0;
+  private fcHelipadKills = 0;
+  private fcCutsceneTimer = 0;
+  private fcCutsceneBeat = 0;
+  private fcBeatTriggeredAt = 0;
+  private fcHeliFlightTime = 0;
+  private fcMiggyGroundCooldown = 0;
+  private fcZachGroundCooldown = 0;
+  private fcElevatorCabin: THREE.Group | null = null;
+  private fcPhoneMarc: THREE.Group | null = null;
+  private fcPhoneMiggy: THREE.Group | null = null;
+  private fcElevatorDisposables: { dispose: () => void }[] = [];
+  private fcCrewCar: Vehicle | null = null;
+  private fcTaxiCar: Vehicle | null = null;
+  private fcTaxiDriverRig: HumanoidRig | null = null;
+  private fcGoingHomeTimer = 0;
+  private fcCrewStep = 0;
+  private fcCrewSubTimer = 0;
+  private fcCrewWayIdx = 0;
+  private fcTaxiStep = 0;
+  private fcTaxiWayIdx = 0;
+  private fcCameraShake = 0;
+
   // World entities
   private vehicles: Vehicle[] = [];
   private airplanes: Airplane[] = [];
@@ -553,6 +620,7 @@ export class SanPalmaEngine {
     smg: { clip: WEAPON_SPECS.smg.clipSize, reserve: WEAPON_SPECS.smg.startReserve },
     shotgun: { clip: WEAPON_SPECS.shotgun.clipSize, reserve: WEAPON_SPECS.shotgun.startReserve },
     rifle: { clip: WEAPON_SPECS.rifle.clipSize, reserve: WEAPON_SPECS.rifle.startReserve },
+    minigun: { clip: WEAPON_SPECS.minigun.clipSize, reserve: WEAPON_SPECS.minigun.startReserve },
   };
   private weaponWheelOpen = false;
   private wheelKeyDownAt = 0;
@@ -1618,6 +1686,8 @@ export class SanPalmaEngine {
           this.selectWeapon('shotgun');
         } else if (e.code === 'Digit6' && !this.phoneOpen) {
           this.selectWeapon('rifle');
+        } else if (e.code === 'Digit7' && !this.phoneOpen) {
+          this.selectWeapon('minigun');
         } else if (e.code === 'KeyX' && !this.phoneOpen) {
           this.triggerReload();
         } else if (e.code === 'KeyZ' && !this.phoneOpen) {
@@ -1627,7 +1697,7 @@ export class SanPalmaEngine {
         } else if (e.code === 'KeyE' && !this.phoneOpen) {
           if (this.playerAircraft) {
             // Reserved for Pitch Down (Dive) while flying; use [F] to exit/eject
-          } else if (this.corruptionWorsePhase === 'heli_fight') {
+          } else if (this.isInHeliGunnerMode()) {
             this.fireHelicopterMg();
           } else if (this.playerVehicle && this.playerVehicle === this.kirsScooter && this.canInteractKirsMission) {
             this.interactKirsScooterMission();
@@ -1766,7 +1836,7 @@ export class SanPalmaEngine {
         if (e.button === 0) {
           this.leftMouseDown = true;
           if (
-            (this.rightMouseAim || this.corruptionWorsePhase === 'heli_fight') &&
+            (this.rightMouseAim || this.isInHeliGunnerMode()) &&
             !this.weaponWheelOpen &&
             !this.characterWheelOpen &&
             !this.phoneOpen
@@ -1804,7 +1874,7 @@ export class SanPalmaEngine {
           e.pointerType === 'mouse' &&
           e.button === 0 &&
           !this.rightMouseAim &&
-          this.corruptionWorsePhase !== 'heli_fight' &&
+          !this.isInHeliGunnerMode() &&
           !this.weaponWheelOpen &&
           !this.characterWheelOpen &&
           !this.phoneOpen &&
@@ -1830,7 +1900,7 @@ export class SanPalmaEngine {
         lastPy = e.clientY;
         this.camYaw -= dx * 0.0042;
         const minPitch =
-          this.firstPerson || this.corruptionWorsePhase === 'heli_fight' ? -0.95 : -0.18;
+          this.firstPerson || this.isInHeliGunnerMode() ? -0.95 : -0.18;
         this.camPitch = THREE.MathUtils.clamp(
           this.camPitch + dy * 0.0035,
           minPitch,
@@ -1977,7 +2047,7 @@ export class SanPalmaEngine {
   }
 
   private addWanted(levelGain: number): void {
-    if (this.isCorruptionWorseActive()) {
+    if (this.isCorruptionWorseActive() || this.isFullCorruptCombatActive()) {
       this.wantedLevel = 0;
       this.wantedCooldown = 0;
       return;
@@ -2003,7 +2073,7 @@ export class SanPalmaEngine {
   }
 
   private ensurePolicePursuitCount(): void {
-    if (this.isCorruptionWorseActive()) return;
+    if (this.isCorruptionWorseActive() || this.isFullCorruptCombatActive()) return;
     const activePoliceCars = this.vehicles.filter((v) => v.aiMode === 'police').length;
     const desiredCars = Math.min(3, this.wantedLevel);
     if (activePoliceCars < desiredCars) {
@@ -2137,6 +2207,7 @@ export class SanPalmaEngine {
       this.corruptionWorsePhase === 'heli_arrive' ||
       this.corruptionWorsePhase === 'heli_fight' ||
       this.corruptionWorsePhase === 'heli_land' ||
+      (this.isFullCorruptActive() && this.fullCorruptPhase !== 'go_to_roof' && this.fullCorruptPhase !== 'elevator_prompt') ||
       this.wasted ||
       this.playerLocomotion === 'ragdoll' ||
       this.vehicleTransition
@@ -2561,7 +2632,13 @@ export class SanPalmaEngine {
     let bestD = maxDist;
     for (let i = 0; i < this.pedestrians.length; i++) {
       const p = this.pedestrians[i];
-      if (!p.alive || p.state === 'ragdoll' || p.state === 'getUp' || this.isNpcHiddenByMission(p)) {
+      if (
+        !p.alive ||
+        p.state === 'ragdoll' ||
+        p.state === 'getUp' ||
+        p.hostileMode ||
+        this.isNpcHiddenByMission(p)
+      ) {
         continue;
       }
       const d = Math.hypot(p.pos.x - this.playerPos.x, p.pos.z - this.playerPos.z);
@@ -3275,8 +3352,10 @@ export class SanPalmaEngine {
     this.industrialTourPhase = save.industrialTourCompleted ? 'completed' : 'available';
     this.clearCorruptedAttackers();
     this.cleanupCorruptionWorseEntities();
+    this.cleanupFullCorruptEntities();
     this.corruptionPhase = save.corruptionCompleted ? 'completed' : 'available';
     this.corruptionWorsePhase = save.corruptionWorseCompleted ? 'completed' : 'available';
+    this.fullCorruptPhase = save.fullCorruptCompleted ? 'completed' : 'available';
     this.skylineCrewStaged = this.corruptionPhase === 'available';
     this.kirsMetBefore = Boolean(save.kirsMet);
     this.kirsDialoguePhase = 'idle';
@@ -3377,6 +3456,7 @@ export class SanPalmaEngine {
       this.introActive ||
       this.industrialTourPhase === 'cutscene' ||
       this.corruptionPhase === 'cutscene' ||
+      this.isFullCorruptActive() ||
       this.wasted
     ) {
       return false;
@@ -3431,6 +3511,7 @@ export class SanPalmaEngine {
       industrialTourCompleted: this.industrialTourPhase === 'completed',
       corruptionCompleted: this.corruptionPhase === 'completed',
       corruptionWorseCompleted: this.corruptionWorsePhase === 'completed',
+      fullCorruptCompleted: this.fullCorruptPhase === 'completed',
       kirsMet: this.kirsMetBefore,
       kirsScooterMissionCompleted: this.kirsScooterMissionPhase === 'completed',
     };
@@ -3489,6 +3570,36 @@ export class SanPalmaEngine {
     if (this.corruptionWorsePhase === 'heli_arrive') {
       this.audio.unlock();
       this.beginCorruptionWorseHeliFight();
+      return;
+    }
+    if (this.fullCorruptPhase === 'cutscene_intro') {
+      this.audio.unlock();
+      this.beginFullCorruptBuildingFight();
+      return;
+    }
+    if (this.fullCorruptPhase === 'roof_dialogue') {
+      this.audio.unlock();
+      this.triggerFullCorruptHeliArrive();
+      return;
+    }
+    if (this.fullCorruptPhase === 'heli_arrive') {
+      this.audio.unlock();
+      this.beginFullCorruptHeliFight();
+      return;
+    }
+    if (this.fullCorruptPhase === 'heli_explosion_dialogue') {
+      this.audio.unlock();
+      this.beginFullCorruptHelipadClear();
+      return;
+    }
+    if (this.fullCorruptPhase === 'elevator_cutscene') {
+      this.audio.unlock();
+      this.finishFullCorruptElevatorCutscene();
+      return;
+    }
+    if (this.fullCorruptPhase === 'going_home') {
+      this.audio.unlock();
+      this.completeFullCorruptGoingHomeImmediately();
     }
   }
 
@@ -3636,6 +3747,26 @@ export class SanPalmaEngine {
     );
   }
 
+  private isFullCorruptActive(): boolean {
+    return (
+      this.fullCorruptPhase !== 'available' &&
+      this.fullCorruptPhase !== 'completed'
+    );
+  }
+
+  private isFullCorruptCombatActive(): boolean {
+    return this.isFullCorruptActive() && this.fullCorruptPhase !== 'going_home';
+  }
+
+  private isInHeliGunnerMode(): boolean {
+    return (
+      this.corruptionWorsePhase === 'heli_fight' ||
+      this.fullCorruptPhase === 'heli_fight' ||
+      this.fullCorruptPhase === 'heli_boss' ||
+      this.fullCorruptPhase === 'helipad_clear'
+    );
+  }
+
   private isAnyMissionActive(): boolean {
     return (
       this.industrialTourPhase === 'cutscene' ||
@@ -3646,12 +3777,16 @@ export class SanPalmaEngine {
       this.corruptionPhase === 'driveby_hunt' ||
       this.corruptionPhase === 'done_marker' ||
       this.isCorruptionWorseActive() ||
+      this.isFullCorruptActive() ||
       this.kirsScooterMissionPhase === 'active'
     );
   }
 
   private isNpcHiddenByMission(ped: Pedestrian): boolean {
-    return this.isCorruptionWorseActive() && !ped.isCorruptedAttacker;
+    return (
+      (this.isCorruptionWorseActive() || this.isFullCorruptCombatActive()) &&
+      !ped.isCorruptedAttacker
+    );
   }
 
   private clearActiveRobbers(): void {
@@ -4540,7 +4675,7 @@ export class SanPalmaEngine {
 
   public fireEquippedWeapon(): void {
     this.audio.unlock();
-    if (this.corruptionWorsePhase === 'heli_fight') {
+    if (this.isInHeliGunnerMode()) {
       this.fireHelicopterMg();
       return;
     }
@@ -4614,12 +4749,20 @@ export class SanPalmaEngine {
         ? 0.42
         : this.equippedWeapon === 'rifle'
           ? 0.22
-          : this.equippedWeapon === 'pistol'
-            ? 0.24
-            : 0.14;
+          : this.equippedWeapon === 'minigun'
+            ? 0.09
+            : this.equippedWeapon === 'pistol'
+              ? 0.24
+              : 0.14;
     this.playerRig.triggerRecoil(recoilKick);
     this.weaponAttachment.triggerMuzzleFlash(
-      this.equippedWeapon === 'shotgun' ? 1.55 : this.equippedWeapon === 'smg' ? 0.85 : 1.05,
+      this.equippedWeapon === 'shotgun'
+        ? 1.55
+        : this.equippedWeapon === 'minigun'
+          ? 1.25
+          : this.equippedWeapon === 'smg'
+            ? 0.85
+            : 1.05,
     );
     const inInterior = this.world.query.interiors.some(
       (z) =>
@@ -4629,13 +4772,17 @@ export class SanPalmaEngine {
         this.playerPos.z >= z.minZ &&
         this.playerPos.z <= z.maxZ,
     );
-    const gunId = this.equippedWeapon as 'pistol' | 'smg' | 'shotgun' | 'rifle';
-    this.audio.playGunshot(gunId, 1, inInterior);
-    if (!this.playerVehicle) {
-      this.audio.playShellCasing(
-        this.world.query.getGroundSurface(this.playerPos.x, this.playerPos.z),
-        gunId === 'shotgun' ? 0.42 : 0.32,
-      );
+    if (this.equippedWeapon === 'minigun') {
+      this.audio.playHeavyMgShot(0.95);
+    } else {
+      const gunId = this.equippedWeapon as 'pistol' | 'smg' | 'shotgun' | 'rifle';
+      this.audio.playGunshot(gunId, 1, inInterior);
+      if (!this.playerVehicle) {
+        this.audio.playShellCasing(
+          this.world.query.getGroundSurface(this.playerPos.x, this.playerPos.z),
+          gunId === 'shotgun' ? 0.42 : 0.32,
+        );
+      }
     }
 
     // Compute camera center-reticle aim ray
@@ -4654,7 +4801,7 @@ export class SanPalmaEngine {
 
     // Slight recoil kick on camera pitch
     this.camPitch = THREE.MathUtils.clamp(
-      this.camPitch - (this.equippedWeapon === 'shotgun' ? 0.022 : 0.006),
+      this.camPitch - (this.equippedWeapon === 'shotgun' ? 0.022 : this.equippedWeapon === 'minigun' ? 0.0025 : 0.006),
       -0.18,
       1.15,
     );
@@ -4681,7 +4828,8 @@ export class SanPalmaEngine {
     if (
       this.wantedLevel === 0 &&
       this.corruptionPhase !== 'ambush_fight' &&
-      this.corruptionPhase !== 'driveby_hunt'
+      this.corruptionPhase !== 'driveby_hunt' &&
+      !this.isFullCorruptCombatActive()
     ) {
       this.addWanted(1);
     }
@@ -4887,14 +5035,19 @@ export class SanPalmaEngine {
 
       if (hitZone === 'head') {
         // Headshot: instant death, stops moving & collapses motionless immediately
+        const wasHostilePed = Boolean(hitPed.hostileMode);
         hitPed.hp = 0;
         hitPed.alive = false;
         hitPed.heartShotTimer = 0;
+        hitPed.hostileMode = undefined;
+        hitPed.hostileTimer = 0;
+        hitPed.punchHitDelay = 0;
         hitPed.deadRagdollFrozen = false;
         hitPed.isActivelySpeakingUntil = 0;
         hitPed.respawnTimer = 24;
         this.activeSpeeches = this.activeSpeeches.filter((s) => s.speakerId !== hitPed!.id);
         if (hitPed.weaponAttachment) hitPed.weaponAttachment.root.visible = false;
+        hitPed.rig.setWeaponPose('none', false, 0, false, 0);
 
         if (hitPed.state !== 'ragdoll') {
           hitPed.state = 'ragdoll';
@@ -4913,7 +5066,9 @@ export class SanPalmaEngine {
           this.handleRobberStopped(hitPed);
         } else {
           this.cash += 90;
-          this.addWanted(2);
+          if (!wasHostilePed) {
+            this.addWanted(2);
+          }
         }
         if (
           this.corruptionPhase !== 'ambush_fight' &&
@@ -4932,6 +5087,10 @@ export class SanPalmaEngine {
 
       if (hitZone === 'heart' && hitPed.state !== 'ragdoll') {
         if ((hitPed.heartShotTimer ?? 0) <= 0) {
+          const wasHostilePed = Boolean(hitPed.hostileMode);
+          hitPed.hostileMode = undefined;
+          hitPed.hostileTimer = 0;
+          hitPed.punchHitDelay = 0;
           // Heart shot: victim clutches chest in pain & bleeds continuously until death
           hitPed.heartShotTimer = 3.2;
           hitPed.bloodDripTimer = 0.14;
@@ -4951,7 +5110,9 @@ export class SanPalmaEngine {
             this.cash += 100;
           } else {
             this.cash += hitPed.isPolice ? 160 : 75;
-            this.addWanted(hitPed.isPolice ? 2 : 1);
+            if (!wasHostilePed) {
+              this.addWanted(hitPed.isPolice ? 2 : 1);
+            }
           }
           return true;
         }
@@ -4970,11 +5131,19 @@ export class SanPalmaEngine {
       }
 
       // Standard body/limb shot: bleed, react in pain, ragdoll knockback
+      const wasHostilePed = Boolean(hitPed.hostileMode);
       hitPed.hp = Math.max(0, hitPed.hp - dmg);
       if (hitPed.state !== 'ragdoll') {
         hitPed.state = 'ragdoll';
         hitPed.panicTimer = 12;
         hitPed.hitCooldown = 0.65;
+        hitPed.hostileMode = undefined;
+        hitPed.hostileTimer = 0;
+        hitPed.punchHitDelay = 0;
+        if (hitPed.weaponAttachment && !hitPed.isPolice) {
+          hitPed.weaponAttachment.root.visible = false;
+        }
+        hitPed.rig.setWeaponPose('none', false, 0, false, 0);
         hitPed.rig.startRagdoll(
           new THREE.Vector3(
             nx * kb,
@@ -5006,7 +5175,9 @@ export class SanPalmaEngine {
         } else {
           this.speakFromPedestrian(hitPed, 'hurt', 'panicked', true);
           this.cash += 65;
-          this.addWanted(2);
+          if (!wasHostilePed) {
+            this.addWanted(2);
+          }
         }
       } else if (hitPed.hp <= 0) {
         hitPed.alive = false;
@@ -5193,7 +5364,7 @@ export class SanPalmaEngine {
     for (let i = 0; i < this.pedestrians.length; i++) {
       const p = this.pedestrians[i];
       if (!p.alive || p.state === 'ragdoll' || this.isNpcHiddenByMission(p)) continue;
-      if (p.isPolice) continue; // Police run toward crime, not away!
+      if (p.isPolice || p.hostileMode) continue; // Police and armed/brawling NPCs don't flee like bystanders!
       const d = p.pos.distanceTo(this.playerPos);
       if (d < radius) {
         p.panicTimer = 9;
@@ -5230,10 +5401,18 @@ export class SanPalmaEngine {
         const nz = dist > 0.01 ? dz / dist : fz;
         const dot = nx * fx + nz * fz;
         if (dot > (isBat ? 0.05 : 0.25) || dist < 0.9) {
+          const wasHostilePed = Boolean(ped.hostileMode);
           ped.hp = Math.max(0, ped.hp - meleeDmg);
           ped.state = 'ragdoll';
           ped.panicTimer = 10;
           ped.hitCooldown = 0.6;
+          ped.hostileMode = undefined;
+          ped.hostileTimer = 0;
+          ped.punchHitDelay = 0;
+          if (ped.weaponAttachment && !ped.isPolice) {
+            ped.weaponAttachment.root.visible = false;
+          }
+          ped.rig.setWeaponPose('none', false, 0, false, 0);
           ped.rig.startRagdoll(
             new THREE.Vector3(fx * impulse, isBat ? 4.4 : 2.8 + (meleeMult - 1) * 1.6, fz * impulse),
             new THREE.Vector3((Math.random() - 0.5) * 11, 6, (Math.random() - 0.5) * 11),
@@ -5274,7 +5453,9 @@ export class SanPalmaEngine {
             (!ped.isRobber || !this.isActiveRobberPhase(ped.robberPhase))
           ) {
             this.cash += ped.isPolice ? 120 : isBat ? 75 : 55;
-            this.addWanted(ped.isPolice ? 2 : 1);
+            if (!wasHostilePed) {
+              this.addWanted(ped.isPolice ? 2 : 1);
+            }
           }
           return;
         }
@@ -6272,6 +6453,41 @@ export class SanPalmaEngine {
       return;
     }
 
+    if (this.fullCorruptPhase === 'cutscene_intro') {
+      this.updateFullCorruptIntroCutscene(dt);
+      return;
+    }
+
+    if (this.fullCorruptPhase === 'roof_dialogue') {
+      this.updateFullCorruptRoofDialogue(dt);
+      return;
+    }
+
+    if (this.fullCorruptPhase === 'heli_arrive') {
+      this.updateFullCorruptHeliArrive(dt);
+      return;
+    }
+
+    if (this.fullCorruptPhase === 'heli_explosion_dialogue') {
+      this.updateFullCorruptExplosionDialogue(dt);
+      return;
+    }
+
+    if (this.fullCorruptPhase === 'heli_land_exhausted') {
+      this.updateFullCorruptHeliLandExhausted(dt);
+      return;
+    }
+
+    if (this.fullCorruptPhase === 'elevator_cutscene') {
+      this.updateFullCorruptElevatorCutscene(dt);
+      return;
+    }
+
+    if (this.fullCorruptPhase === 'going_home') {
+      this.updateFullCorruptGoingHome(dt);
+      return;
+    }
+
     if (this.introPostFadeTimer > 0) {
       this.introPostFadeTimer = Math.max(0, this.introPostFadeTimer - dt);
       this.introFadeOpacity = THREE.MathUtils.clamp(
@@ -6280,7 +6496,11 @@ export class SanPalmaEngine {
         0,
         1,
       );
-    } else if (this.introFadeOpacity !== 0 && this.corruptionWorsePhase !== 'post_dialogue') {
+    } else if (
+      this.introFadeOpacity !== 0 &&
+      this.corruptionWorsePhase !== 'post_dialogue' &&
+      this.fullCorruptPhase !== 'elevator_prompt'
+    ) {
       this.introFadeOpacity = 0;
     }
 
@@ -6322,21 +6542,23 @@ export class SanPalmaEngine {
     this.updatePedestrians(dt);
     this.updateNpcSpeech(dt);
 
-    // 4b. Missions ("Reunion at Industrial", "corruption starts...", "corruption becomes worse") + Safehouse / Portals
+    // 4b. Missions ("Reunion at Industrial", "corruption starts...", "corruption becomes worse", "full of corrupt") + Safehouse / Portals
     this.updateIndustrialTourMission(dt);
     this.updateCorruptionMission(dt);
     this.updateCorruptionWorseMission(dt);
+    this.updateFullCorruptMission(dt);
     this.corruptionMarcWeapon?.update(dt);
     this.corruptionZachWeapon?.update(dt);
     this.corruptionMiggyWeapon?.update(dt);
     this.armyHeli?.update(dt);
     this.escortHeli?.update(dt);
+    this.fcEnemyHeli?.update(dt);
     if (this.elevatorCooldown > 0) {
       this.elevatorCooldown = Math.max(0, this.elevatorCooldown - dt);
     }
     this.nearElevatorPortal = this.findNearestElevatorPortal();
     if (
-      this.corruptionWorsePhase === 'go_to_roof' &&
+      (this.corruptionWorsePhase === 'go_to_roof' || this.fullCorruptPhase === 'go_to_roof') &&
       this.nearElevatorPortal?.id === 'fin_up' &&
       this.elevatorCooldown <= 0
     ) {
@@ -6449,7 +6671,8 @@ export class SanPalmaEngine {
       }
       if (
         (this.corruptionWorsePhase === 'building_fight' ||
-          this.corruptionWorsePhase === 'heli_fight') &&
+          this.corruptionWorsePhase === 'heli_fight' ||
+          this.isFullCorruptActive()) &&
         (id === 'miggy' || id === 'zach')
       ) {
         continue;
@@ -6924,7 +7147,7 @@ export class SanPalmaEngine {
       }
     }
 
-    if (this.corruptionWorsePhase === 'heli_fight') {
+    if (this.isInHeliGunnerMode()) {
       return;
     }
 
@@ -7165,8 +7388,11 @@ export class SanPalmaEngine {
     }
 
     const charSpec = CHARACTER_SPECS[this.activeCharacter];
-    const canSprint = sprintHeld && this.stamina > 2 && moving;
-    if (canSprint) {
+    const isExhausted = this.fullCorruptPhase === 'elevator_prompt';
+    const canSprint = sprintHeld && this.stamina > 2 && moving && !isExhausted;
+    if (isExhausted) {
+      this.stamina = Math.min(this.stamina, 16);
+    } else if (canSprint) {
       this.stamina = Math.max(0, this.stamina - (16 / charSpec.staminaScale) * dt);
     } else {
       this.stamina = Math.min(100, this.stamina + 20 * dt);
@@ -7231,10 +7457,12 @@ export class SanPalmaEngine {
       }
     } else {
       // Land / Wading / Crouch Locomotion
-      const baseSpeed = this.crouched
-        ? (isWading ? 1.85 : 2.35 * Math.max(0.5, inputStrength)) * charSpec.speedMultiplier
-        : (isWading ? 2.5 : canSprint ? 7.8 : 3.7 * Math.max(0.45, inputStrength)) *
-          charSpec.speedMultiplier;
+      const exhaustedMult = isExhausted ? 0.72 : 1.0;
+      const baseSpeed =
+        (this.crouched
+          ? (isWading ? 1.85 : 2.35 * Math.max(0.5, inputStrength)) * charSpec.speedMultiplier
+          : (isWading ? 2.5 : canSprint ? 7.8 : 3.7 * Math.max(0.45, inputStrength)) *
+            charSpec.speedMultiplier) * exhaustedMult;
       const targetSpeed = moving ? baseSpeed : 0;
       const accelLambda = this.playerGrounded ? 13 : 4;
       this.playerVel.x = THREE.MathUtils.damp(
@@ -7436,6 +7664,11 @@ export class SanPalmaEngine {
 
   private useElevatorPortal(portal: ElevatorPortal): void {
     if (this.elevatorCooldown > 0) return;
+    if (this.fullCorruptPhase === 'elevator_prompt' && portal.id === 'other_roof_down') {
+      this.elevatorCooldown = 1.8;
+      this.startFullCorruptElevatorCutscene();
+      return;
+    }
     this.elevatorCooldown = 1.8;
     this.playerPos.set(portal.toX, portal.toY, portal.toZ);
     this.playerVel.set(0, 0, 0);
@@ -7451,7 +7684,10 @@ export class SanPalmaEngine {
     this.introFadeOpacity = 0.85;
     this.audio.playSaveConfirm();
 
-    if (this.corruptionWorsePhase === 'go_to_roof' && portal.id === 'fin_up') {
+    if (
+      (this.corruptionWorsePhase === 'go_to_roof' || this.fullCorruptPhase === 'go_to_roof') &&
+      portal.id === 'fin_up'
+    ) {
       const migSt = this.protagonistStates.miggy;
       const zacSt = this.protagonistStates.zach;
       migSt.pos.set(portal.toX - 0.85, portal.toY, portal.toZ - 1.65);
@@ -7520,7 +7756,7 @@ export class SanPalmaEngine {
           ? 220 * 220
           : Infinity;
 
-    const cwActive = this.isCorruptionWorseActive();
+    const cwActive = this.isCorruptionWorseActive() || this.isFullCorruptCombatActive();
     for (let i = 0; i < this.vehicles.length; i++) {
       const car = this.vehicles[i];
       const vDx = car.pos.x - this.playerPos.x;
@@ -7960,9 +8196,17 @@ export class SanPalmaEngine {
         const dz = ped.pos.z - car.pos.z;
         const hitR = car.spec.width * 0.62 + 0.45;
         if (dx * dx + dz * dz < hitR * hitR && Math.abs(ped.pos.y - car.pos.y) < 1.8) {
+          const wasHostilePed = Boolean(ped.hostileMode);
           ped.hitCooldown = 1.2;
           ped.state = 'ragdoll';
           ped.panicTimer = 10;
+          ped.hostileMode = undefined;
+          ped.hostileTimer = 0;
+          ped.punchHitDelay = 0;
+          if (ped.weaponAttachment && !ped.isPolice) {
+            ped.weaponAttachment.root.visible = false;
+          }
+          ped.rig.setWeaponPose('none', false, 0, false, 0);
 
           const invD = 1 / (Math.hypot(dx, dz) || 1);
           ped.rig.startRagdoll(
@@ -7990,7 +8234,7 @@ export class SanPalmaEngine {
             }
             this.audio.playImpact(Math.min(1, carSpeed / 16));
             this.cash += ped.isPolice ? 150 : ped.isCorruptedAttacker ? 100 : 75;
-            if (!ped.isCorruptedAttacker) {
+            if (!ped.isCorruptedAttacker && !wasHostilePed) {
               this.addWanted(ped.isPolice ? 2 : 1);
             }
           }
@@ -8034,20 +8278,28 @@ export class SanPalmaEngine {
       this.corruptionWorsePhase === 'cutscene_intro' ||
       this.corruptionWorsePhase === 'heli_arrive' ||
       this.corruptionWorsePhase === 'heli_land' ||
-      this.corruptionWorsePhase === 'post_dialogue'
+      this.corruptionWorsePhase === 'post_dialogue' ||
+      this.fullCorruptPhase === 'cutscene_intro' ||
+      this.fullCorruptPhase === 'roof_dialogue' ||
+      this.fullCorruptPhase === 'heli_arrive' ||
+      this.fullCorruptPhase === 'heli_explosion_dialogue' ||
+      this.fullCorruptPhase === 'heli_land_exhausted' ||
+      this.fullCorruptPhase === 'elevator_cutscene' ||
+      this.fullCorruptPhase === 'going_home'
     ) {
       return;
     }
     const missionScale =
-      this.corruptionWorsePhase === 'building_fight'
-        ? 0.36
-        : this.corruptionWorsePhase === 'heli_fight'
-          ? 0.1
+      this.corruptionWorsePhase === 'building_fight' || this.fullCorruptPhase === 'building_fight'
+        ? 0.34
+        : this.isInHeliGunnerMode()
+          ? 0.08
           : 1.0;
     const resisted = amount * missionScale * CHARACTER_SPECS[this.activeCharacter].damageResistance;
     this.health = Math.max(0, this.health - resisted);
     if (this.health <= 0) {
       this.cleanupCorruptionWorseOnWasted();
+      this.cleanupFullCorruptOnWasted();
       this.startDeathCutscene();
     }
   }
@@ -8993,6 +9245,7 @@ export class SanPalmaEngine {
         !p.isPolice &&
         !p.isRobber &&
         !p.isCorruptedAttacker &&
+        !p.hostileMode &&
         p.alive &&
         p.state !== 'ragdoll' &&
         p.state !== 'getUp' &&
@@ -9009,6 +9262,7 @@ export class SanPalmaEngine {
           !p.isPolice &&
           !p.isRobber &&
           !p.isCorruptedAttacker &&
+          !p.hostileMode &&
           !p.stationary &&
           p.panicTimer <= 0 &&
           (p.startleTimer ?? 0) <= 0 &&
@@ -9332,8 +9586,10 @@ export class SanPalmaEngine {
             targetZ = this.protagonistStates.zach.pos.z;
           }
         } else if (
-          this.corruptionWorsePhase === 'building_fight' &&
-          p.corruptionStage === 'ground_worse'
+          (this.corruptionWorsePhase === 'building_fight' &&
+            p.corruptionStage === 'ground_worse') ||
+          (this.fullCorruptPhase === 'building_fight' &&
+            p.corruptionStage === 'fc_ground')
         ) {
           // Drug dealers & corrupted shoot all 3 protagonists inside/near Apex Financial Tower!
           const dMiggy = Math.hypot(
@@ -9358,45 +9614,56 @@ export class SanPalmaEngine {
           }
         }
 
-        const isWorseGround = p.corruptionStage === 'ground_worse';
-        const isWorseAir = p.corruptionStage === 'air_worse';
+        const isWorseGround =
+          p.corruptionStage === 'ground_worse' || p.corruptionStage === 'fc_ground';
+        const isWorseAir =
+          p.corruptionStage === 'air_worse' || p.corruptionStage === 'fc_air';
+        const isFcHelipad = p.corruptionStage === 'fc_helipad';
         const engaged =
           p.corruptionStage === 'ambush' ||
           isWorseGround ||
           isWorseAir ||
+          isFcHelipad ||
           distToTarget < 52;
         const gunHold = WEAPON_SPECS[p.equippedGun ?? 'smg'].holdMode;
 
         if (engaged && !this.wasted) {
           p.targetYaw = Math.atan2(targetX - p.pos.x, targetZ - p.pos.z);
           p.yaw = dampAngle(p.yaw, p.targetYaw, 10, dt);
-          const atkSpeed = isWorseGround
-            ? distToTarget > 19.5
-              ? 4.6
-              : distToTarget > 12.5
-                ? 2.1
-                : 0
-            : isWorseAir
-              ? p.id % 2 === 0
-                ? 3.2
-                : 0
-              : p.corruptionStage === 'ambush'
-                ? distToTarget > 13.5
-                  ? 4.4
-                  : distToTarget > 10.5
-                    ? 1.8
-                    : 0
-                : distToTarget > 16
-                  ? 4.4
-                  : distToTarget > 9
-                    ? 2.0
-                    : 0;
+          const atkSpeed = isFcHelipad
+            ? distToTarget > 14.0
+              ? 2.2
+              : 0
+            : isWorseGround
+              ? distToTarget > 19.5
+                ? 4.6
+                : distToTarget > 12.5
+                  ? 2.1
+                  : 0
+              : isWorseAir
+                ? p.id % 2 === 0
+                  ? 3.2
+                  : 0
+                : p.corruptionStage === 'ambush'
+                  ? distToTarget > 13.5
+                    ? 4.4
+                    : distToTarget > 10.5
+                      ? 1.8
+                      : 0
+                  : distToTarget > 16
+                    ? 4.4
+                    : distToTarget > 9
+                      ? 2.0
+                      : 0;
           const afx = Math.sin(p.yaw);
           const afz = Math.cos(p.yaw);
           if (atkSpeed > 0.1) {
             let nx = p.pos.x + afx * atkSpeed * dt;
             let nz = p.pos.z + afz * atkSpeed * dt;
-            if (isWorseAir) {
+            if (isFcHelipad) {
+              nx = THREE.MathUtils.clamp(nx, 83.4, 96.5);
+              nz = THREE.MathUtils.clamp(nz, -43.0, -17.0);
+            } else if (isWorseAir) {
               // Patrol street/avenue back and forth in front of circling gunship
               const strafe = p.yaw + Math.sin(this.elapsed * 0.9 + p.id) * 0.9;
               nx = p.pos.x + Math.sin(strafe) * atkSpeed * dt;
@@ -9415,7 +9682,9 @@ export class SanPalmaEngine {
             }
           }
           this.resolveCircleBuildings(p.pos, 0.38);
-          const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+          const gh = isFcHelipad
+            ? this.getWalkableSurfaceY(p.pos.x, p.pos.z, p.pos.y)
+            : w.getGroundHeight(p.pos.x, p.pos.z);
           p.pos.y = gh;
           p.state = atkSpeed > 3.6 ? 'run' : atkSpeed > 0.4 ? 'walk' : 'idle';
           const aimPitch = THREE.MathUtils.clamp(
@@ -9423,7 +9692,7 @@ export class SanPalmaEngine {
             -0.95,
             0.48,
           );
-          const aimingNow = distToTarget < (isWorseAir ? 62 : 42);
+          const aimingNow = distToTarget < (isWorseAir || isFcHelipad ? 68 : 42);
           if (p.weaponAttachment) {
             p.weaponAttachment.root.visible = true;
           }
@@ -9435,11 +9704,13 @@ export class SanPalmaEngine {
           if (aimingNow && (p.fireCooldown ?? 0) <= 0) {
             const gunType: 'pistol' | 'rifle' =
               p.equippedGun === 'rifle' ? 'rifle' : 'pistol';
-            p.fireCooldown = isWorseAir
-              ? 0.72 + Math.random() * 0.78
-              : isWorseGround
-                ? 0.75 + Math.random() * 0.65
-                : 0.65 + Math.random() * 0.55;
+            p.fireCooldown = isFcHelipad
+              ? 0.8 + Math.random() * 0.7
+              : isWorseAir
+                ? 0.72 + Math.random() * 0.78
+                : isWorseGround
+                  ? 0.75 + Math.random() * 0.65
+                  : 0.65 + Math.random() * 0.55;
             p.rig.triggerRecoil(0.2);
             p.rig.root.updateMatrixWorld(true);
             if (p.weaponAttachment) {
@@ -9448,19 +9719,25 @@ export class SanPalmaEngine {
             } else {
               this._muzzlePos.set(p.pos.x + afx * 0.6, p.pos.y + 1.4, p.pos.z + afz * 0.6);
             }
-            const shootTargetY = isWorseAir
-              ? this.playerPos.y + 0.5
-              : this.playerVehicle
-                ? this.playerVehicle.pos.y + 0.95
-                : this.crouched
-                  ? this.playerPos.y + 0.72
-                  : this.playerPos.y + 1.25;
-            this._v2.set(this.playerPos.x, shootTargetY, this.playerPos.z);
+            if (p.corruptionStage === 'fc_ground') {
+              // Aim directly at chosen target (so pillars physically block shots aimed at Miggy & Zach!)
+              this._v2.set(targetX, targetY, targetZ);
+            } else {
+              const shootTargetY =
+                isWorseAir || isFcHelipad
+                  ? this.playerPos.y + 0.5
+                  : this.playerVehicle
+                    ? this.playerVehicle.pos.y + 0.95
+                    : this.crouched
+                      ? this.playerPos.y + 0.72
+                      : this.playerPos.y + 1.25;
+              this._v2.set(this.playerPos.x, shootTargetY, this.playerPos.z);
+            }
             this.firePoliceShot(
               this._muzzlePos,
               this._v2,
               gunType,
-              isWorseAir ? 0.16 : isWorseGround ? 0.13 : 0.115,
+              isWorseAir || isFcHelipad ? 0.16 : isWorseGround ? 0.13 : 0.115,
               4,
             );
           }
@@ -9481,6 +9758,201 @@ export class SanPalmaEngine {
           p.rig.updateAnimation('idle', dt, 0, this.elapsed + p.id, 0, gh, false);
         }
         continue;
+      }
+
+      // Hostile Civilian NPC AI (after talking shit: fistfight/knockout attempt OR draws a gun & shoots!)
+      if (p.hostileMode && p.alive) {
+        p.hostileTimer = (p.hostileTimer ?? 0) - dt;
+        const dxToPlayer = this.playerPos.x - p.pos.x;
+        const dzToPlayer = this.playerPos.z - p.pos.z;
+        const distToPlayer = Math.hypot(dxToPlayer, dzToPlayer);
+        const maxChaseDist = p.hostileMode === 'gun' ? 52 : 36;
+
+        if (
+          this.wasted ||
+          this.deathCutsceneActive ||
+          (p.hostileTimer ?? 0) <= 0 ||
+          distToPlayer > maxChaseDist
+        ) {
+          p.hostileMode = undefined;
+          p.hostileTimer = 0;
+          p.punchHitDelay = 0;
+          p.angryAtPlayerTimer = 0;
+          if (p.weaponAttachment) p.weaponAttachment.root.visible = false;
+          p.rig.setWeaponPose('none', false, 0, false, 0);
+        } else if (p.hostileMode === 'gun') {
+          p.talkPauseTimer = 0;
+          p.panicTimer = 0;
+          if (p.convoPartnerId !== null) {
+            this.clearPedConversation(p.id);
+          }
+          p.targetYaw = Math.atan2(dxToPlayer, dzToPlayer);
+          p.yaw = dampAngle(p.yaw, p.targetYaw, 11, dt);
+
+          const gunSpeed = distToPlayer > 16 ? 4.9 : distToPlayer > 8.5 ? 2.3 : 0;
+          const gfx = Math.sin(p.yaw);
+          const gfz = Math.cos(p.yaw);
+          if (gunSpeed > 0.1) {
+            const nx = p.pos.x + gfx * gunSpeed * dt;
+            const nz = p.pos.z + gfz * gunSpeed * dt;
+            if (w.getWaterDepth(nx, nz) <= 0.35 && Math.abs(nx) <= 205 && Math.abs(nz) <= 205) {
+              p.pos.x = nx;
+              p.pos.z = nz;
+            }
+          }
+          this.resolveCircleBuildings(p.pos, 0.38);
+          const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+          p.pos.y = gh;
+          p.state = gunSpeed > 4.0 ? 'run' : gunSpeed > 0.4 ? 'walk' : 'idle';
+
+          if (p.weaponAttachment) p.weaponAttachment.root.visible = true;
+          const targetY = this.playerVehicle
+            ? this.playerVehicle.pos.y + 0.95
+            : this.crouched
+              ? this.playerPos.y + 0.72
+              : this.playerPos.y + 1.25;
+          const aimPitch = THREE.MathUtils.clamp(
+            -Math.atan2(targetY - (p.pos.y + 1.4), Math.max(1, distToPlayer)),
+            -0.48,
+            0.48,
+          );
+          const aimingNow = distToPlayer < 42;
+          p.rig.setWeaponPose('oneHand', aimingNow, aimPitch, false, 0);
+          p.rig.root.position.copy(p.pos);
+          p.rig.root.rotation.y = p.yaw;
+          p.rig.updateAnimation(
+            p.state,
+            dt,
+            gunSpeed,
+            this.elapsed + p.id,
+            0,
+            gh,
+            this.elapsed < p.isActivelySpeakingUntil,
+          );
+
+          if (aimingNow && (p.fireCooldown ?? 0) <= 0) {
+            p.fireCooldown = 0.65 + Math.random() * 0.45;
+            p.rig.triggerRecoil(0.25);
+            p.rig.root.updateMatrixWorld(true);
+            if (p.weaponAttachment) {
+              p.weaponAttachment.triggerMuzzleFlash(0.95);
+              p.weaponAttachment.getMuzzleWorldPos(this._muzzlePos);
+            } else {
+              this._muzzlePos.set(p.pos.x + gfx * 0.6, p.pos.y + 1.4, p.pos.z + gfz * 0.6);
+            }
+            this._v2.set(this.playerPos.x, targetY, this.playerPos.z);
+            this.firePoliceShot(this._muzzlePos, this._v2, 'pistol', 0.095, 9);
+          }
+          continue;
+        } else {
+          // Hostile Fistfight AI: sprints up & throws punches trying to knock the player out
+          p.talkPauseTimer = 0;
+          p.panicTimer = 0;
+          if (p.convoPartnerId !== null) {
+            this.clearPedConversation(p.id);
+          }
+          p.targetYaw = Math.atan2(dxToPlayer, dzToPlayer);
+          p.yaw = dampAngle(p.yaw, p.targetYaw, 11, dt);
+
+          const playerKnockedDown =
+            this.playerLocomotion === 'ragdoll' || this.playerLocomotion === 'getUp';
+          const stopDist = playerKnockedDown ? 2.1 : 1.45;
+          const meleeSpeed =
+            distToPlayer > 2.4 ? 5.25 : distToPlayer > stopDist ? 3.15 : 0;
+          const mfx = Math.sin(p.yaw);
+          const mfz = Math.cos(p.yaw);
+          if (meleeSpeed > 0.1) {
+            const nx = p.pos.x + mfx * meleeSpeed * dt;
+            const nz = p.pos.z + mfz * meleeSpeed * dt;
+            if (w.getWaterDepth(nx, nz) <= 0.35 && Math.abs(nx) <= 205 && Math.abs(nz) <= 205) {
+              p.pos.x = nx;
+              p.pos.z = nz;
+            }
+          }
+          this.resolveCircleBuildings(p.pos, 0.38);
+          const gh = w.getGroundHeight(p.pos.x, p.pos.z);
+          p.pos.y = gh;
+          p.state = meleeSpeed > 4.0 ? 'run' : meleeSpeed > 0.4 ? 'walk' : 'idle';
+          p.rig.setWeaponPose('none', false, 0, false, 0);
+
+          if ((p.attackCooldown ?? 0) > 0) {
+            p.attackCooldown = Math.max(0, (p.attackCooldown ?? 0) - dt);
+          }
+
+          if (
+            !this.playerVehicle &&
+            !this.playerAircraft &&
+            !playerKnockedDown &&
+            distToPlayer <= 2.15 &&
+            Math.abs(this.playerPos.y - p.pos.y) < 1.9 &&
+            (p.attackCooldown ?? 0) <= 0 &&
+            (p.punchHitDelay ?? 0) <= 0
+          ) {
+            p.rig.triggerPunch();
+            this.audio.playPunchSwing();
+            p.attackCooldown = 0.88 + Math.random() * 0.32;
+            p.punchHitDelay = 0.12;
+          }
+
+          if ((p.punchHitDelay ?? 0) > 0) {
+            p.punchHitDelay = (p.punchHitDelay ?? 0) - dt;
+            if ((p.punchHitDelay ?? 0) <= 0) {
+              p.punchHitDelay = 0;
+              const hitDx = this.playerPos.x - p.pos.x;
+              const hitDz = this.playerPos.z - p.pos.z;
+              const hitDist = Math.hypot(hitDx, hitDz);
+              if (
+                !this.wasted &&
+                !this.playerVehicle &&
+                !this.playerAircraft &&
+                this.playerLocomotion !== 'ragdoll' &&
+                hitDist <= 2.45 &&
+                Math.abs(this.playerPos.y - p.pos.y) < 2.0
+              ) {
+                const invD = hitDist > 0.01 ? 1 / hitDist : 1;
+                const pushX = hitDx * invD;
+                const pushZ = hitDz * invD;
+                this.audio.playPunchHit();
+                this.particles.spawnSpark(
+                  this._v1.set(
+                    this.playerPos.x,
+                    this.playerPos.y + (this.crouched ? 0.9 : 1.35),
+                    this.playerPos.z,
+                  ),
+                  this._v2.set(pushX * 2.4, 2.0, pushZ * 2.4),
+                );
+                this.playerVel.x += pushX * 3.8;
+                this.playerVel.z += pushZ * 3.8;
+                const punchDmg = 16 + Math.floor(Math.random() * 7);
+                this.damagePlayer(punchDmg);
+                if (
+                  !this.wasted &&
+                  (Math.random() < 0.28 || this.health <= 28)
+                ) {
+                  this.crouched = false;
+                  this.playerRig.startRagdoll(
+                    new THREE.Vector3(pushX * 5.2, 2.6, pushZ * 5.2),
+                    new THREE.Vector3((Math.random() - 0.5) * 6, 2.2, (Math.random() - 0.5) * 6),
+                  );
+                  this.playerLocomotion = 'ragdoll';
+                }
+              }
+            }
+          }
+
+          p.rig.root.position.copy(p.pos);
+          p.rig.root.rotation.y = p.yaw;
+          p.rig.updateAnimation(
+            p.state,
+            dt,
+            meleeSpeed,
+            this.elapsed + p.id,
+            0,
+            gh,
+            this.elapsed < p.isActivelySpeakingUntil,
+          );
+          continue;
+        }
       }
 
       if (p.panicTimer > 0) p.panicTimer -= dt;
@@ -10235,6 +10707,43 @@ export class SanPalmaEngine {
                   ped.angryAtPlayerTimer = 18;
                   this.speakFromPedestrian(ped, 'police_insult_warn', 'angry', true, true);
                 }
+              } else if (!ped.stationary && !this.isAnyMissionActive()) {
+                const roll = Math.random();
+                if (roll < 0.4) {
+                  // Stays verbal only (argues angrily without attacking)
+                  ped.angryAtPlayerTimer = 18;
+                  ped.talkPauseTimer = 3.6;
+                  this.speakFromPedestrian(ped, 'insult_angry', 'angry', true, false);
+                } else if (roll < 0.82) {
+                  // Snaps and chases player throwing punches to knock them out
+                  ped.hostileMode = 'punch';
+                  ped.hostileTimer = 28;
+                  ped.attackCooldown = 0.28;
+                  ped.punchHitDelay = 0;
+                  ped.angryAtPlayerTimer = 28;
+                  ped.talkPauseTimer = 0;
+                  ped.panicTimer = 0;
+                  this.speakFromPedestrian(ped, 'fight_threat', 'angry', true, false);
+                } else {
+                  // Pulls out a concealed pistol and starts shooting at the player
+                  if (!ped.weaponAttachment) {
+                    const gunAttach = new WeaponRigAttachment();
+                    gunAttach.setEquipped('pistol');
+                    ped.rig.weaponMount.add(gunAttach.root);
+                    ped.weaponAttachment = gunAttach;
+                  } else {
+                    ped.weaponAttachment.setEquipped('pistol');
+                  }
+                  ped.weaponAttachment.root.visible = true;
+                  ped.equippedGun = 'pistol';
+                  ped.hostileMode = 'gun';
+                  ped.hostileTimer = 32;
+                  ped.fireCooldown = 0.65;
+                  ped.angryAtPlayerTimer = 32;
+                  ped.talkPauseTimer = 0;
+                  ped.panicTimer = 0;
+                  this.speakFromPedestrian(ped, 'gun_draw', 'angry', true, false);
+                }
               } else {
                 ped.angryAtPlayerTimer = 18;
                 ped.talkPauseTimer = 3.6;
@@ -10593,17 +11102,28 @@ export class SanPalmaEngine {
       braking,
     );
     const heliActive = Boolean(
-      this.armyHeli &&
+      (this.armyHeli &&
         (this.corruptionWorsePhase === 'heli_arrive' ||
           this.corruptionWorsePhase === 'heli_fight' ||
           this.corruptionWorsePhase === 'heli_land' ||
-          this.cwHeliCleanupTimer > 0),
+          this.fullCorruptPhase === 'heli_arrive' ||
+          this.fullCorruptPhase === 'heli_fight' ||
+          this.fullCorruptPhase === 'heli_boss' ||
+          this.fullCorruptPhase === 'heli_explosion_dialogue' ||
+          this.fullCorruptPhase === 'helipad_clear' ||
+          this.fullCorruptPhase === 'heli_land_exhausted' ||
+          this.cwHeliCleanupTimer > 0)) ||
+        this.fcEnemyHeli,
     );
     const heliVol =
-      this.corruptionWorsePhase === 'heli_fight'
-        ? 0.95
-        : this.corruptionWorsePhase === 'heli_arrive' || this.corruptionWorsePhase === 'heli_land'
-          ? 0.8
+      this.isInHeliGunnerMode()
+        ? 0.96
+        : this.corruptionWorsePhase === 'heli_arrive' ||
+            this.corruptionWorsePhase === 'heli_land' ||
+            this.fullCorruptPhase === 'heli_arrive' ||
+            this.fullCorruptPhase === 'heli_explosion_dialogue' ||
+            this.fullCorruptPhase === 'heli_land_exhausted'
+          ? 0.82
           : 0.45;
     this.audio.updateHelicopterAudio(heliActive, heliVol);
   }
@@ -10642,7 +11162,7 @@ export class SanPalmaEngine {
       inCar && isGunEquipped && (this.isAdsActive() || this.aimHoldTimer > 0);
     const isAds = !inCar && !inPlane && isGunEquipped && this.isAdsActive();
 
-    if (this.corruptionWorsePhase === 'heli_fight' && this.armyHeli) {
+    if (this.isInHeliGunnerMode() && this.armyHeli) {
       this.armyHeli.root.updateMatrixWorld(true);
       this.playerRig.setFirstPersonHidden(true);
       if (Math.abs(this.camera.near - 0.12) > 0.005) {
@@ -10651,6 +11171,12 @@ export class SanPalmaEngine {
       }
       this.camera.up.set(0, 1, 0);
       this.armyHeli.gunnerEyeAnchor.getWorldPosition(this.camPos);
+      if (this.fcCameraShake > 0.002) {
+        this.camPos.x += (Math.random() - 0.5) * this.fcCameraShake;
+        this.camPos.y += (Math.random() - 0.5) * this.fcCameraShake;
+        this.camPos.z += (Math.random() - 0.5) * this.fcCameraShake;
+        this.fcCameraShake = Math.max(0, this.fcCameraShake - dt * 1.1);
+      }
       const cosP = Math.cos(this.camPitch);
       const sinP = Math.sin(this.camPitch);
       this.camTarget.set(
@@ -10946,7 +11472,7 @@ export class SanPalmaEngine {
     let canTalkNpc = false;
     const nearGym = this.findNearestGymStation();
     const nearGymStation = this.exerciseTimer <= 0 && nearGym ? nearGym.label : null;
-    if (this.corruptionWorsePhase === 'heli_fight') {
+    if (this.isInHeliGunnerMode()) {
       actionPrompt = null;
     } else if (plane) {
       if (plane.airborne || altitudeMeters > 2) {
@@ -11069,7 +11595,7 @@ export class SanPalmaEngine {
         heading: a.yaw,
       });
     }
-    const cwActiveHud = this.isCorruptionWorseActive();
+    const cwActiveHud = this.isCorruptionWorseActive() || this.isFullCorruptCombatActive();
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (v === car) continue;
@@ -11225,6 +11751,57 @@ export class SanPalmaEngine {
         this.blipsCache.push({ x: 87.2, z: 30.0, kind: 'check' });
       }
     }
+    const otherMissionBusy =
+      this.industrialTourPhase === 'cutscene' ||
+      this.industrialTourPhase === 'tour' ||
+      this.industrialTourPhase === 'finish' ||
+      this.corruptionPhase === 'cutscene' ||
+      this.corruptionPhase === 'ambush_fight' ||
+      this.corruptionPhase === 'driveby_hunt' ||
+      this.corruptionPhase === 'done_marker' ||
+      this.isCorruptionWorseActive();
+    if (this.fullCorruptPhase === 'available' && !otherMissionBusy) {
+      this.blipsCache.push({
+        x: FULL_CORRUPT_MISSION_POS.x,
+        z: FULL_CORRUPT_MISSION_POS.z,
+        kind: 'mission',
+      });
+    } else if (
+      this.fullCorruptPhase === 'building_fight' ||
+      this.fullCorruptPhase === 'heli_fight' ||
+      this.fullCorruptPhase === 'helipad_clear'
+    ) {
+      for (let i = 0; i < this.pedestrians.length; i++) {
+        const p = this.pedestrians[i];
+        if (
+          p.isCorruptedAttacker &&
+          p.alive &&
+          (p.corruptionStage === 'fc_ground' ||
+            p.corruptionStage === 'fc_air' ||
+            p.corruptionStage === 'fc_helipad')
+        ) {
+          this.blipsCache.push({
+            x: p.pos.x,
+            z: p.pos.z,
+            kind: 'enemy',
+          });
+        }
+      }
+    } else if (this.fullCorruptPhase === 'heli_boss' && this.fcEnemyHeli) {
+      this.blipsCache.push({
+        x: this.fcEnemyHeli.pos.x,
+        z: this.fcEnemyHeli.pos.z,
+        kind: 'enemy',
+      });
+    } else if (this.fullCorruptPhase === 'go_to_roof') {
+      if (this.playerPos.y < 15) {
+        this.blipsCache.push({ x: 92.7, z: 30.0, kind: 'check' });
+      } else {
+        this.blipsCache.push({ x: 87.2, z: 30.0, kind: 'check' });
+      }
+    } else if (this.fullCorruptPhase === 'elevator_prompt') {
+      this.blipsCache.push({ x: 84.3, z: -20.5, kind: 'check' });
+    }
     if (!this.introActive) {
       for (const id of CHARACTER_ORDER) {
         if (id === this.activeCharacter) continue;
@@ -11311,12 +11888,25 @@ export class SanPalmaEngine {
       this.corruptionPhase === 'cutscene' ||
       this.corruptionWorsePhase === 'cutscene_intro' ||
       this.corruptionWorsePhase === 'heli_arrive' ||
-      this.corruptionWorsePhase === 'heli_land';
+      this.corruptionWorsePhase === 'heli_land' ||
+      this.fullCorruptPhase === 'cutscene_intro' ||
+      this.fullCorruptPhase === 'roof_dialogue' ||
+      this.fullCorruptPhase === 'heli_arrive' ||
+      this.fullCorruptPhase === 'heli_explosion_dialogue' ||
+      this.fullCorruptPhase === 'heli_land_exhausted' ||
+      this.fullCorruptPhase === 'elevator_cutscene' ||
+      this.fullCorruptPhase === 'going_home';
     const missionCanSkip =
       this.industrialTourPhase === 'cutscene' ||
       this.corruptionPhase === 'cutscene' ||
       this.corruptionWorsePhase === 'cutscene_intro' ||
-      this.corruptionWorsePhase === 'heli_arrive';
+      this.corruptionWorsePhase === 'heli_arrive' ||
+      this.fullCorruptPhase === 'cutscene_intro' ||
+      this.fullCorruptPhase === 'roof_dialogue' ||
+      this.fullCorruptPhase === 'heli_arrive' ||
+      this.fullCorruptPhase === 'heli_explosion_dialogue' ||
+      this.fullCorruptPhase === 'elevator_cutscene' ||
+      this.fullCorruptPhase === 'going_home';
     let aliveCorruptedCount = 0;
     if (
       this.corruptionPhase === 'ambush_fight' ||
@@ -11331,6 +11921,10 @@ export class SanPalmaEngine {
       this.playerPos.x - DOWNTOWN_WORSE_MISSION_POS.x,
       this.playerPos.z - DOWNTOWN_WORSE_MISSION_POS.z,
     );
+    const distToFullCorrupt = Math.hypot(
+      this.playerPos.x - FULL_CORRUPT_MISSION_POS.x,
+      this.playerPos.z - FULL_CORRUPT_MISSION_POS.z,
+    );
     const closerToSkyline =
       this.industrialTourPhase !== 'available' ||
       Math.hypot(
@@ -11344,7 +11938,33 @@ export class SanPalmaEngine {
 
     let missionTitle: string | null = null;
     let missionObjective: string | null = null;
-    if (
+    if (this.isFullCorruptActive()) {
+      missionTitle = 'full of corrupt';
+      if (this.fullCorruptPhase === 'building_fight') {
+        missionObjective = `Wipe out drug dealers & corrupted with Marc's minigun (${this.fcGroundKills}/40)`;
+      } else if (this.fullCorruptPhase === 'go_to_roof') {
+        missionObjective =
+          this.playerPos.y < 15
+            ? 'Take the back elevator up to the rooftop'
+            : 'Step out onto the rooftop helipad';
+      } else if (this.fullCorruptPhase === 'heli_fight') {
+        missionObjective = `Shoot the 100 corrupted people & drug dealers from the helicopter (${this.fcAirKills}/100)`;
+      } else if (this.fullCorruptPhase === 'heli_boss') {
+        missionObjective = this.fcEnemyHeliOnFireTriggered
+          ? 'Enemy helicopter is burning! Finish it before it blows!'
+          : `Shoot down the corrupted helicopter (${Math.max(0, Math.round((this.fcEnemyHeliHp / this.fcEnemyHeliMaxHp) * 100))}% HP)`;
+      } else if (this.fullCorruptPhase === 'helipad_clear') {
+        missionObjective = `Clear the corrupted blocking the helipad (${this.fcHelipadKills}/14)`;
+      } else if (this.fullCorruptPhase === 'heli_land_exhausted') {
+        missionObjective = 'Landing on the Bayview Corp Tower helipad...';
+      } else if (this.fullCorruptPhase === 'elevator_prompt') {
+        missionObjective = 'Exhausted — walk to the rooftop door and press "Take an elevator"';
+      } else if (this.fullCorruptPhase === 'elevator_cutscene') {
+        missionObjective = 'Taking the elevator down to the 1st floor...';
+      } else if (this.fullCorruptPhase === 'going_home') {
+        missionObjective = 'Zach & Miggy heading home · Marc riding taxi home...';
+      }
+    } else if (
       this.corruptionWorsePhase === 'cutscene_intro' ||
       this.corruptionWorsePhase === 'building_fight' ||
       this.corruptionWorsePhase === 'go_to_roof' ||
@@ -11409,6 +12029,12 @@ export class SanPalmaEngine {
           'Hop on Kirsney\'s yellow scooter beside her stand & sell lemonades';
       }
     } else if (
+      this.fullCorruptPhase === 'available' &&
+      (this.corruptionWorsePhase === 'completed' || distToFullCorrupt < 26)
+    ) {
+      missionTitle = 'full of corrupt';
+      missionObjective = 'Go to the M marker beside Apex Financial Tower';
+    } else if (
       this.corruptionWorsePhase === 'available' &&
       (this.corruptionPhase === 'completed' || distToDowntownWorse < 68)
     ) {
@@ -11434,7 +12060,7 @@ export class SanPalmaEngine {
       locomotion: this.playerLocomotion,
       inVehicle: Boolean(activeCraft),
       inAircraft: Boolean(plane),
-      inHelicopterGunner: this.corruptionWorsePhase === 'heli_fight',
+      inHelicopterGunner: this.isInHeliGunnerMode(),
       aircraftAirborne: Boolean(plane?.airborne),
       altitudeMeters,
       vehicleName: plane ? plane.spec.label : car ? car.spec.label : '',
@@ -11621,6 +12247,20 @@ export class SanPalmaEngine {
     this.downtownMarkerRing.position.y = 0.08;
     this.downtownMarkerGroup.add(dwColMesh, this.downtownMarkerRing);
     this.scene.add(this.downtownMarkerGroup);
+
+    // 5b. Golden Mission Marker at Downtown Financial (70.5, 19.5) for "full of corrupt"
+    this.fullCorruptMarkerGroup = new THREE.Group();
+    this.fullCorruptMarkerGroup.position.set(
+      FULL_CORRUPT_MISSION_POS.x,
+      this.world.query.getGroundHeight(FULL_CORRUPT_MISSION_POS.x, FULL_CORRUPT_MISSION_POS.z),
+      FULL_CORRUPT_MISSION_POS.z,
+    );
+    const fcColMesh = new THREE.Mesh(missionColGeo, missionColMat);
+    fcColMesh.position.y = 3.75;
+    this.fullCorruptMarkerRing = new THREE.Mesh(missionRingGeo, missionRingMat);
+    this.fullCorruptMarkerRing.position.y = 0.08;
+    this.fullCorruptMarkerGroup.add(fcColMesh, this.fullCorruptMarkerRing);
+    this.scene.add(this.fullCorruptMarkerGroup);
 
     // 6. Cyan Objective Beacon for Apex Financial Rooftop Elevator / Helipad
     this.rooftopBeaconGroup = new THREE.Group();
@@ -14228,7 +14868,7 @@ export class SanPalmaEngine {
     const heli = this.armyHeli;
     if (
       !heli ||
-      this.corruptionWorsePhase !== 'heli_fight' ||
+      !this.isInHeliGunnerMode() ||
       this.wasted ||
       this.cwHeliFireCooldown > 0
     ) {
@@ -14240,7 +14880,7 @@ export class SanPalmaEngine {
     heli.getMuzzleWorldPos('marc', this._muzzlePos);
     this.audio.playHeavyMgShot(1.0);
 
-    // Raycast directly along center crosshair toward streets below
+    // Raycast directly along center crosshair toward streets, rooftop, or boss helicopter
     this._rayDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
     this._rayDir.x += (Math.random() - 0.5) * 0.014;
     this._rayDir.y += (Math.random() - 0.5) * 0.014;
@@ -14248,10 +14888,10 @@ export class SanPalmaEngine {
     this._rayDir.normalize();
     this._rayOrigin.copy(this.camera.position);
 
-    const maxDist = 115;
+    const maxDist = 125;
     let bestT = maxDist;
     let hitPed: Pedestrian | null = null;
-    let hitType: 'none' | 'building' | 'ground' | 'ped' = 'none';
+    let hitType: 'none' | 'building' | 'ground' | 'ped' | 'heli' = 'none';
 
     const blds = this.world.query.buildings;
     for (let i = 0; i < blds.length; i++) {
@@ -14290,25 +14930,52 @@ export class SanPalmaEngine {
       }
     }
 
-    for (let i = 0; i < this.pedestrians.length; i++) {
-      const ped = this.pedestrians[i];
-      if (!ped.alive || !ped.isCorruptedAttacker || ped.corruptionStage !== 'air_worse') {
-        continue;
-      }
-      const cy = ped.pos.y + 0.95;
-      const ox = ped.pos.x - this._rayOrigin.x;
-      const oy = cy - this._rayOrigin.y;
-      const oz = ped.pos.z - this._rayOrigin.z;
+    if (this.fullCorruptPhase === 'heli_boss' && this.fcEnemyHeli) {
+      const center = this.fcEnemyHeli.getCenterWorldPos(this._v1);
+      const radius = this.fcEnemyHeli.getHitRadius();
+      const ox = center.x - this._rayOrigin.x;
+      const oy = center.y - this._rayOrigin.y;
+      const oz = center.z - this._rayOrigin.z;
       const proj = ox * this._rayDir.x + oy * this._rayDir.y + oz * this._rayDir.z;
-      if (proj < 2.0 || proj > bestT) continue;
-      const px = this._rayOrigin.x + this._rayDir.x * proj - ped.pos.x;
-      const py = this._rayOrigin.y + this._rayDir.y * proj - cy;
-      const pz = this._rayOrigin.z + this._rayDir.z * proj - ped.pos.z;
-      // Generous gunship M134 cone radius so shooting quickly from moving helicopter feels responsive
-      if (px * px + pz * pz < 0.72 * 0.72 && Math.abs(py) < 1.1) {
-        bestT = proj;
-        hitType = 'ped';
-        hitPed = ped;
+      if (proj > 3.0 && proj < bestT) {
+        const px = this._rayOrigin.x + this._rayDir.x * proj - center.x;
+        const py = this._rayOrigin.y + this._rayDir.y * proj - center.y;
+        const pz = this._rayOrigin.z + this._rayDir.z * proj - center.z;
+        if (px * px + py * py + pz * pz <= radius * radius) {
+          bestT = proj;
+          hitType = 'heli';
+        }
+      }
+    }
+
+    const expectedStage: Pedestrian['corruptionStage'] =
+      this.fullCorruptPhase === 'heli_fight'
+        ? 'fc_air'
+        : this.fullCorruptPhase === 'helipad_clear'
+          ? 'fc_helipad'
+          : this.corruptionWorsePhase === 'heli_fight'
+            ? 'air_worse'
+            : undefined;
+    if (expectedStage) {
+      for (let i = 0; i < this.pedestrians.length; i++) {
+        const ped = this.pedestrians[i];
+        if (!ped.alive || !ped.isCorruptedAttacker || ped.corruptionStage !== expectedStage) {
+          continue;
+        }
+        const cy = ped.pos.y + 0.95;
+        const ox = ped.pos.x - this._rayOrigin.x;
+        const oy = cy - this._rayOrigin.y;
+        const oz = ped.pos.z - this._rayOrigin.z;
+        const proj = ox * this._rayDir.x + oy * this._rayDir.y + oz * this._rayDir.z;
+        if (proj < 2.0 || proj > bestT) continue;
+        const px = this._rayOrigin.x + this._rayDir.x * proj - ped.pos.x;
+        const py = this._rayOrigin.y + this._rayDir.y * proj - cy;
+        const pz = this._rayOrigin.z + this._rayDir.z * proj - ped.pos.z;
+        if (px * px + pz * pz < 0.72 * 0.72 && Math.abs(py) < 1.1) {
+          bestT = proj;
+          hitType = 'ped';
+          hitPed = ped;
+        }
       }
     }
 
@@ -14319,7 +14986,24 @@ export class SanPalmaEngine {
     );
     this.tracers.spawn(this._muzzlePos, this._hitPos, 1.35);
 
-    if (hitType === 'ped' && hitPed) {
+    if (hitType === 'heli' && this.fcEnemyHeli) {
+      this.hitMarkerTimer = 0.12;
+      this.particles.spawnSpark(
+        this._hitPos,
+        this._v2.set(-this._rayDir.x * 3.0, 2.5, -this._rayDir.z * 3.0),
+      );
+      this.audio.playBulletImpact('metal', this._hitPos.distanceTo(this.playerPos));
+      this.fcEnemyHeliHp = Math.max(0, this.fcEnemyHeliHp - 36);
+      if (this.fcEnemyHeliHp <= 450 && !this.fcEnemyHeliOnFireTriggered) {
+        this.fcEnemyHeliOnFireTriggered = true;
+        this.fcEnemyHeli.setOnFire(true);
+        this.fcCameraShake = 0.18;
+        this.showToast("Corrupted helicopter is on fire! We're speeding away — finish it off!");
+      }
+      if (this.fcEnemyHeliHp <= 0) {
+        this.triggerFullCorruptHeliExplosion();
+      }
+    } else if (hitType === 'ped' && hitPed) {
       this.hitMarkerTimer = 0.12;
       const fLen = Math.hypot(this._rayDir.x, this._rayDir.z) || 1;
       const nx = this._rayDir.x / fLen;
@@ -14853,6 +15537,2388 @@ export class SanPalmaEngine {
     this.cwAirKills = 0;
   }
 
+  // ==================== MISSION: "full of corrupt" ====================
+
+  private spawnFullCorruptEnemy(
+    stage: 'fc_ground' | 'fc_air' | 'fc_helipad',
+    index: number,
+  ): Pedestrian {
+    const isDealer = index % 2 === 1;
+    let x = 58;
+    let z = 0;
+    let py = 0;
+
+    if (stage === 'fc_ground') {
+      const lane = index % 6;
+      const zOffsets = [-9.5, -5.8, -2.2, 2.2, 5.8, 9.5];
+      x = 49.5 + (index % 4) * 4.5 + (Math.random() - 0.5) * 2.2;
+      z = 30.0 + zOffsets[lane] + (Math.random() - 0.5) * 1.6;
+      py = this.world.query.getGroundHeight(x, z);
+    } else if (stage === 'fc_air') {
+      const zone = index % 3;
+      if (zone === 0) {
+        x = 50.5 + Math.random() * 19.5;
+        z = -32 + Math.random() * 64;
+      } else if (zone === 1) {
+        x = 22 + Math.random() * 47;
+        z = -9.2 + Math.random() * 18.4;
+      } else {
+        x = 53.5 + Math.random() * 19.5;
+        z = -28 + Math.random() * 62;
+      }
+      py = this.world.query.getGroundHeight(x, z);
+    } else {
+      const otherRoof = this.world.query.rooftopDecks.find((d) => d.id === 'other_tower_roof');
+      const rx = otherRoof?.helipadX ?? 90;
+      const rz = otherRoof?.helipadZ ?? -30;
+      py = otherRoof?.y ?? 22.14;
+      const angle = (index / 14) * Math.PI * 2;
+      const rad = 1.6 + (index % 3) * 1.8;
+      x = THREE.MathUtils.clamp(rx + Math.cos(angle) * rad, 84.2, 95.8);
+      z = THREE.MathUtils.clamp(rz + Math.sin(angle) * (rad + 2.2), -41.5, -18.5);
+    }
+
+    const yaw = Math.atan2(82 - x, 30 - z);
+    const id = this.nextCorruptedId++;
+    const appearance: HumanoidAppearance = isDealer
+      ? {
+          skinColor: index % 3 === 0 ? 0x8d5524 : index % 2 === 0 ? 0xc68642 : 0xe0ac69,
+          shirtColor: index % 4 === 1 ? 0x581c87 : 0x064e3b,
+          pantsColor: 0x111827,
+          shoeColor: 0x090d16,
+          hairColor: 0x171717,
+          gender: 'male',
+          hairStyle: 'short',
+          hasSunglasses: true,
+          hasCap: index % 3 !== 0,
+          capColor: 0x1e1b4b,
+        }
+      : {
+          skinColor: index % 3 === 0 ? 0xe0ac69 : index % 2 === 0 ? 0xc68642 : 0xf1c27d,
+          shirtColor: index % 2 === 0 ? 0x18181b : 0x7f1d1d,
+          pantsColor: 0x090d16,
+          shoeColor: 0x0f172a,
+          hairColor: 0x171717,
+          gender: index % 5 === 4 ? 'female' : 'male',
+          hairStyle: index % 5 === 4 ? 'ponytail' : 'short',
+          hasSunglasses: true,
+        };
+
+    const rig = new HumanoidRig(
+      appearance,
+      this.textures.contactShadow,
+      this.shouldCastShadows(),
+    );
+    rig.root.position.set(x, py, z);
+    rig.root.rotation.y = yaw;
+
+    const gunId: WeaponId = isDealer ? 'rifle' : index % 3 === 0 ? 'smg' : 'pistol';
+    const gunAttach = new WeaponRigAttachment();
+    gunAttach.setEquipped(gunId);
+    gunAttach.root.visible = true;
+    rig.weaponMount.add(gunAttach.root);
+    rig.setWeaponPose(WEAPON_SPECS[gunId].holdMode, true, 0, false, 0);
+
+    this.scene.add(rig.root);
+    this.scene.add(rig.ragdollGroup);
+
+    const hp = stage === 'fc_ground' ? 74 : stage === 'fc_helipad' ? 68 : 62;
+    const ped: Pedestrian = {
+      id,
+      rig,
+      gender: rig.gender,
+      pos: new THREE.Vector3(x, py, z),
+      vel: new THREE.Vector3(),
+      yaw,
+      targetYaw: yaw,
+      speed: 2.8,
+      state: 'walk',
+      panicTimer: 0,
+      wanderTimer: 2 + (index % 3),
+      getUpTimer: 0,
+      alive: true,
+      hitCooldown: 0,
+      talkCooldown: 99,
+      talkPauseTimer: 0,
+      convoPartnerId: null,
+      isActivelySpeakingUntil: 0,
+      stationary: false,
+      hp,
+      maxHp: hp,
+      weaponAttachment: gunAttach,
+      equippedGun: gunId,
+      fireCooldown: 0.65 + (index % 4) * 0.24,
+      isCorruptedAttacker: true,
+      corruptionStage: stage,
+      enemyKind: isDealer ? 'dealer' : 'corrupted',
+      cwCountedDead: false,
+    };
+    this.pedestrians.push(ped);
+    return ped;
+  }
+
+  private findClosestFullCorruptEnemy(
+    fromPos: THREE.Vector3,
+    stage: 'fc_ground' | 'fc_air' | 'fc_helipad',
+    maxDist = Infinity,
+  ): Pedestrian | null {
+    let best: Pedestrian | null = null;
+    let bestD = maxDist;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (!p.isCorruptedAttacker || !p.alive || p.corruptionStage !== stage) continue;
+      const d = Math.hypot(p.pos.x - fromPos.x, p.pos.z - fromPos.z);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private startFullCorruptCutscene(): void {
+    this.cancelVehicleTransition();
+    this.closeTalkChoice(false);
+    this.weaponWheelOpen = false;
+    this.characterWheelOpen = false;
+    this.phoneOpen = false;
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualThrottle = 0;
+    this.virtualSteer = 0;
+    this.virtualHandbrake = false;
+    this.crouched = false;
+    this.exerciseTimer = 0;
+    this.exerciseKind = null;
+    this.wantedLevel = 0;
+    this.wantedCooldown = 0;
+
+    if (this.playerVehicle) {
+      this.playerVehicle.driverSeat.remove(this.playerRig.root);
+      this.playerVehicle.driver = null;
+      this.scene.add(this.playerRig.root);
+      this.playerVehicle = null;
+    }
+    this.audio.setVehicleRadio('off', false, false);
+    this.radioBannerTimer = 0;
+
+    this.switchActiveCharacterSilent('marc');
+    this.equippedWeapon = 'minigun';
+    this.weaponAmmo.minigun.clip = Math.max(this.weaponAmmo.minigun.clip, WEAPON_SPECS.minigun.clipSize);
+    this.weaponAmmo.minigun.reserve = Math.max(this.weaponAmmo.minigun.reserve, 999);
+    this.weaponAttachment.setEquipped('minigun');
+    this.weaponAttachment.root.visible = true;
+    this.playerRig.setFirstPersonHidden(false);
+
+    for (const cid of CHARACTER_ORDER) {
+      const rig = this.characterRigs[cid];
+      rig.stopRagdoll();
+      rig.root.parent?.remove(rig.root);
+      this.scene.add(rig.root);
+      this.protagonistStates[cid].vehicle = null;
+      this.protagonistStates[cid].aircraft = null;
+    }
+
+    const w = this.world.query;
+    // Marc positioned center-lobby armed with M134 Minigun; Miggy & Zach crouch behind the 2 rectangular cover pillars at x=79.4, z=25.2 & 34.8
+    this.playerPos.set(78.6, w.getGroundHeight(78.6, 30.0), 30.0);
+    this.playerYaw = -Math.PI * 0.5;
+    this.playerLocomotion = 'idle';
+    this.playerGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+    this.playerRig.setWeaponPose('twoHand', true, 0.02, false, 0);
+
+    this.protagonistStates.miggy.pos.set(81.05, w.getGroundHeight(81.05, 34.8), 34.8);
+    this.protagonistStates.miggy.yaw = -Math.PI * 0.5;
+    this.protagonistStates.miggy.locomotion = 'crouch';
+    this.characterRigs.miggy.root.position.copy(this.protagonistStates.miggy.pos);
+    this.characterRigs.miggy.root.rotation.set(0, -Math.PI * 0.5, 0);
+    if (this.corruptionMiggyWeapon) {
+      this.corruptionMiggyWeapon.setEquipped('rifle');
+      this.characterRigs.miggy.weaponMount.add(this.corruptionMiggyWeapon.root);
+      this.corruptionMiggyWeapon.root.visible = true;
+    }
+    this.characterRigs.miggy.setWeaponPose('twoHand', true, 0.02, false, 0);
+
+    this.protagonistStates.zach.pos.set(81.05, w.getGroundHeight(81.05, 25.2), 25.2);
+    this.protagonistStates.zach.yaw = -Math.PI * 0.5;
+    this.protagonistStates.zach.locomotion = 'crouch';
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.characterRigs.zach.root.rotation.set(0, -Math.PI * 0.5, 0);
+    if (this.corruptionZachWeapon) {
+      this.corruptionZachWeapon.setEquipped('smg');
+      this.characterRigs.zach.weaponMount.add(this.corruptionZachWeapon.root);
+      this.corruptionZachWeapon.root.visible = true;
+    }
+    this.characterRigs.zach.setWeaponPose('twoHand', true, 0.02, false, 0);
+
+    this.clearActiveRobbers();
+    this.clearCorruptedAttackers();
+    this.fcGroundSpawned = 0;
+    this.fcGroundKills = 0;
+    this.fcAirSpawned = 0;
+    this.fcAirKills = 0;
+    this.fcHelipadSpawned = 0;
+    this.fcHelipadKills = 0;
+    for (let i = 0; i < 12; i++) {
+      this.spawnFullCorruptEnemy('fc_ground', this.fcGroundSpawned++);
+    }
+
+    this.fullCorruptPhase = 'cutscene_intro';
+    this.setNonEnemyNpcsSuppressed(true);
+    this.fullCorruptMarkerGroup.visible = false;
+    this.fcCutsceneTimer = 0;
+    this.fcCutsceneBeat = 0;
+    this.fcBeatTriggeredAt = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+    this.audio.updateContinuous(false, 0, 0, false, 0, this.elapsed);
+
+    this.camPos.set(83.8, 2.4, 30.2);
+    this.camTarget.set(68.0, 1.3, 30.0);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    this.emitHud();
+  }
+
+  private updateFullCorruptIntroCutscene(dt: number): void {
+    this.fcCutsceneTimer += dt;
+    const t = this.fcCutsceneTimer;
+    const w = this.world.query;
+
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      if (this.stepSpeechEntry(this.activeSpeeches[i])) {
+        this.activeSpeeches.splice(i, 1);
+      }
+    }
+
+    this.characterRigs.marc.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y, this.elapsed < this.protagonistTalkUntil.marc);
+    this.characterRigs.miggy.updateAnimation('crouch', dt, 0, this.elapsed + 0.3, 0, this.protagonistStates.miggy.pos.y, this.elapsed < this.protagonistTalkUntil.miggy);
+    this.characterRigs.zach.updateAnimation('crouch', dt, 0, this.elapsed + 0.6, 0, this.protagonistStates.zach.pos.y, this.elapsed < this.protagonistTalkUntil.zach);
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const atk = this.pedestrians[i];
+      if (!atk.isCorruptedAttacker || atk.corruptionStage !== 'fc_ground') continue;
+      if (atk.pos.x < 68.5) atk.pos.x += 2.6 * dt;
+      atk.yaw = Math.atan2(80 - atk.pos.x, 30 - atk.pos.z);
+      const ay = w.getGroundHeight(atk.pos.x, atk.pos.z);
+      atk.pos.y = ay;
+      atk.rig.root.position.copy(atk.pos);
+      atk.rig.root.rotation.set(0, atk.yaw, 0);
+      atk.rig.setWeaponPose(WEAPON_SPECS[atk.equippedGun ?? 'rifle'].holdMode, true, 0, false, 0);
+      atk.rig.updateAnimation(atk.pos.x < 68.5 ? 'walk' : 'idle', dt, 2.4, this.elapsed + atk.id, 0, ay, false);
+    }
+
+    if (this.fcCutsceneBeat === 0 && t >= 0.6) {
+      this.fcCutsceneBeat = 1;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist(
+        'marc',
+        "I stayed ready this time. Miggy, Zach, hold behind the pillars — let's shred them!",
+        true,
+        3.6,
+        'gangster',
+      );
+      this.emitHud();
+    }
+
+    const pan = THREE.MathUtils.clamp(t / 4.2, 0, 1);
+    this.camPos.set(THREE.MathUtils.lerp(83.8, 84.8, pan), 2.45, THREE.MathUtils.lerp(30.2, 28.0, pan));
+    this.camTarget.set(THREE.MathUtils.lerp(68.0, 75.0, pan), 1.32, 30.0);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      true,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.particles.update(dt);
+    this.tracers.update(dt);
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+    this.updateInteriorLightsVisibility(this.playerPos.x, this.playerPos.z);
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+
+    if (
+      this.fcCutsceneBeat === 1 &&
+      t - this.fcBeatTriggeredAt >= 1.4 &&
+      (!this.audio.isSpeakingVoice() || t - this.fcBeatTriggeredAt >= 4.0)
+    ) {
+      this.beginFullCorruptBuildingFight();
+    }
+  }
+
+  private beginFullCorruptBuildingFight(): void {
+    this.switchActiveCharacterSilent('marc');
+    this.equippedWeapon = 'minigun';
+    this.weaponAmmo.minigun.clip = Math.max(this.weaponAmmo.minigun.clip, WEAPON_SPECS.minigun.clipSize);
+    this.weaponAmmo.minigun.reserve = Math.max(this.weaponAmmo.minigun.reserve, 999);
+    this.weaponAttachment.setEquipped('minigun');
+    this.weaponAttachment.root.visible = true;
+    this.crouched = false;
+
+    const w = this.world.query;
+    this.playerPos.set(78.6, this.getWalkableSurfaceY(78.6, 30.0, 0.5), 30.0);
+    this.playerYaw = -Math.PI * 0.5;
+    this.playerLocomotion = 'idle';
+    this.playerGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+
+    // Miggy & Zach crouch safely behind the two rectangular marble cover pillars (x=79.4, z=34.8 & z=25.2)
+    this.protagonistStates.miggy.pos.set(81.05, w.getGroundHeight(81.05, 34.8), 34.8);
+    this.protagonistStates.miggy.yaw = -Math.PI * 0.5;
+    this.protagonistStates.miggy.locomotion = 'crouch';
+    if (this.corruptionMiggyWeapon) {
+      this.corruptionMiggyWeapon.setEquipped('rifle');
+      if (this.corruptionMiggyWeapon.root.parent !== this.characterRigs.miggy.weaponMount) {
+        this.characterRigs.miggy.weaponMount.add(this.corruptionMiggyWeapon.root);
+      }
+      this.corruptionMiggyWeapon.root.visible = true;
+    }
+
+    this.protagonistStates.zach.pos.set(81.05, w.getGroundHeight(81.05, 25.2), 25.2);
+    this.protagonistStates.zach.yaw = -Math.PI * 0.5;
+    this.protagonistStates.zach.locomotion = 'crouch';
+    if (this.corruptionZachWeapon) {
+      this.corruptionZachWeapon.setEquipped('smg');
+      if (this.corruptionZachWeapon.root.parent !== this.characterRigs.zach.weaponMount) {
+        this.characterRigs.zach.weaponMount.add(this.corruptionZachWeapon.root);
+      }
+      this.corruptionZachWeapon.root.visible = true;
+    }
+
+    this.fullCorruptPhase = 'building_fight';
+    this.fcMiggyGroundCooldown = 0.35;
+    this.fcZachGroundCooldown = 0.45;
+    this.wantedLevel = 0;
+    this.wantedCooldown = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+    this.camYaw = -Math.PI * 0.5;
+    this.camPitch = 0.08;
+    this.snapCameraToPlayer();
+    this.showToast('Use the Minigun! Eliminate all 40 corrupted attackers & drug dealers!');
+    this.emitHud();
+  }
+
+  private updateFullCorruptBuildingFight(dt: number): void {
+    let activeAlive = 0;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (!p.isCorruptedAttacker || p.corruptionStage !== 'fc_ground') continue;
+      if (p.alive) {
+        activeAlive++;
+      } else if (!p.cwCountedDead) {
+        p.cwCountedDead = true;
+        p.corpseDisposeTimer = 2.6;
+        this.fcGroundKills++;
+      }
+    }
+
+    while (activeAlive < 12 && this.fcGroundSpawned < 40) {
+      this.spawnFullCorruptEnemy('fc_ground', this.fcGroundSpawned++);
+      activeAlive++;
+    }
+
+    if (this.weaponAmmo.minigun.reserve < 200) {
+      this.weaponAmmo.minigun.reserve = 600;
+    }
+
+    this.fcMiggyGroundCooldown -= dt;
+    this.fcZachGroundCooldown -= dt;
+    const allies: {
+      id: 'miggy' | 'zach';
+      gun: 'rifle' | 'smg';
+      weapon: WeaponRigAttachment | null;
+      ready: boolean;
+      phaseOff: number;
+    }[] = [
+      {
+        id: 'miggy',
+        gun: 'rifle',
+        weapon: this.corruptionMiggyWeapon,
+        ready: this.fcMiggyGroundCooldown <= 0,
+        phaseOff: 0.2,
+      },
+      {
+        id: 'zach',
+        gun: 'smg',
+        weapon: this.corruptionZachWeapon,
+        ready: this.fcZachGroundCooldown <= 0,
+        phaseOff: 0.65,
+      },
+    ];
+
+    for (const ally of allies) {
+      const st = this.protagonistStates[ally.id];
+      const rig = this.characterRigs[ally.id];
+      const target = this.findClosestFullCorruptEnemy(st.pos, 'fc_ground', 54);
+      const gh = this.getWalkableSurfaceY(st.pos.x, st.pos.z, st.pos.y);
+      st.pos.y = gh;
+      rig.root.position.copy(st.pos);
+      if (target) {
+        const dx = target.pos.x - st.pos.x;
+        const dz = target.pos.z - st.pos.z;
+        const d = Math.max(1, Math.hypot(dx, dz));
+        st.yaw = dampAngle(st.yaw, Math.atan2(dx, dz), 10, dt);
+        rig.root.rotation.set(0, st.yaw, 0);
+        const aimPitch = THREE.MathUtils.clamp(
+          -Math.atan2(target.pos.y + 1.25 - (st.pos.y + 1.1), d),
+          -0.45,
+          0.45,
+        );
+        if (ally.weapon) ally.weapon.root.visible = true;
+        rig.setWeaponPose('twoHand', true, aimPitch, false, 0);
+        rig.updateAnimation('crouch', dt, 0, this.elapsed + ally.phaseOff, 0, gh, false);
+        if (ally.ready) {
+          this.fireAllyShotAtTarget(rig, ally.weapon, target, ally.gun, ally.id === 'miggy' ? 18 : 16);
+          if (ally.id === 'miggy') {
+            this.fcMiggyGroundCooldown = 0.62 + Math.random() * 0.28;
+          } else {
+            this.fcZachGroundCooldown = 0.56 + Math.random() * 0.28;
+          }
+        }
+      } else {
+        rig.root.rotation.set(0, st.yaw, 0);
+        rig.setWeaponPose('twoHand', false, 0, false, 0);
+        rig.updateAnimation('crouch', dt, 0, this.elapsed + ally.phaseOff, 0, gh, false);
+      }
+    }
+
+    if (this.fcGroundKills >= 40 || (this.fcGroundSpawned >= 40 && activeAlive === 0)) {
+      this.fcGroundKills = 40;
+      this.clearCorruptedAttackers();
+      this.fullCorruptPhase = 'go_to_roof';
+      this.audio.playCheckpointChime(true);
+      this.speakProtagonist(
+        'marc',
+        "They're down! Let's get up to the rooftop now!",
+        true,
+        3.4,
+        'gangster',
+      );
+      this.showToast('All enemies dead! Take the back elevator to the rooftop!');
+      this.emitHud();
+    }
+  }
+
+  private triggerFullCorruptRoofDialogue(): void {
+    this.clearCorruptedAttackers();
+    this.hideCorruptionCrewWeapons();
+    this.cancelVehicleTransition();
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.crouched = false;
+    this.weaponWheelOpen = false;
+    this.characterWheelOpen = false;
+
+    const w = this.world.query;
+    const apexRoof = w.rooftopDecks.find((d) => d.id === 'financial_tower_roof');
+    const roofY = apexRoof?.y ?? 22.14;
+    const heliX = apexRoof?.helipadX ?? 87.2;
+    const heliZ = apexRoof?.helipadZ ?? 30.0;
+
+    for (const cid of CHARACTER_ORDER) {
+      const rig = this.characterRigs[cid];
+      rig.stopRagdoll();
+      rig.root.parent?.remove(rig.root);
+      this.scene.add(rig.root);
+      this.protagonistStates[cid].vehicle = null;
+      this.protagonistStates[cid].aircraft = null;
+    }
+    this.switchActiveCharacterSilent('marc');
+    this.weaponAttachment.root.visible = false;
+    this.playerRig.setWeaponPose('none', false, 0, false, 0);
+    this.playerRig.setFirstPersonHidden(false);
+
+    this.playerPos.set(heliX - 4.4, roofY, heliZ);
+    this.playerYaw = Math.PI * 0.5;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+
+    this.protagonistStates.miggy.pos.set(heliX - 4.6, roofY, heliZ + 1.5);
+    this.protagonistStates.miggy.yaw = Math.PI * 0.5;
+    this.characterRigs.miggy.root.position.copy(this.protagonistStates.miggy.pos);
+    this.characterRigs.miggy.root.rotation.set(0, Math.PI * 0.5, 0);
+    this.characterRigs.miggy.setWeaponPose('none', false, 0, false, 0);
+
+    this.protagonistStates.zach.pos.set(heliX - 4.6, roofY, heliZ - 1.5);
+    this.protagonistStates.zach.yaw = Math.PI * 0.5;
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.characterRigs.zach.root.rotation.set(0, Math.PI * 0.5, 0);
+    this.characterRigs.zach.setWeaponPose('none', false, 0, false, 0);
+
+    this.fullCorruptPhase = 'roof_dialogue';
+    this.rooftopBeaconGroup.visible = false;
+    this.fcCutsceneTimer = 0;
+    this.fcCutsceneBeat = 0;
+    this.fcBeatTriggeredAt = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+    this.camPos.set(heliX - 8.2, roofY + 2.4, heliZ + 3.8);
+    this.camTarget.set(heliX - 4.4, roofY + 1.35, heliZ);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    this.emitHud();
+  }
+
+  private updateFullCorruptRoofDialogue(dt: number): void {
+    this.fcCutsceneTimer += dt;
+    const t = this.fcCutsceneTimer;
+    const apexRoof = this.world.query.rooftopDecks.find((d) => d.id === 'financial_tower_roof');
+    const roofY = apexRoof?.y ?? 22.14;
+    const heliX = apexRoof?.helipadX ?? 87.2;
+    const heliZ = apexRoof?.helipadZ ?? 30.0;
+
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      if (this.stepSpeechEntry(this.activeSpeeches[i])) {
+        this.activeSpeeches.splice(i, 1);
+      }
+    }
+
+    const since = t - this.fcBeatTriggeredAt;
+    if (this.fcCutsceneBeat === 0 && t >= 0.4) {
+      this.fcCutsceneBeat = 1;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist(
+        'marc',
+        'WHY DOES THIS KEEP HAPPENING! IT ALWAYS HAPPENS!',
+        true,
+        3.6,
+        'angry',
+      );
+      this.emitHud();
+    } else if (
+      this.fcCutsceneBeat === 1 &&
+      since >= 1.4 &&
+      (!this.audio.isSpeakingVoice() || since >= 3.8)
+    ) {
+      this.fcCutsceneBeat = 2;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist('miggy', "I don't know!", true, 2.2, 'angry');
+      this.emitHud();
+    } else if (
+      this.fcCutsceneBeat === 2 &&
+      since >= 1.2 &&
+      (!this.audio.isSpeakingVoice() || since >= 2.6)
+    ) {
+      this.fcCutsceneBeat = 3;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist('zach', "Can't we get peace?!", true, 2.6, 'angry');
+      this.emitHud();
+    } else if (
+      this.fcCutsceneBeat === 3 &&
+      since >= 1.3 &&
+      (!this.audio.isSpeakingVoice() || since >= 3.0)
+    ) {
+      this.triggerFullCorruptHeliArrive();
+      return;
+    }
+
+    this.playerRig.updateAnimation('idle', dt, 0, this.elapsed, 0, roofY, this.elapsed < this.protagonistTalkUntil.marc);
+    this.characterRigs.miggy.updateAnimation('idle', dt, 0, this.elapsed + 0.3, 0, roofY, this.elapsed < this.protagonistTalkUntil.miggy);
+    this.characterRigs.zach.updateAnimation('idle', dt, 0, this.elapsed + 0.6, 0, roofY, this.elapsed < this.protagonistTalkUntil.zach);
+
+    this.camPos.lerp(this._v1.set(heliX - 7.8, roofY + 2.2, heliZ + 3.2), 1 - Math.exp(-3.5 * dt));
+    this.camTarget.set(heliX - 4.4, roofY + 1.35, heliZ);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      false,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private triggerFullCorruptHeliArrive(): void {
+    const apexRoof = this.world.query.rooftopDecks.find((d) => d.id === 'financial_tower_roof');
+    const roofY = apexRoof?.y ?? 22.14;
+    const heliX = apexRoof?.helipadX ?? 87.2;
+    const heliZ = apexRoof?.helipadZ ?? 30.0;
+
+    if (this.armyHeli) {
+      this.scene.remove(this.armyHeli.root);
+      this.armyHeli.dispose();
+    }
+    this.armyHeli = new ArmyHelicopter(this.shouldCastShadows(), {
+      variant: 'big_army',
+      labelText: 'HEAVY  ·  SP-99',
+    });
+    this.armyHeli.pos.set(40, 48, 16);
+    this.armyHeli.yaw = Math.atan2(heliX - 40, heliZ - 16);
+    this.armyHeli.syncTransform();
+    this.scene.add(this.armyHeli.root);
+
+    // Mackenzie (returning army soldier piloting the bigger helicopter) and Kirs wearing a pink shirt!
+    this.fcMackenzieRig?.dispose();
+    this.fcMackenzieRig = new HumanoidRig(
+      createArmySoldierAppearance(1),
+      this.textures.contactShadow,
+      this.shouldCastShadows(),
+    );
+    this.armyHeli.pilotSeat.add(this.fcMackenzieRig.root);
+    this.fcMackenzieRig.root.position.set(0, -0.34, 0);
+    this.fcMackenzieRig.updateAnimation('drive', 0.016, 0, 0.3, 0, 0);
+
+    this.fcKirsRig?.dispose();
+    this.fcKirsRig = new HumanoidRig(
+      {
+        skinColor: 0xf1c27d,
+        shirtColor: 0xec4899, // Pink shirt!
+        pantsColor: 0x1e293b,
+        shoeColor: 0xf8fafc,
+        hairColor: 0x3b2314,
+        gender: 'female',
+        hairStyle: 'ponytail',
+      },
+      this.textures.contactShadow,
+      this.shouldCastShadows(),
+    );
+    this.armyHeli.kirsSeat.add(this.fcKirsRig.root);
+    this.fcKirsRig.root.position.set(0, -0.34, 0);
+    this.fcKirsRig.updateAnimation('drive', 0.016, 0, 0.5, 0, 0);
+
+    this.fullCorruptPhase = 'heli_arrive';
+    this.fcCutsceneTimer = 0;
+    this.fcCutsceneBeat = 0;
+    this.fcBeatTriggeredAt = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+    this.camPos.set(heliX - 11.2, roofY + 4.2, heliZ + 11.8);
+    this.camTarget.set(heliX - 1.5, roofY + 4.5, heliZ);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    this.emitHud();
+  }
+
+  private updateFullCorruptHeliArrive(dt: number): void {
+    this.fcCutsceneTimer += dt;
+    const t = this.fcCutsceneTimer;
+    const heli = this.armyHeli;
+    if (!heli) return;
+
+    const apexRoof = this.world.query.rooftopDecks.find((d) => d.id === 'financial_tower_roof');
+    const roofY = apexRoof?.y ?? 22.14;
+    const heliX = apexRoof?.helipadX ?? 87.2;
+    const heliZ = apexRoof?.helipadZ ?? 30.0;
+
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      if (this.stepSpeechEntry(this.activeSpeeches[i])) {
+        this.activeSpeeches.splice(i, 1);
+      }
+    }
+
+    const since = t - this.fcBeatTriggeredAt;
+
+    if (t < 3.4) {
+      // Bigger helicopter swoops in onto rooftop
+      const p = THREE.MathUtils.smoothstep(t / 3.4, 0, 1);
+      heli.pos.set(
+        THREE.MathUtils.lerp(40, heliX, p),
+        THREE.MathUtils.lerp(47, roofY + 0.08, p),
+        THREE.MathUtils.lerp(16, heliZ, p),
+      );
+      heli.yaw = dampAngle(heli.yaw, 0.08, 3.2, dt);
+      heli.pitch = THREE.MathUtils.lerp(0.18, -0.05, Math.min(1, p * 1.15));
+      heli.roll = THREE.MathUtils.lerp(-0.12, 0, p);
+      this.camPos.set(heliX - 11.2, roofY + 4.2, heliZ + 11.8);
+      this.camTarget.lerp(this._v1.set(heli.pos.x - 1.2, heli.pos.y + 1.8, heli.pos.z), 0.14);
+    } else if (this.fcCutsceneBeat < 2) {
+      // Landed — Kirs (pink shirt) calls them over, then 3 of them climb aboard!
+      heli.pos.set(heliX, roofY + 0.05, heliZ);
+      heli.yaw = dampAngle(heli.yaw, 0.0, 5, dt);
+      heli.pitch = THREE.MathUtils.damp(heli.pitch, 0, 6, dt);
+      heli.roll = THREE.MathUtils.damp(heli.roll, 0, 6, dt);
+
+      if (this.fcCutsceneBeat === 0 && t >= 3.55) {
+        this.fcCutsceneBeat = 1;
+        this.fcBeatTriggeredAt = t;
+        const kPos = new THREE.Vector3();
+        this.fcKirsRig?.root.getWorldPosition(kPos);
+        this.speakLine(
+          -404,
+          'Kirs',
+          "Come here guys! We don't have much time!",
+          'angry',
+          kPos.x,
+          kPos.y + 1.9,
+          kPos.z,
+          3.4,
+          true,
+          true,
+          'female',
+        );
+        this.emitHud();
+      } else if (
+        this.fcCutsceneBeat === 1 &&
+        since >= 1.5 &&
+        (!this.audio.isSpeakingVoice() || since >= 3.5)
+      ) {
+        this.fcCutsceneBeat = 2;
+        this.fcBeatTriggeredAt = t;
+        this.seatCrewInArmyHelicopter(heli);
+        this.audio.playCarDoorLatch();
+        this.emitHud();
+      }
+      this.camPos.lerp(this._v1.set(heliX - 4.8, roofY + 2.25, heliZ + 2.6), 1 - Math.exp(-4.5 * dt));
+      this.camTarget.lerp(this._v2.set(heliX - 0.2, roofY + 1.55, heliZ - 0.1), 1 - Math.exp(-5.0 * dt));
+    } else {
+      // Helicopter takes off and keeps moving while Mackenzie & Marc speak!
+      const moveT = Math.max(0, t - 7.1);
+      const liftP = THREE.MathUtils.clamp(moveT / 2.6, 0, 1);
+      heli.pos.set(
+        THREE.MathUtils.lerp(heliX, 59.5, liftP) + Math.sin(moveT * 0.4) * 3.5 * liftP,
+        THREE.MathUtils.lerp(roofY + 0.05, 13.8, liftP) + Math.sin(liftP * Math.PI) * 3.2,
+        THREE.MathUtils.lerp(heliZ, 6.0, liftP) + Math.cos(moveT * 0.35) * 4.0 * liftP,
+      );
+      heli.yaw = dampAngle(heli.yaw, 0.15, 3, dt);
+      heli.pitch = 0.08;
+      heli.roll = -0.14 * liftP;
+      this.camPos.lerp(this._v1.set(heli.pos.x - 5.2, heli.pos.y + 2.0, heli.pos.z + 3.2), 1 - Math.exp(-5.0 * dt));
+      this.camTarget.lerp(this._v2.set(heli.pos.x, heli.pos.y + 1.5, heli.pos.z), 1 - Math.exp(-6.0 * dt));
+
+      if (this.fcCutsceneBeat === 2 && since >= 0.9) {
+        this.fcCutsceneBeat = 3;
+        this.fcBeatTriggeredAt = t;
+        const mPos = new THREE.Vector3();
+        this.fcMackenzieRig?.root.getWorldPosition(mPos);
+        this.speakLine(
+          -502,
+          'Mackenzie',
+          'My name is Mackenzie, I trained in the army because I knew it was coming.',
+          'calm',
+          mPos.x,
+          mPos.y + 1.9,
+          mPos.z,
+          4.4,
+          true,
+          true,
+          'male',
+        );
+        this.emitHud();
+      } else if (
+        this.fcCutsceneBeat === 3 &&
+        since >= 1.8 &&
+        (!this.audio.isSpeakingVoice() || since >= 4.7)
+      ) {
+        this.fcCutsceneBeat = 4;
+        this.fcBeatTriggeredAt = t;
+        this.speakProtagonist(
+          'marc',
+          "I don't know you, but at least you already know what's about to happen.",
+          true,
+          3.9,
+          'calm',
+        );
+        this.emitHud();
+      } else if (
+        this.fcCutsceneBeat === 4 &&
+        since >= 1.6 &&
+        (!this.audio.isSpeakingVoice() || since >= 4.2)
+      ) {
+        this.fcCutsceneBeat = 5;
+        this.fcBeatTriggeredAt = t;
+        const mPos = new THREE.Vector3();
+        this.fcMackenzieRig?.root.getWorldPosition(mPos);
+        this.speakLine(
+          -502,
+          'Mackenzie',
+          'Shoot it, we know we want to survive!',
+          'angry',
+          mPos.x,
+          mPos.y + 1.9,
+          mPos.z,
+          3.2,
+          true,
+          true,
+          'male',
+        );
+        this.emitHud();
+      } else if (
+        this.fcCutsceneBeat === 5 &&
+        since >= 1.4 &&
+        (!this.audio.isSpeakingVoice() || since >= 3.4)
+      ) {
+        this.beginFullCorruptHeliFight();
+        return;
+      }
+    }
+
+    heli.syncTransform();
+
+    if (this.fcCutsceneBeat < 2) {
+      this.playerRig.updateAnimation('idle', dt, 0, this.elapsed, 0, roofY, false);
+      this.characterRigs.miggy.updateAnimation('idle', dt, 0, this.elapsed + 0.3, 0, roofY, false);
+      this.characterRigs.zach.updateAnimation('idle', dt, 0, this.elapsed + 0.6, 0, roofY, false);
+    } else {
+      this.playerRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, this.fcCutsceneBeat === 4);
+      this.characterRigs.miggy.updateAnimation('drive', dt, 0, this.elapsed + 0.3, 0, 0);
+      this.characterRigs.zach.updateAnimation('drive', dt, 0, this.elapsed + 0.6, 0, 0);
+    }
+    this.fcMackenzieRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.7, 0, 0, this.fcCutsceneBeat === 3 || this.fcCutsceneBeat === 5);
+    this.fcKirsRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.9, 0, 0, this.fcCutsceneBeat === 1);
+
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      false,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.particles.update(dt);
+    this.tracers.update(dt);
+    heli.update(dt);
+    this.updateAudio();
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private beginFullCorruptHeliFight(): void {
+    this.switchActiveCharacterSilent('marc');
+    this.playerVehicle = null;
+    this.playerAircraft = null;
+    this.crouched = false;
+
+    const heli = this.armyHeli;
+    if (heli) {
+      this.seatCrewInArmyHelicopter(heli);
+      heli.pos.set(60.5, 12.2, 4.0);
+      heli.yaw = 0.0;
+      heli.pitch = 0.04;
+      heli.roll = -0.14;
+      heli.syncTransform();
+      heli.marcSeat.getWorldPosition(this.playerPos);
+    }
+
+    this.clearCorruptedAttackers();
+    this.fcAirSpawned = 0;
+    this.fcAirKills = 0;
+    for (let i = 0; i < 16; i++) {
+      this.spawnFullCorruptEnemy('fc_air', this.fcAirSpawned++);
+    }
+
+    this.fullCorruptPhase = 'heli_fight';
+    this.fcHeliFlightTime = 0;
+    this.cwHeliFireCooldown = 0;
+    this.cwMiggyHeliCooldown = 0.25;
+    this.wantedLevel = 0;
+    this.wantedCooldown = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+
+    this.camYaw = -Math.PI * 0.5;
+    this.camPitch = 0.56;
+    this.updateCamera(0.016);
+    this.showToast('Man the turret! Shoot all 100 corrupted people & drug dealers!');
+    this.emitHud();
+  }
+
+  private updateFullCorruptHeliFight(dt: number): void {
+    const heli = this.armyHeli;
+    if (!heli) return;
+
+    this.fcHeliFlightTime += dt;
+    if (this.cwHeliFireCooldown > 0) this.cwHeliFireCooldown -= dt;
+
+    const orbitT = this.fcHeliFlightTime * 0.34;
+    const hx = 59.5 + Math.sin(orbitT) * 5.2;
+    const hz = Math.sin(orbitT * 0.55) * 20.0;
+    const hy = 12.2 + Math.sin(this.fcHeliFlightTime * 1.4) * 0.35;
+    heli.pos.set(hx, hy, hz);
+    const desiredYaw = Math.atan2(0 - hz, -(48 - hx));
+    heli.yaw = dampAngle(heli.yaw, desiredYaw, 2.4, dt);
+    heli.pitch = 0.04;
+    heli.roll = -0.16;
+    heli.syncTransform();
+
+    heli.marcSeat.getWorldPosition(this.playerPos);
+    this.playerYaw = this.camYaw;
+    this.playerLocomotion = 'drive';
+    this.playerGrounded = false;
+
+    this.playerRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+    this.characterRigs.miggy.updateAnimation('drive', dt, 0, this.elapsed + 0.35, 0, 0);
+    this.characterRigs.zach.updateAnimation('drive', dt, 0, this.elapsed + 0.7, 0, 0);
+    this.fcMackenzieRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.8, 0, 0);
+    this.fcKirsRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.95, 0, 0);
+
+    if (this.leftMouseDown || this.keys['KeyJ'] || this.keys['KeyE'] || this.virtualFire) {
+      this.fireHelicopterMg();
+    }
+
+    let activeAlive = 0;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (!p.isCorruptedAttacker || p.corruptionStage !== 'fc_air') continue;
+      if (p.alive) {
+        activeAlive++;
+      } else if (!p.cwCountedDead) {
+        p.cwCountedDead = true;
+        p.corpseDisposeTimer = 2.6;
+        this.fcAirKills++;
+      }
+    }
+    while (activeAlive < 16 && this.fcAirSpawned < 100) {
+      this.spawnFullCorruptEnemy('fc_air', this.fcAirSpawned++);
+      activeAlive++;
+    }
+
+    this.cwMiggyHeliCooldown -= dt;
+    const miggyTarget = this.findClosestFullCorruptEnemy(heli.pos, 'fc_air', 75);
+    if (miggyTarget) {
+      heli.aimGunWorld('miggy', this._v1.set(miggyTarget.pos.x, miggyTarget.pos.y + 1.1, miggyTarget.pos.z));
+      if (this.cwMiggyHeliCooldown <= 0) {
+        this.cwMiggyHeliCooldown = 0.24;
+        heli.triggerMuzzleFlash('miggy');
+        heli.getMuzzleWorldPos('miggy', this._muzzlePos);
+        this.audio.playHeavyMgShot(0.45);
+        this._hitPos.set(
+          miggyTarget.pos.x + (Math.random() - 0.5) * 0.2,
+          miggyTarget.pos.y + 1.15,
+          miggyTarget.pos.z + (Math.random() - 0.5) * 0.2,
+        );
+        this.tracers.spawn(this._muzzlePos, this._hitPos, 1.15);
+        const dirX = this._hitPos.x - this._muzzlePos.x;
+        const dirZ = this._hitPos.z - this._muzzlePos.z;
+        const fLen = Math.hypot(dirX, dirZ) || 1;
+        this.particles.spawnBlood(this._hitPos, this._v2.set(dirX / fLen, 0.35, dirZ / fLen), 1.1);
+        miggyTarget.hp = Math.max(0, miggyTarget.hp - 48);
+        if (miggyTarget.hp <= 0 && miggyTarget.alive) {
+          miggyTarget.alive = false;
+          miggyTarget.deadRagdollFrozen = false;
+          miggyTarget.isActivelySpeakingUntil = 0;
+          if (miggyTarget.weaponAttachment) miggyTarget.weaponAttachment.root.visible = false;
+          if (miggyTarget.state !== 'ragdoll') {
+            miggyTarget.state = 'ragdoll';
+            miggyTarget.rig.startRagdoll(
+              new THREE.Vector3((dirX / fLen) * 4.5, 1.2, (dirZ / fLen) * 4.5),
+              new THREE.Vector3((Math.random() - 0.5) * 5, 2, (Math.random() - 0.5) * 5),
+            );
+          }
+          this.cash += 60;
+        }
+      }
+    }
+
+    if (this.fcAirKills >= 100 || (this.fcAirSpawned >= 100 && activeAlive === 0)) {
+      this.fcAirKills = 100;
+      this.beginFullCorruptHeliBoss();
+    }
+  }
+
+  private beginFullCorruptHeliBoss(): void {
+    this.clearCorruptedAttackers();
+    if (this.fcEnemyHeli) {
+      this.scene.remove(this.fcEnemyHeli.root);
+      this.fcEnemyHeli.dispose();
+    }
+    for (const r of this.fcEnemyHeliPassengers) r.dispose();
+    this.fcEnemyHeliPassengers = [];
+
+    this.fcEnemyHeli = new ArmyHelicopter(this.shouldCastShadows(), {
+      variant: 'corrupted',
+      labelText: 'CORRUPT  ·  66',
+    });
+    this.fcEnemyHeli.pos.set(22, 17, 14);
+    this.fcEnemyHeli.yaw = 0.5;
+    this.fcEnemyHeli.syncTransform();
+    this.scene.add(this.fcEnemyHeli.root);
+
+    // Seat 6 armed corrupted passengers inside enemy helicopter
+    for (let i = 0; i < this.fcEnemyHeli.corruptedSeats.length; i++) {
+      const rig = new HumanoidRig(
+        {
+          skinColor: i % 2 === 0 ? 0xe0ac69 : 0xc68642,
+          shirtColor: i % 2 === 0 ? 0x18181b : 0x7f1d1d,
+          pantsColor: 0x090d16,
+          shoeColor: 0x0f172a,
+          hairColor: 0x171717,
+          gender: 'male',
+          hairStyle: 'short',
+          hasSunglasses: true,
+        },
+        this.textures.contactShadow,
+        false,
+      );
+      this.fcEnemyHeli.corruptedSeats[i].add(rig.root);
+      rig.root.position.set(0, -0.34, 0);
+      rig.updateAnimation('drive', 0.016, 0, i * 0.4, 0, 0);
+      this.fcEnemyHeliPassengers.push(rig);
+    }
+
+    this.fcEnemyHeliHp = 900;
+    this.fcEnemyHeliMaxHp = 900;
+    this.fcEnemyHeliAngle = 0;
+    this.fcEnemyHeliFireCooldown = 0.9;
+    this.fcEnemyHeliOnFireTriggered = false;
+    this.fullCorruptPhase = 'heli_boss';
+    this.fcHeliFlightTime = 0;
+    this.camYaw = -Math.PI * 0.5;
+    this.camPitch = 0.06;
+    this.audio.playCheckpointChime(true);
+    this.speakProtagonist(
+      'marc',
+      'Whoa! Another helicopter filled with corrupted people! Shoot it down!',
+      true,
+      3.5,
+      'angry',
+    );
+    this.showToast('Another corrupted helicopter! Shoot it until it catches fire and explodes!');
+    this.emitHud();
+  }
+
+  private updateFullCorruptHeliBoss(dt: number): void {
+    const heli = this.armyHeli;
+    const enemyHeli = this.fcEnemyHeli;
+    if (!heli || !enemyHeli) return;
+
+    this.fcHeliFlightTime += dt;
+    if (this.cwHeliFireCooldown > 0) this.cwHeliFireCooldown -= dt;
+
+    // Speed up our bigger helicopter once enemy helicopter catches fire!
+    const speedFactor = this.fcEnemyHeliOnFireTriggered ? 1.85 : 1.0;
+    this.fcEnemyHeliAngle += dt * 0.48 * speedFactor;
+
+    const hx = 56.0 + Math.sin(this.fcEnemyHeliAngle * 0.65) * (this.fcEnemyHeliOnFireTriggered ? 11.5 : 5.5);
+    const hz = Math.cos(this.fcEnemyHeliAngle * 0.45) * (this.fcEnemyHeliOnFireTriggered ? 19.0 : 12.0);
+    const hy = 15.5 + Math.sin(this.fcHeliFlightTime * 1.6) * 0.6;
+    heli.pos.set(hx, hy, hz);
+
+    // Position enemy corrupted helicopter clearly west of our open turret door so aiming is intuitive
+    const ex = 27.5 + Math.cos(this.fcEnemyHeliAngle) * 7.5;
+    const ez = hz * 0.72 + Math.sin(this.fcEnemyHeliAngle * 1.15) * 9.5;
+    const ey = 16.2 + Math.cos(this.fcHeliFlightTime * 1.8) * 0.9;
+    enemyHeli.pos.set(ex, ey, ez);
+    enemyHeli.yaw = dampAngle(enemyHeli.yaw, Math.atan2(hx - ex, hz - ez), 3.0, dt);
+    enemyHeli.pitch = 0.08;
+    enemyHeli.roll = -0.14;
+    enemyHeli.syncTransform();
+
+    // Keep our open -X turret door oriented toward the enemy helicopter
+    const desiredYaw = Math.atan2(ez - hz, -(ex - hx));
+    heli.yaw = dampAngle(heli.yaw, desiredYaw, 3.6, dt);
+    heli.pitch = this.fcEnemyHeliOnFireTriggered ? 0.14 : 0.04;
+    heli.roll = this.fcEnemyHeliOnFireTriggered ? -0.26 : -0.14;
+    heli.syncTransform();
+
+    heli.marcSeat.getWorldPosition(this.playerPos);
+    this.playerYaw = this.camYaw;
+    this.playerLocomotion = 'drive';
+    this.playerGrounded = false;
+
+    this.playerRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+    this.characterRigs.miggy.updateAnimation('drive', dt, 0, this.elapsed + 0.35, 0, 0);
+    this.characterRigs.zach.updateAnimation('drive', dt, 0, this.elapsed + 0.7, 0, 0);
+    this.fcMackenzieRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.8, 0, 0);
+    this.fcKirsRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.95, 0, 0);
+
+    // Enemy helicopter fires tracers back
+    this.fcEnemyHeliFireCooldown -= dt;
+    if (this.fcEnemyHeliFireCooldown <= 0) {
+      this.fcEnemyHeliFireCooldown = 0.42 + Math.random() * 0.28;
+      enemyHeli.getCenterWorldPos(this._muzzlePos);
+      this._v2.copy(heli.pos).add(new THREE.Vector3(0, 1.4, 0));
+      this.firePoliceShot(this._muzzlePos, this._v2, 'rifle', 0.2, 4);
+    }
+
+    if (this.leftMouseDown || this.keys['KeyJ'] || this.keys['KeyE'] || this.virtualFire) {
+      this.fireHelicopterMg();
+    }
+  }
+
+  private triggerFullCorruptHeliExplosion(): void {
+    const enemyHeli = this.fcEnemyHeli;
+    const expPos = new THREE.Vector3();
+    if (enemyHeli) {
+      enemyHeli.getCenterWorldPos(expPos);
+      for (let i = 0; i < 6; i++) {
+        this.particles.spawnSpark(
+          expPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 3)),
+          new THREE.Vector3((Math.random() - 0.5) * 14, 3 + Math.random() * 6, (Math.random() - 0.5) * 14),
+        );
+        this.particles.spawnSmoke(
+          expPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3.5, Math.random() * 2, (Math.random() - 0.5) * 3.5)),
+          new THREE.Vector3((Math.random() - 0.5) * 6, 3 + Math.random() * 4, (Math.random() - 0.5) * 6),
+        );
+      }
+      this.scene.remove(enemyHeli.root);
+      enemyHeli.dispose();
+      this.fcEnemyHeli = null;
+    }
+    for (const r of this.fcEnemyHeliPassengers) r.dispose();
+    this.fcEnemyHeliPassengers = [];
+
+    this.audio.playExplosion(1.15);
+    this.fcCameraShake = 0.55;
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.playerRig.setFirstPersonHidden(false);
+
+    this.fullCorruptPhase = 'heli_explosion_dialogue';
+    this.fcCutsceneTimer = 0;
+    this.fcCutsceneBeat = 0;
+    this.fcBeatTriggeredAt = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+
+    if (this.armyHeli) {
+      this.cwHeliStartPos.copy(this.armyHeli.pos);
+    }
+    this.emitHud();
+  }
+
+  private updateFullCorruptExplosionDialogue(dt: number): void {
+    this.fcCutsceneTimer += dt;
+    const t = this.fcCutsceneTimer;
+    const heli = this.armyHeli;
+    if (!heli) return;
+
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      if (this.stepSpeechEntry(this.activeSpeeches[i])) {
+        this.activeSpeeches.splice(i, 1);
+      }
+    }
+
+    // Helicopter banks away fast toward the other tower helipad during shocked reactions
+    const flyP = THREE.MathUtils.clamp(t / 7.5, 0, 1);
+    const targetHoverX = 76.0;
+    const targetHoverY = 29.2;
+    const targetHoverZ = -38.0;
+    heli.pos.set(
+      THREE.MathUtils.lerp(this.cwHeliStartPos.x, targetHoverX, flyP),
+      THREE.MathUtils.lerp(this.cwHeliStartPos.y, targetHoverY, flyP),
+      THREE.MathUtils.lerp(this.cwHeliStartPos.z, targetHoverZ, flyP),
+    );
+    heli.yaw = dampAngle(heli.yaw, Math.atan2(-30 - heli.pos.z, -(90 - heli.pos.x)), 2.5, dt);
+    heli.pitch = 0.1 * (1 - flyP * 0.6);
+    heli.roll = -0.18 * (1 - flyP * 0.5);
+    heli.syncTransform();
+
+    const since = t - this.fcBeatTriggeredAt;
+    if (this.fcCutsceneBeat === 0 && t >= 0.4) {
+      this.fcCutsceneBeat = 1;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist('marc', 'What the fuck was that!', true, 2.5, 'angry');
+      this.emitHud();
+    } else if (
+      this.fcCutsceneBeat === 1 &&
+      since >= 1.2 &&
+      (!this.audio.isSpeakingVoice() || since >= 2.6)
+    ) {
+      this.fcCutsceneBeat = 2;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist('miggy', 'That was fucking crazy!', true, 2.5, 'angry');
+      this.emitHud();
+    } else if (
+      this.fcCutsceneBeat === 2 &&
+      since >= 1.2 &&
+      (!this.audio.isSpeakingVoice() || since >= 2.6)
+    ) {
+      this.fcCutsceneBeat = 3;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist('zach', 'What the fuck!', true, 2.3, 'angry');
+      this.emitHud();
+    } else if (
+      this.fcCutsceneBeat === 3 &&
+      since >= 1.2 &&
+      (!this.audio.isSpeakingVoice() || since >= 2.6)
+    ) {
+      this.beginFullCorruptHelipadClear();
+      return;
+    }
+
+    this.playerRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, this.fcCutsceneBeat === 1);
+    this.characterRigs.miggy.updateAnimation('drive', dt, 0, this.elapsed + 0.35, 0, 0, this.fcCutsceneBeat === 2);
+    this.characterRigs.zach.updateAnimation('drive', dt, 0, this.elapsed + 0.7, 0, 0, this.fcCutsceneBeat === 3);
+    this.fcMackenzieRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.8, 0, 0);
+    this.fcKirsRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.95, 0, 0);
+
+    this.camPos.set(heli.pos.x - 5.5, heli.pos.y + 2.1, heli.pos.z + 3.4);
+    this.camTarget.set(heli.pos.x, heli.pos.y + 1.4, heli.pos.z);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      false,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.particles.update(dt);
+    this.tracers.update(dt);
+    heli.update(dt);
+    this.updateAudio();
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private beginFullCorruptHelipadClear(): void {
+    this.switchActiveCharacterSilent('marc');
+    this.clearCorruptedAttackers();
+
+    const heli = this.armyHeli;
+    if (heli) {
+      heli.pos.set(76.0, 29.2, -38.0);
+      heli.yaw = Math.atan2(-30 - -38.0, -(90 - 76.0));
+      heli.pitch = 0.04;
+      heli.roll = -0.1;
+      heli.syncTransform();
+      heli.marcSeat.getWorldPosition(this.playerPos);
+    }
+
+    this.fcHelipadSpawned = 0;
+    this.fcHelipadKills = 0;
+    for (let i = 0; i < 14; i++) {
+      this.spawnFullCorruptEnemy('fc_helipad', this.fcHelipadSpawned++);
+    }
+
+    this.fullCorruptPhase = 'helipad_clear';
+    this.fcHeliFlightTime = 0;
+    this.cwHeliFireCooldown = 0;
+
+    // Aim turret down at the Bayview Corp Tower helipad (90, 22.14, -30)
+    const dx = 90 - (heli?.pos.x ?? 76);
+    const dz = -30 - (heli?.pos.z ?? -38);
+    this.camYaw = Math.atan2(dx, dz);
+    this.camPitch = 0.42;
+    this.updateCamera(0.016);
+    this.showToast('The other helipad is blocked by corrupted people! Shoot them all down!');
+    this.emitHud();
+  }
+
+  private updateFullCorruptHelipadClear(dt: number): void {
+    const heli = this.armyHeli;
+    if (!heli) return;
+
+    this.fcHeliFlightTime += dt;
+    if (this.cwHeliFireCooldown > 0) this.cwHeliFireCooldown -= dt;
+
+    // Gentle hover orbit right beside/above other_tower_roof helipad (90, 22.14, -30)
+    const hx = 76.0 + Math.sin(this.fcHeliFlightTime * 0.5) * 2.2;
+    const hz = -36.0 + Math.cos(this.fcHeliFlightTime * 0.4) * 5.0;
+    const hy = 29.0 + Math.sin(this.fcHeliFlightTime * 1.4) * 0.35;
+    heli.pos.set(hx, hy, hz);
+    const desiredYaw = Math.atan2(-30 - hz, -(90 - hx));
+    heli.yaw = dampAngle(heli.yaw, desiredYaw, 3.0, dt);
+    heli.pitch = 0.04;
+    heli.roll = -0.12;
+    heli.syncTransform();
+
+    heli.marcSeat.getWorldPosition(this.playerPos);
+    this.playerYaw = this.camYaw;
+    this.playerLocomotion = 'drive';
+    this.playerGrounded = false;
+
+    this.playerRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+    this.characterRigs.miggy.updateAnimation('drive', dt, 0, this.elapsed + 0.35, 0, 0);
+    this.characterRigs.zach.updateAnimation('drive', dt, 0, this.elapsed + 0.7, 0, 0);
+    this.fcMackenzieRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.8, 0, 0);
+    this.fcKirsRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.95, 0, 0);
+
+    if (this.leftMouseDown || this.keys['KeyJ'] || this.keys['KeyE'] || this.virtualFire) {
+      this.fireHelicopterMg();
+    }
+
+    let activeAlive = 0;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (!p.isCorruptedAttacker || p.corruptionStage !== 'fc_helipad') continue;
+      if (p.alive) {
+        activeAlive++;
+      } else if (!p.cwCountedDead) {
+        p.cwCountedDead = true;
+        p.corpseDisposeTimer = 2.4;
+        this.fcHelipadKills++;
+      }
+    }
+
+    if (this.fcHelipadKills >= 14 || activeAlive === 0) {
+      this.fcHelipadKills = 14;
+      this.beginFullCorruptHeliLandExhausted();
+    }
+  }
+
+  private beginFullCorruptHeliLandExhausted(): void {
+    this.clearCorruptedAttackers();
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.playerRig.setFirstPersonHidden(false);
+
+    if (this.armyHeli) {
+      this.cwHeliStartPos.copy(this.armyHeli.pos);
+      this.cwHeliStartYaw = this.armyHeli.yaw;
+    }
+    this.fullCorruptPhase = 'heli_land_exhausted';
+    this.fcCutsceneTimer = 0;
+    this.fcCutsceneBeat = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+    this.emitHud();
+  }
+
+  private updateFullCorruptHeliLandExhausted(dt: number): void {
+    this.fcCutsceneTimer += dt;
+    const t = this.fcCutsceneTimer;
+    const heli = this.armyHeli;
+    if (!heli) return;
+
+    const otherRoof = this.world.query.rooftopDecks.find((d) => d.id === 'other_tower_roof');
+    const landX = otherRoof?.helipadX ?? 90.0;
+    const landY = otherRoof?.y ?? 22.14;
+    const landZ = otherRoof?.helipadZ ?? -30.0;
+
+    if (t <= 3.6) {
+      const p = THREE.MathUtils.smoothstep(t / 3.6, 0, 1);
+      heli.pos.set(
+        THREE.MathUtils.lerp(this.cwHeliStartPos.x, landX, p),
+        THREE.MathUtils.lerp(this.cwHeliStartPos.y, landY + 0.06, p),
+        THREE.MathUtils.lerp(this.cwHeliStartPos.z, landZ, p),
+      );
+      heli.yaw = dampAngle(this.cwHeliStartYaw, 0.0, 4.0, dt);
+      heli.pitch = 0.06 * Math.sin(p * Math.PI);
+      heli.roll = -0.1 * (1 - p);
+      heli.syncTransform();
+      this.camPos.set(landX - 11.5, landY + 5.2, landZ + 11.0);
+      this.camTarget.set(heli.pos.x, heli.pos.y + 1.4, heli.pos.z);
+    } else {
+      heli.pos.set(landX, landY + 0.05, landZ);
+      heli.pitch = 0;
+      heli.roll = 0;
+      heli.syncTransform();
+      if (t >= 3.8 && t < 4.7) {
+        this.introFadeOpacity = THREE.MathUtils.clamp((t - 3.8) / 0.9, 0, 1);
+      } else if (t >= 4.7) {
+        this.finishFullCorruptHeliToExhaustedRooftop(landX, landY, landZ);
+        return;
+      }
+      this.camPos.set(landX - 9.0, landY + 3.2, landZ + 8.5);
+      this.camTarget.set(landX, landY + 1.4, landZ);
+    }
+
+    this.playerRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+    this.characterRigs.miggy.updateAnimation('drive', dt, 0, this.elapsed + 0.35, 0, 0);
+    this.characterRigs.zach.updateAnimation('drive', dt, 0, this.elapsed + 0.7, 0, 0);
+    this.fcMackenzieRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.8, 0, 0);
+    this.fcKirsRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.95, 0, 0);
+
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      false,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.particles.update(dt);
+    this.tracers.update(dt);
+    heli.update(dt);
+    this.updateAudio();
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private finishFullCorruptHeliToExhaustedRooftop(landX: number, landY: number, landZ: number): void {
+    // Cleanup bigger helicopter now that Kirs & Mackenzie safely dropped off the trio
+    for (const cid of CHARACTER_ORDER) {
+      const rig = this.characterRigs[cid];
+      rig.stopRagdoll();
+      rig.root.parent?.remove(rig.root);
+      this.scene.add(rig.root);
+      this.protagonistStates[cid].vehicle = null;
+      this.protagonistStates[cid].aircraft = null;
+      this.protagonistStates[cid].locomotion = 'idle';
+    }
+    this.fcMackenzieRig?.root.parent?.remove(this.fcMackenzieRig.root);
+    this.fcMackenzieRig?.dispose();
+    this.fcMackenzieRig = null;
+    this.fcKirsRig?.root.parent?.remove(this.fcKirsRig.root);
+    this.fcKirsRig?.dispose();
+    this.fcKirsRig = null;
+    if (this.armyHeli) {
+      this.scene.remove(this.armyHeli.root);
+      this.armyHeli.dispose();
+      this.armyHeli = null;
+    }
+
+    this.switchActiveCharacterSilent('marc');
+    this.equippedWeapon = 'fists';
+    this.weaponAttachment.setEquipped('fists');
+    this.weaponAttachment.root.visible = false;
+    this.playerRig.setWeaponPose('none', false, 0, false, 0);
+    this.playerRig.setFirstPersonHidden(this.firstPerson);
+    this.stamina = 16; // Marc is exhausted & tired!
+
+    this.playerPos.set(landX - 3.6, landY, landZ - 1.5);
+    this.playerYaw = 0.0;
+    this.playerGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+
+    this.protagonistStates.miggy.pos.set(landX - 4.4, landY, landZ - 3.3);
+    this.protagonistStates.miggy.yaw = 0;
+    this.characterRigs.miggy.root.position.copy(this.protagonistStates.miggy.pos);
+    this.characterRigs.miggy.root.rotation.set(0, 0, 0);
+    this.characterRigs.miggy.setWeaponPose('none', false, 0, false, 0);
+
+    this.protagonistStates.zach.pos.set(landX - 2.6, landY, landZ - 3.3);
+    this.protagonistStates.zach.yaw = 0;
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.characterRigs.zach.root.rotation.set(0, 0, 0);
+    this.characterRigs.zach.setWeaponPose('none', false, 0, false, 0);
+
+    this.fullCorruptPhase = 'elevator_prompt';
+    this.introFadeOpacity = 1.0;
+    this.introPostFadeTimer = 0.9;
+    this.introPostFadeDuration = 0.9;
+    this.introPostFadePeak = 1.0;
+    this.camYaw = 0;
+    this.camPitch = 0.24;
+    this.snapCameraToPlayer();
+    this.speakProtagonist(
+      'marc',
+      "Ugh... I'm completely exhausted... Let's take the elevator down.",
+      true,
+      3.6,
+      'calm',
+    );
+    this.showToast('Marc is exhausted! Head to the rooftop beacon and press "Take an elevator"');
+    this.emitHud();
+  }
+
+  private updateFullCorruptCrewFollow(dt: number): void {
+    const offsets: { id: 'miggy' | 'zach'; side: number; back: number }[] = [
+      { id: 'miggy', side: -1.35, back: 1.7 },
+      { id: 'zach', side: 1.35, back: 1.7 },
+    ];
+    for (const entry of offsets) {
+      const st = this.protagonistStates[entry.id];
+      const rig = this.characterRigs[entry.id];
+      const tx = this.playerPos.x - Math.sin(this.playerYaw) * entry.back + Math.cos(this.playerYaw) * entry.side;
+      const tz = this.playerPos.z - Math.cos(this.playerYaw) * entry.back - Math.sin(this.playerYaw) * entry.side;
+      const dx = tx - st.pos.x;
+      const dz = tz - st.pos.z;
+      const d = Math.hypot(dx, dz);
+      let spd = 0;
+      if (d > 0.65) {
+        spd = d > 3.2 ? 4.4 : 2.6;
+        st.pos.x += (dx / d) * spd * dt;
+        st.pos.z += (dz / d) * spd * dt;
+        st.yaw = dampAngle(st.yaw, Math.atan2(dx, dz), 10, dt);
+        st.locomotion = spd > 3.6 ? 'run' : 'walk';
+      } else {
+        st.yaw = dampAngle(st.yaw, this.playerYaw, 6, dt);
+        st.locomotion = 'idle';
+      }
+      const gy = this.getWalkableSurfaceY(st.pos.x, st.pos.z, st.pos.y);
+      st.pos.y = gy;
+      rig.root.position.copy(st.pos);
+      rig.root.rotation.set(0, st.yaw, 0);
+      rig.updateAnimation(st.locomotion, dt, spd, this.elapsed + (entry.id === 'miggy' ? 0.3 : 0.7), 0, gy, false);
+    }
+  }
+
+  private startFullCorruptElevatorCutscene(): void {
+    this.cancelVehicleTransition();
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.crouched = false;
+    this.weaponWheelOpen = false;
+    this.characterWheelOpen = false;
+    this.rooftopBeaconGroup.visible = false;
+    this.nearElevatorPortal = null;
+
+    for (const d of this.fcElevatorDisposables) d.dispose();
+    this.fcElevatorDisposables = [];
+    if (this.fcElevatorCabin) {
+      this.scene.remove(this.fcElevatorCabin);
+      this.fcElevatorCabin = null;
+    }
+
+    // Build descending 3D glass-and-steel elevator cabin at Bayview Corp Tower
+    const cabin = new THREE.Group();
+    const floorGeo = new THREE.BoxGeometry(3.8, 0.2, 3.8);
+    const frameGeo = new THREE.BoxGeometry(0.14, 2.8, 0.14);
+    const wallGeo = new THREE.BoxGeometry(3.8, 2.8, 0.1);
+    const phoneBodyGeo = new THREE.BoxGeometry(0.08, 0.15, 0.018);
+    const phoneScreenGeo = new THREE.PlaneGeometry(0.068, 0.125);
+
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.5 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.85 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.32, roughness: 0.12 });
+    const phoneBodyMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.3, metalness: 0.7 });
+    const phoneScreenMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+    this.fcElevatorDisposables.push(
+      floorGeo,
+      frameGeo,
+      wallGeo,
+      phoneBodyGeo,
+      phoneScreenGeo,
+      floorMat,
+      steelMat,
+      glassMat,
+      phoneBodyMat,
+      phoneScreenMat,
+    );
+
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.position.y = -0.1;
+    cabin.add(floorMesh);
+
+    const backWall = new THREE.Mesh(wallGeo, steelMat);
+    backWall.position.set(0, 1.4, -1.85);
+    cabin.add(backWall);
+
+    const sideWallL = new THREE.Mesh(wallGeo, glassMat);
+    sideWallL.rotation.y = Math.PI * 0.5;
+    sideWallL.position.set(-1.85, 1.4, 0);
+    const sideWallR = new THREE.Mesh(wallGeo, glassMat);
+    sideWallR.rotation.y = Math.PI * 0.5;
+    sideWallR.position.set(1.85, 1.4, 0);
+    cabin.add(sideWallL, sideWallR);
+
+    for (const [fx, fz] of [[-1.85, -1.85], [1.85, -1.85], [-1.85, 1.85], [1.85, 1.85]]) {
+      const post = new THREE.Mesh(frameGeo, steelMat);
+      post.position.set(fx, 1.4, fz);
+      cabin.add(post);
+    }
+
+    cabin.position.set(94.2, 22.14, -30.0);
+    this.scene.add(cabin);
+    this.fcElevatorCabin = cabin;
+
+    // Seat/stand Marc, Miggy & Zach inside descending elevator; attach glowing phones to Marc & Miggy
+    const buildPhoneMesh = () => {
+      const g = new THREE.Group();
+      const b = new THREE.Mesh(phoneBodyGeo, phoneBodyMat);
+      const s = new THREE.Mesh(phoneScreenGeo, phoneScreenMat);
+      s.position.z = 0.011;
+      g.add(b, s);
+      return g;
+    };
+
+    this.fcPhoneMarc = buildPhoneMesh();
+    this.fcPhoneMiggy = buildPhoneMesh();
+
+    for (const cid of CHARACTER_ORDER) {
+      const rig = this.characterRigs[cid];
+      rig.stopRagdoll();
+      rig.setWeaponPose('none', false, 0, false, 0);
+      rig.root.parent?.remove(rig.root);
+      this.scene.add(rig.root);
+      rig.setFirstPersonHidden(false);
+    }
+    this.weaponAttachment.root.visible = false;
+
+    this.fcPhoneMarc.position.set(0, -0.24, 0.08);
+    this.fcPhoneMarc.rotation.set(-0.95, 0, 0);
+    this.characterRigs.marc.rElbow.add(this.fcPhoneMarc);
+
+    this.fcPhoneMiggy.position.set(0, -0.24, 0.08);
+    this.fcPhoneMiggy.rotation.set(-0.95, 0, 0);
+    this.characterRigs.miggy.rElbow.add(this.fcPhoneMiggy);
+
+    this.fullCorruptPhase = 'elevator_cutscene';
+    this.fcCutsceneTimer = 0;
+    this.fcCutsceneBeat = 0;
+    this.fcBeatTriggeredAt = 0;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+    this.audio.playSaveConfirm();
+    this.emitHud();
+  }
+
+  private updateFullCorruptElevatorCutscene(dt: number): void {
+    this.fcCutsceneTimer += dt;
+    const t = this.fcCutsceneTimer;
+    const cabin = this.fcElevatorCabin;
+    if (!cabin) return;
+
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      if (this.stepSpeechEntry(this.activeSpeeches[i])) {
+        this.activeSpeeches.splice(i, 1);
+      }
+    }
+
+    const p = THREE.MathUtils.smoothstep(t / 8.5, 0, 1);
+    const elevY = THREE.MathUtils.lerp(22.14, 0.14, p);
+    cabin.position.set(94.2, elevY, -30.0);
+
+    // Position trio neatly inside descending cabin facing West (-PI/2)
+    this.playerPos.set(93.8, elevY, -29.2);
+    this.playerYaw = -Math.PI * 0.5;
+    this.characterRigs.marc.root.position.copy(this.playerPos);
+    this.characterRigs.marc.root.rotation.set(0, this.playerYaw, 0);
+
+    this.protagonistStates.miggy.pos.set(94.6, elevY, -30.2);
+    this.protagonistStates.miggy.yaw = -Math.PI * 0.5;
+    this.characterRigs.miggy.root.position.copy(this.protagonistStates.miggy.pos);
+    this.characterRigs.miggy.root.rotation.set(0, -Math.PI * 0.5, 0);
+
+    this.protagonistStates.zach.pos.set(93.9, elevY, -31.1);
+    this.protagonistStates.zach.yaw = -Math.PI * 0.5;
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.characterRigs.zach.root.rotation.set(0, -Math.PI * 0.5, 0);
+
+    this.characterRigs.marc.updateAnimation('idle', dt, 0, this.elapsed, 0, elevY, this.elapsed < this.protagonistTalkUntil.marc);
+    this.characterRigs.miggy.updateAnimation('idle', dt, 0, this.elapsed + 0.4, 0, elevY, false);
+    this.characterRigs.zach.updateAnimation('idle', dt, 0, this.elapsed + 0.8, 0, elevY, this.elapsed < this.protagonistTalkUntil.zach);
+
+    // Marc & Miggy scrolling on their phones inside elevator!
+    this.characterRigs.marc.head.rotation.x = 0.34;
+    this.characterRigs.marc.rShoulder.rotation.set(-0.82, 0.25, 0);
+    this.characterRigs.marc.rElbow.rotation.set(-0.96 + Math.sin(this.elapsed * 12) * 0.08, 0, 0);
+
+    this.characterRigs.miggy.head.rotation.x = 0.36;
+    this.characterRigs.miggy.rShoulder.rotation.set(-0.84, 0.25, 0);
+    this.characterRigs.miggy.rElbow.rotation.set(-0.98 + Math.cos(this.elapsed * 11) * 0.08, 0, 0);
+
+    const since = t - this.fcBeatTriggeredAt;
+    if (this.fcCutsceneBeat === 0 && t >= 1.1) {
+      this.fcCutsceneBeat = 1;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist('marc', 'That was a tough situation.', true, 3.0, 'calm');
+      this.emitHud();
+    } else if (
+      this.fcCutsceneBeat === 1 &&
+      since >= 1.5 &&
+      (!this.audio.isSpeakingVoice() || since >= 3.2)
+    ) {
+      this.fcCutsceneBeat = 2;
+      this.fcBeatTriggeredAt = t;
+      this.speakProtagonist('zach', 'Yeah man, Miggy, I agree with you.', true, 3.2, 'calm');
+      this.emitHud();
+    }
+
+    // Smooth camera inside descending glass elevator facing Marc & Miggy scrolling their phones
+    this.camPos.set(91.4, elevY + 1.85, -28.6);
+    this.camTarget.set(94.1, elevY + 1.28, -30.1);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      elevY < 4.5,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.updateInteriorLightsVisibility(94.2, -30.0);
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+
+    if (t >= 8.6 && this.fcCutsceneBeat >= 2 && (!this.audio.isSpeakingVoice() || t >= 10.2)) {
+      this.finishFullCorruptElevatorCutscene();
+    }
+  }
+
+  private finishFullCorruptElevatorCutscene(): void {
+    if (this.fcPhoneMarc) {
+      this.fcPhoneMarc.parent?.remove(this.fcPhoneMarc);
+      this.fcPhoneMarc = null;
+    }
+    if (this.fcPhoneMiggy) {
+      this.fcPhoneMiggy.parent?.remove(this.fcPhoneMiggy);
+      this.fcPhoneMiggy = null;
+    }
+    if (this.fcElevatorCabin) {
+      this.scene.remove(this.fcElevatorCabin);
+      this.fcElevatorCabin = null;
+    }
+    for (const d of this.fcElevatorDisposables) d.dispose();
+    this.fcElevatorDisposables = [];
+
+    this.characterRigs.marc.head.rotation.x = 0;
+    this.characterRigs.miggy.head.rotation.x = 0;
+    this.beginFullCorruptGoingHome();
+  }
+
+  private beginFullCorruptGoingHome(): void {
+    // Cutscene ends inside Bayview Corp Tower 1st-floor interior; restore city NPCs & traffic
+    this.setNonEnemyNpcsSuppressed(false);
+
+    const floorY = 0.14;
+    this.playerPos.set(91.5, floorY, -28.8);
+    this.playerYaw = -Math.PI * 0.5;
+    this.characterRigs.marc.root.position.copy(this.playerPos);
+    this.characterRigs.marc.root.rotation.set(0, this.playerYaw, 0);
+
+    this.protagonistStates.miggy.pos.set(91.2, floorY, -30.2);
+    this.protagonistStates.miggy.yaw = -Math.PI * 0.5;
+    this.characterRigs.miggy.root.position.copy(this.protagonistStates.miggy.pos);
+    this.characterRigs.miggy.root.rotation.set(0, -Math.PI * 0.5, 0);
+
+    this.protagonistStates.zach.pos.set(91.2, floorY, -31.5);
+    this.protagonistStates.zach.yaw = -Math.PI * 0.5;
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.characterRigs.zach.root.rotation.set(0, -Math.PI * 0.5, 0);
+
+    // Spawn Zach & Miggy's car at curb (68.5, -30) and Marc's yellow Taxi at curb (68.5, -22.5)
+    this.fcCrewCar?.dispose();
+    this.fcCrewCar = new Vehicle(
+      this.nextVehicleId++,
+      'sedan',
+      0x334155,
+      this.textures.contactShadow,
+      this.isSoftwareGl,
+      this.isLowShaderMode(),
+      this.shouldCastShadows(),
+    );
+    this.fcCrewCar.pos.set(68.5, this.world.query.getGroundHeight(68.5, -30.0), -30.0);
+    this.fcCrewCar.yaw = Math.PI;
+    this.fcCrewCar.root.position.copy(this.fcCrewCar.pos);
+    this.fcCrewCar.root.rotation.y = this.fcCrewCar.yaw;
+    this.scene.add(this.fcCrewCar.root);
+
+    this.fcTaxiCar?.dispose();
+    this.fcTaxiCar = new Vehicle(
+      this.nextVehicleId++,
+      'sedan',
+      0xfacc15,
+      this.textures.contactShadow,
+      this.isSoftwareGl,
+      this.isLowShaderMode(),
+      this.shouldCastShadows(),
+    );
+    const taxiSignGeo = new THREE.BoxGeometry(0.62, 0.2, 0.34);
+    const taxiSignMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 0.75,
+      roughness: 0.3,
+    });
+    this.fcElevatorDisposables.push(taxiSignGeo, taxiSignMat);
+    const taxiRoofSign = new THREE.Mesh(taxiSignGeo, taxiSignMat);
+    taxiRoofSign.position.set(0, 1.54, -0.05);
+    this.fcTaxiCar.bodyPivot.add(taxiRoofSign);
+    this.fcTaxiCar.pos.set(68.5, this.world.query.getGroundHeight(68.5, -22.5), -22.5);
+    this.fcTaxiCar.yaw = Math.PI;
+    this.fcTaxiCar.root.position.copy(this.fcTaxiCar.pos);
+    this.fcTaxiCar.root.rotation.y = this.fcTaxiCar.yaw;
+    this.scene.add(this.fcTaxiCar.root);
+
+    this.fcTaxiDriverRig?.dispose();
+    this.fcTaxiDriverRig = new HumanoidRig(
+      {
+        skinColor: 0xc68642,
+        shirtColor: 0xf59e0b,
+        pantsColor: 0x0f172a,
+        shoeColor: 0x111827,
+        hairColor: 0x171717,
+        gender: 'male',
+        hairStyle: 'short',
+        hasCap: true,
+        capColor: 0x1e293b,
+      },
+      this.textures.contactShadow,
+      false,
+    );
+    this.fcTaxiCar.driverSeat.add(this.fcTaxiDriverRig.root);
+    this.fcTaxiDriverRig.root.position.set(0, -0.34, 0);
+    this.fcTaxiDriverRig.updateAnimation('drive', 0.016, 0, 0, 0, 0);
+
+    this.fullCorruptPhase = 'going_home';
+    this.fcGoingHomeTimer = 0;
+    this.fcCrewStep = 0; // 0: walk out interior to car, 1: drive to Zach & Miggy's House, 2: walk inside house, 3: done
+    this.fcCrewSubTimer = 0;
+    this.fcCrewWayIdx = 1;
+    this.fcTaxiStep = 0; // 0: walk out interior to taxi, 1: taxi drives to Marc's Safehouse, 2: step out, 3: done
+    this.fcTaxiWayIdx = 1;
+    this.activeSpeeches.length = 0;
+    this.audio.stopAllVoice();
+
+    this.camPos.set(85.0, 2.5, -27.5);
+    this.camTarget.set(91.0, 1.2, -30.0);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    this.showToast('Zach & Miggy heading home · Marc catching a taxi home...');
+    this.emitHud();
+  }
+
+  private updateFullCorruptGoingHome(dt: number): void {
+    this.fcGoingHomeTimer += dt;
+    const t = this.fcGoingHomeTimer;
+    const w = this.world.query;
+
+    for (let i = this.activeSpeeches.length - 1; i >= 0; i--) {
+      if (this.stepSpeechEntry(this.activeSpeeches[i])) {
+        this.activeSpeeches.splice(i, 1);
+      }
+    }
+
+    // 1. Bot-controlled Zach & Miggy -> exit building -> ride car -> arrive at Zach & Miggy's House -> walk inside!
+    const crewCar = this.fcCrewCar;
+    const zachRig = this.characterRigs.zach;
+    const miggyRig = this.characterRigs.miggy;
+    const zachSt = this.protagonistStates.zach;
+    const miggySt = this.protagonistStates.miggy;
+
+    if (this.fcCrewStep === 0 && crewCar) {
+      // Walk from interior cleanly through West door (82.5, -30) -> car at (68.5, -30)
+      const targetX = 68.5;
+      const targetZ = -30.0;
+      let arrived = true;
+      for (const [rig, st, zOff] of [
+        [zachRig, zachSt, -0.75] as const,
+        [miggyRig, miggySt, 0.75] as const,
+      ]) {
+        const destX = st.pos.x > 81.2 ? 81.0 : targetX;
+        const destZ = st.pos.x > 81.2 ? -30.0 + zOff * 0.4 : targetZ + zOff;
+        const dx = destX - st.pos.x;
+        const dz = destZ - st.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (st.pos.x > 81.2 || d > 1.25) {
+          arrived = false;
+          const spd = 4.2;
+          if (d > 0.05) {
+            st.pos.x += (dx / d) * spd * dt;
+            st.pos.z += (dz / d) * spd * dt;
+            st.pos.y = w.getGroundHeight(st.pos.x, st.pos.z);
+            st.yaw = dampAngle(st.yaw, Math.atan2(dx, dz), 10, dt);
+          }
+          rig.root.position.copy(st.pos);
+          rig.root.rotation.set(0, st.yaw, 0);
+          rig.updateAnimation('walk', dt, spd, this.elapsed + zOff, 0, st.pos.y, false);
+        }
+      }
+      if (arrived || t >= 6.8) {
+        this.fcCrewStep = 1;
+        this.fcCrewWayIdx = 1;
+        zachRig.root.parent?.remove(zachRig.root);
+        crewCar.driverSeat.add(zachRig.root);
+        zachRig.root.position.set(0, -0.32, 0);
+        zachRig.root.rotation.set(0, 0, 0);
+
+        miggyRig.root.parent?.remove(miggyRig.root);
+        crewCar.passengerSeat.add(miggyRig.root);
+        miggyRig.root.position.set(0, -0.32, 0);
+        miggyRig.root.rotation.set(0, 0, 0);
+        this.audio.playCarDoor();
+      }
+    } else if (this.fcCrewStep === 1 && crewCar) {
+      const crewRoute: [number, number][] = [
+        [68.5, -30.0],
+        [60.0, -30.0],
+        [60.0, -120.0],
+        [120.0, -120.0],
+        [120.0, -90.0],
+        [126.5, -90.0],
+      ];
+      const wp = crewRoute[this.fcCrewWayIdx];
+      if (wp) {
+        const dx = wp[0] - crewCar.pos.x;
+        const dz = wp[1] - crewCar.pos.z;
+        const d = Math.hypot(dx, dz);
+        const driveSpd = 21.0;
+        const step = Math.min(d, driveSpd * dt);
+        if (d > 0.4) {
+          crewCar.pos.x += (dx / d) * step;
+          crewCar.pos.z += (dz / d) * step;
+          crewCar.pos.y = w.getGroundHeight(crewCar.pos.x, crewCar.pos.z);
+          crewCar.yaw = dampAngle(crewCar.yaw, Math.atan2(dx, dz), 8, dt);
+        }
+        crewCar.syncCutsceneDrive(step, dt);
+        zachSt.pos.copy(crewCar.pos);
+        miggySt.pos.copy(crewCar.pos);
+        if (d < 1.1) this.fcCrewWayIdx++;
+      } else {
+        // Arrived in front of Zach & Miggy's House -> dismount and bot-walk inside door (139, -90)!
+        this.fcCrewStep = 2;
+        this.fcCrewSubTimer = 0;
+        zachRig.root.parent?.remove(zachRig.root);
+        this.scene.add(zachRig.root);
+        zachSt.pos.set(128.5, w.getGroundHeight(128.5, -91.0), -91.0);
+        zachRig.root.position.copy(zachSt.pos);
+
+        miggyRig.root.parent?.remove(miggyRig.root);
+        this.scene.add(miggyRig.root);
+        miggySt.pos.set(128.5, w.getGroundHeight(128.5, -89.0), -89.0);
+        miggyRig.root.position.copy(miggySt.pos);
+        this.audio.playCarDoor();
+      }
+      zachRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      miggyRig.updateAnimation('drive', dt, 0, this.elapsed + 0.3, 0, 0);
+    } else if (this.fcCrewStep === 2) {
+      this.fcCrewSubTimer += dt;
+      // Walk through Zach & Miggy's House West door (139, -90) inside to living room!
+      const targets: [HumanoidRig, ProtagonistState, number, number][] = [
+        [zachRig, zachSt, 144.5, -91.8],
+        [miggyRig, miggySt, 144.5, -88.4],
+      ];
+      let allInside = true;
+      for (const [rig, st, gx, gz] of targets) {
+        const destX = st.pos.x < 138.0 ? 139.0 : gx;
+        const destZ = st.pos.x < 138.0 ? -90.0 + (gz + 90) * 0.25 : gz;
+        const dx = destX - st.pos.x;
+        const dz = destZ - st.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.45) {
+          allInside = false;
+          const spd = 4.0;
+          st.pos.x += (dx / d) * spd * dt;
+          st.pos.z += (dz / d) * spd * dt;
+          st.pos.y = w.getGroundHeight(st.pos.x, st.pos.z);
+          st.yaw = dampAngle(st.yaw, Math.atan2(dx, dz), 10, dt);
+          rig.root.position.copy(st.pos);
+          rig.root.rotation.set(0, st.yaw, 0);
+          rig.updateAnimation('walk', dt, spd, this.elapsed, 0, st.pos.y, false);
+        } else {
+          rig.updateAnimation('idle', dt, 0, this.elapsed, 0, st.pos.y, false);
+        }
+      }
+      if (allInside || this.fcCrewSubTimer >= 5.5) {
+        this.fcCrewStep = 3;
+      }
+    } else {
+      zachRig.updateAnimation('idle', dt, 0, this.elapsed, 0, zachSt.pos.y, false);
+      miggyRig.updateAnimation('idle', dt, 0, this.elapsed + 0.3, 0, miggySt.pos.y, false);
+    }
+
+    // 2. Marc walks through West door (82.5, -30) to waiting Taxi -> Taxi drives to Marc's Safehouse -> Marc gets out!
+    const taxiCar = this.fcTaxiCar;
+    const marcRig = this.characterRigs.marc;
+    if (this.fcTaxiStep === 0 && taxiCar) {
+      const destX = this.playerPos.x > 81.2 ? 81.0 : 68.5;
+      const destZ = this.playerPos.x > 81.2 ? -30.0 : -22.5;
+      const dx = destX - this.playerPos.x;
+      const dz = destZ - this.playerPos.z;
+      const d = Math.hypot(dx, dz);
+      if ((this.playerPos.x > 81.2 || d > 1.3) && t < 7.2) {
+        const spd = 4.0;
+        if (d > 0.05) {
+          this.playerPos.x += (dx / d) * spd * dt;
+          this.playerPos.z += (dz / d) * spd * dt;
+          this.playerPos.y = w.getGroundHeight(this.playerPos.x, this.playerPos.z);
+          this.playerYaw = dampAngle(this.playerYaw, Math.atan2(dx, dz), 10, dt);
+        }
+        marcRig.root.position.copy(this.playerPos);
+        marcRig.root.rotation.set(0, this.playerYaw, 0);
+        marcRig.updateAnimation('walk', dt, spd, this.elapsed, 0, this.playerPos.y, false);
+      } else {
+        this.fcTaxiStep = 1;
+        this.fcTaxiWayIdx = 1;
+        marcRig.root.parent?.remove(marcRig.root);
+        taxiCar.rearPassengerSeat.add(marcRig.root);
+        marcRig.root.position.set(0, -0.32, 0);
+        marcRig.root.rotation.set(0, 0, 0);
+        this.audio.playCarDoor();
+      }
+    } else if (this.fcTaxiStep === 1 && taxiCar) {
+      const taxiRoute: [number, number][] = [
+        [68.5, -22.5],
+        [60.0, -22.5],
+        [60.0, -180.0],
+        [-60.0, -180.0],
+        [-60.0, -150.0],
+        [-54.0, -150.0],
+      ];
+      const wp = taxiRoute[this.fcTaxiWayIdx];
+      if (wp) {
+        const dx = wp[0] - taxiCar.pos.x;
+        const dz = wp[1] - taxiCar.pos.z;
+        const d = Math.hypot(dx, dz);
+        const driveSpd = 26.5;
+        const step = Math.min(d, driveSpd * dt);
+        if (d > 0.4) {
+          taxiCar.pos.x += (dx / d) * step;
+          taxiCar.pos.z += (dz / d) * step;
+          taxiCar.pos.y = w.getGroundHeight(taxiCar.pos.x, taxiCar.pos.z);
+          taxiCar.yaw = dampAngle(taxiCar.yaw, Math.atan2(dx, dz), 8, dt);
+        }
+        taxiCar.syncCutsceneDrive(step, dt);
+        this.playerPos.copy(taxiCar.pos);
+        this.playerYaw = taxiCar.yaw;
+        if (d < 1.2) this.fcTaxiWayIdx++;
+      } else {
+        this.fcTaxiStep = 2;
+        marcRig.root.parent?.remove(marcRig.root);
+        this.scene.add(marcRig.root);
+        this.playerPos.set(-50.5, w.getGroundHeight(-50.5, -150.0), -150.0);
+        this.playerYaw = Math.PI * 0.5;
+        marcRig.root.position.copy(this.playerPos);
+        marcRig.root.rotation.set(0, this.playerYaw, 0);
+        this.audio.playCarDoor();
+      }
+      marcRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0);
+      this.fcTaxiDriverRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.5, 0, 0);
+    } else {
+      marcRig.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y, false);
+      this.fcTaxiDriverRig?.updateAnimation('drive', dt, 0, this.elapsed + 0.5, 0, 0);
+    }
+
+    // Smooth camera follows Marc's departure & taxi arrival at his house
+    if (this.fcTaxiStep === 0) {
+      this.camPos.lerp(this._v1.set(63.0, 4.2, -22.5), 1 - Math.exp(-3.5 * dt));
+      this.camTarget.lerp(this._v2.set(this.playerPos.x, 1.3, -27.0), 1 - Math.exp(-4.5 * dt));
+    } else if (this.fcTaxiStep === 1 && taxiCar) {
+      const fx = Math.sin(taxiCar.yaw);
+      const fz = Math.cos(taxiCar.yaw);
+      this.camPos.lerp(
+        this._v1.set(taxiCar.pos.x - fx * 9.5, taxiCar.pos.y + 4.0, taxiCar.pos.z - fz * 9.5),
+        1 - Math.exp(-5.0 * dt),
+      );
+      this.camTarget.lerp(
+        this._v2.set(taxiCar.pos.x, taxiCar.pos.y + 1.1, taxiCar.pos.z),
+        1 - Math.exp(-7.0 * dt),
+      );
+    } else {
+      this.camPos.lerp(this._v1.set(-57.0, 3.2, -145.5), 1 - Math.exp(-4.5 * dt));
+      this.camTarget.lerp(this._v2.set(-48.5, 1.25, -150.0), 1 - Math.exp(-5.5 * dt));
+    }
+
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camTarget);
+    const atmo = this.atmosphere.update(
+      dt,
+      this.elapsed,
+      this.camTarget,
+      this.fcTaxiStep === 0 && this.playerPos.x > 82.5,
+      this.scene,
+      this.renderer,
+      this.sunLight,
+      this.hemiLight,
+      this.rimLight,
+      () => {},
+      (strength) => this.audio.playThunder(strength),
+    );
+    this.lastAtmo = atmo;
+    this.world.updateWater(this.elapsed);
+    this.world.updateAtmosphere(atmo.nightFactor, atmo.wetness, atmo.waterColor);
+    this.particles.update(dt);
+    this.tracers.update(dt);
+    this.updateInteriorLightsVisibility(this.camTarget.x, this.camTarget.z);
+    this.sunLight.target.position.copy(this.camTarget);
+    this.sunLight.target.updateMatrixWorld();
+    this.audio.updateContinuous(false, 0, 0, false, 0, this.elapsed);
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= this.hudEmitInterval) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+
+    if (this.fcTaxiStep >= 2 && this.fcCrewStep >= 3) {
+      this.completeFullCorruptMission();
+    }
+  }
+
+  private completeFullCorruptGoingHomeImmediately(): void {
+    const w = this.world.query;
+    this.setNonEnemyNpcsSuppressed(false);
+    for (const cid of CHARACTER_ORDER) {
+      const rig = this.characterRigs[cid];
+      rig.root.parent?.remove(rig.root);
+      this.scene.add(rig.root);
+    }
+    this.protagonistStates.zach.pos.set(144.5, w.getGroundHeight(144.5, -91.8), -91.8);
+    this.characterRigs.zach.root.position.copy(this.protagonistStates.zach.pos);
+    this.protagonistStates.miggy.pos.set(144.5, w.getGroundHeight(144.5, -88.4), -88.4);
+    this.characterRigs.miggy.root.position.copy(this.protagonistStates.miggy.pos);
+
+    this.playerPos.set(-50.5, w.getGroundHeight(-50.5, -150.0), -150.0);
+    this.playerYaw = Math.PI * 0.5;
+    this.characterRigs.marc.root.position.copy(this.playerPos);
+    this.characterRigs.marc.root.rotation.set(0, this.playerYaw, 0);
+    this.completeFullCorruptMission();
+  }
+
+  private completeFullCorruptMission(): void {
+    this.cleanupFullCorruptEntities();
+    this.fullCorruptPhase = 'completed';
+    this.setNonEnemyNpcsSuppressed(false);
+    this.stamina = 100;
+    this.camYaw = Math.PI * 0.5;
+    this.camPitch = 0.24;
+    this.snapCameraToPlayer();
+
+    this.cash += 12000;
+    this.respect += 150;
+    this.audio.playMissionPassed();
+    this.missionRewardBanner = {
+      title: 'FULL OF CORRUPT',
+      respectText: 'RESPECT +',
+      cashBonus: 12000,
+    };
+    this.missionRewardTimer = 6.5;
+    this.showToast('Mission Passed! Zach & Miggy made it home & Marc got home! +$12,000');
+    this.emitHud();
+  }
+
+  private updateFullCorruptMission(dt: number): void {
+    const blockingMission =
+      this.industrialTourPhase === 'cutscene' ||
+      this.industrialTourPhase === 'tour' ||
+      this.industrialTourPhase === 'finish' ||
+      this.corruptionPhase === 'cutscene' ||
+      this.corruptionPhase === 'ambush_fight' ||
+      this.corruptionPhase === 'driveby_hunt' ||
+      this.corruptionPhase === 'done_marker' ||
+      this.isCorruptionWorseActive();
+
+    if (this.fullCorruptMarkerGroup) {
+      this.fullCorruptMarkerGroup.visible =
+        this.fullCorruptPhase === 'available' && !blockingMission;
+      if (this.fullCorruptMarkerGroup.visible) {
+        this.fullCorruptMarkerRing.rotation.z = this.elapsed * 1.4;
+        const pulse = 1 + Math.sin(this.elapsed * 3.5) * 0.08;
+        this.fullCorruptMarkerRing.scale.set(pulse, pulse, 1);
+        if (
+          !this.wasted &&
+          !this.playerAircraft &&
+          Math.hypot(
+            this.playerPos.x - FULL_CORRUPT_MISSION_POS.x,
+            this.playerPos.z - FULL_CORRUPT_MISSION_POS.z,
+          ) < 4.5
+        ) {
+          this.startFullCorruptCutscene();
+          return;
+        }
+      }
+    }
+
+    if (this.rooftopBeaconGroup && !this.isCorruptionWorseActive()) {
+      this.rooftopBeaconGroup.visible =
+        this.fullCorruptPhase === 'go_to_roof' ||
+        this.fullCorruptPhase === 'elevator_prompt';
+      if (this.rooftopBeaconGroup.visible) {
+        if (this.fullCorruptPhase === 'elevator_prompt') {
+          this.rooftopBeaconGroup.position.set(84.3, 22.14, -20.5);
+        } else if (this.playerPos.y < 15) {
+          this.rooftopBeaconGroup.position.set(92.7, 0.14, 30.0);
+        } else {
+          this.rooftopBeaconGroup.position.set(87.2, 22.14, 30.0);
+        }
+        this.rooftopBeaconRing.rotation.z = this.elapsed * 1.6;
+        const pulse = 1 + Math.sin(this.elapsed * 4.0) * 0.1;
+        this.rooftopBeaconRing.scale.set(pulse, pulse, 1);
+      }
+    }
+
+    if (this.fullCorruptPhase === 'building_fight') {
+      this.updateFullCorruptBuildingFight(dt);
+    } else if (this.fullCorruptPhase === 'go_to_roof') {
+      if (
+        !this.wasted &&
+        this.playerPos.y >= 20.0 &&
+        this.playerPos.x >= 81.8 &&
+        Math.abs(this.playerPos.z - 30.0) <= 13.0
+      ) {
+        this.triggerFullCorruptRoofDialogue();
+      }
+    } else if (this.fullCorruptPhase === 'heli_fight') {
+      this.updateFullCorruptHeliFight(dt);
+    } else if (this.fullCorruptPhase === 'heli_boss') {
+      this.updateFullCorruptHeliBoss(dt);
+    } else if (this.fullCorruptPhase === 'helipad_clear') {
+      this.updateFullCorruptHelipadClear(dt);
+    } else if (this.fullCorruptPhase === 'elevator_prompt') {
+      this.updateFullCorruptCrewFollow(dt);
+    }
+  }
+
+  private cleanupFullCorruptEntities(): void {
+    this.hideCorruptionCrewWeapons();
+    this.clearCorruptedAttackers();
+    if (this.fcPhoneMarc) {
+      this.fcPhoneMarc.parent?.remove(this.fcPhoneMarc);
+      this.fcPhoneMarc = null;
+    }
+    if (this.fcPhoneMiggy) {
+      this.fcPhoneMiggy.parent?.remove(this.fcPhoneMiggy);
+      this.fcPhoneMiggy = null;
+    }
+    this.characterRigs.marc.head.rotation.x = 0;
+    this.characterRigs.miggy.head.rotation.x = 0;
+
+    for (const cid of CHARACTER_ORDER) {
+      const rig = this.characterRigs[cid];
+      if (rig.root.parent && rig.root.parent !== this.scene) {
+        rig.root.parent.remove(rig.root);
+        this.scene.add(rig.root);
+      }
+      this.protagonistStates[cid].vehicle = null;
+      this.protagonistStates[cid].aircraft = null;
+    }
+    if (this.fcKirsRig) {
+      this.fcKirsRig.root.parent?.remove(this.fcKirsRig.root);
+      this.fcKirsRig.dispose();
+      this.fcKirsRig = null;
+    }
+    if (this.fcMackenzieRig) {
+      this.fcMackenzieRig.root.parent?.remove(this.fcMackenzieRig.root);
+      this.fcMackenzieRig.dispose();
+      this.fcMackenzieRig = null;
+    }
+    for (const r of this.fcEnemyHeliPassengers) {
+      r.root.parent?.remove(r.root);
+      r.dispose();
+    }
+    this.fcEnemyHeliPassengers = [];
+    if (this.fcEnemyHeli) {
+      this.scene.remove(this.fcEnemyHeli.root);
+      this.fcEnemyHeli.dispose();
+      this.fcEnemyHeli = null;
+    }
+    if (this.fcElevatorCabin) {
+      this.scene.remove(this.fcElevatorCabin);
+      this.fcElevatorCabin = null;
+    }
+    for (const d of this.fcElevatorDisposables) d.dispose();
+    this.fcElevatorDisposables = [];
+
+    if (this.fcTaxiDriverRig) {
+      this.fcTaxiDriverRig.root.parent?.remove(this.fcTaxiDriverRig.root);
+      this.fcTaxiDriverRig.dispose();
+      this.fcTaxiDriverRig = null;
+    }
+    if (this.fcCrewCar) {
+      this.scene.remove(this.fcCrewCar.root);
+      this.fcCrewCar.dispose();
+      this.fcCrewCar = null;
+    }
+    if (this.fcTaxiCar) {
+      this.scene.remove(this.fcTaxiCar.root);
+      this.fcTaxiCar.dispose();
+      this.fcTaxiCar = null;
+    }
+    if (!this.isCorruptionWorseActive()) {
+      if (this.armyHeli) {
+        this.scene.remove(this.armyHeli.root);
+        this.armyHeli.dispose();
+        this.armyHeli = null;
+      }
+      if (this.rooftopBeaconGroup) {
+        this.rooftopBeaconGroup.visible = false;
+      }
+    }
+  }
+
+  private cleanupFullCorruptOnWasted(): void {
+    if (!this.isFullCorruptActive()) return;
+    this.cleanupFullCorruptEntities();
+    this.playerRig.setFirstPersonHidden(false);
+    this.introFadeOpacity = 0;
+    this.fullCorruptPhase = 'available';
+    this.setNonEnemyNpcsSuppressed(false);
+    this.fcGroundSpawned = 0;
+    this.fcGroundKills = 0;
+    this.fcAirSpawned = 0;
+    this.fcAirKills = 0;
+    this.fcHelipadSpawned = 0;
+    this.fcHelipadKills = 0;
+  }
+
   private isPlayerInInterior(): boolean {
     const zones = this.world.query.interiors;
     for (let i = 0; i < zones.length; i++) {
@@ -15137,7 +18203,7 @@ export class SanPalmaEngine {
 
   private updateKirsLemonadeStand(dt: number): void {
     const stand = this.world.query.lemonadeStand;
-    if (this.isCorruptionWorseActive()) {
+    if (this.isCorruptionWorseActive() || this.isFullCorruptCombatActive()) {
       if (this.kirsRig) {
         this.kirsRig.root.visible = false;
       }
@@ -15313,6 +18379,7 @@ export class SanPalmaEngine {
     this.corruptionZachWeapon?.dispose();
     this.corruptionMiggyWeapon?.dispose();
     this.cleanupCorruptionWorseEntities();
+    this.cleanupFullCorruptEntities();
     this.cleanupDeathCutscene();
     this.introMiggyWeapon?.dispose();
     this.introZachWeapon?.dispose();

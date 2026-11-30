@@ -39,6 +39,7 @@ import { SocialVideoPlayer } from './SocialVideoPlayer';
 
 interface PhoneOverlayProps {
   hud: HudSnapshot;
+  isPhone?: boolean;
   photos: CapturedPhoto[];
   videos: CapturedVideo[];
   posts: SocialPost[];
@@ -69,6 +70,7 @@ const CAMERA_FILTERS: { id: CameraFilter; label: string }[] = [
 
 export function PhoneOverlay({
   hud,
+  isPhone = false,
   photos,
   videos,
   posts,
@@ -235,14 +237,20 @@ export function PhoneOverlay({
   // CAMERA VIEWFINDER MODE (Transparent center so user aims directly at the 3D scene!)
   if (activeApp === 'camera') {
     return (
-      <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4 sm:p-6">
+      <div
+        className={`pointer-events-none fixed inset-0 z-30 flex flex-col justify-between ${
+          isPhone ? 'p-2' : 'p-4 sm:p-6'
+        }`}
+      >
         {shutterFlash && (
           <div className="pointer-events-none fixed inset-0 z-40 bg-white/70" />
         )}
 
         {/* Top Camera Viewfinder Bar */}
         <div
-          className="pointer-events-auto mx-auto flex w-full max-w-2xl items-center justify-between gap-2 rounded-2xl border border-white/15 px-3.5 py-2.5 shadow-2xl"
+          className={`pointer-events-auto mx-auto flex w-full max-w-2xl items-center justify-between gap-2 rounded-2xl border border-white/15 shadow-2xl ${
+            isPhone ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5'
+          }`}
           style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
         >
           <div className="flex items-center gap-2">
@@ -250,18 +258,20 @@ export function PhoneOverlay({
               type="button"
               disabled={isRecording}
               onClick={() => setActiveApp('home')}
-              className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 disabled:opacity-40"
+              className={`flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 font-semibold text-slate-200 hover:bg-white/15 disabled:opacity-40 ${
+                isPhone ? 'h-7 px-2 text-[11px]' : 'h-8 px-2.5 text-xs'
+              }`}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Phone</span>
             </button>
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+            <div className={`flex items-center gap-1.5 font-semibold text-white ${isPhone ? 'text-[11px]' : 'text-xs'}`}>
               {cameraMode === 'video' ? (
                 <Video className="h-4 w-4 text-rose-400" />
               ) : (
                 <Camera className="h-4 w-4 text-sky-400" />
               )}
-              <span>PalmaCam Pro</span>
+              <span>{isPhone ? 'PalmaCam' : 'PalmaCam Pro'}</span>
             </div>
             {isRecording && (
               <span className="flex items-center gap-1.5 rounded bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white tabular-nums">
@@ -280,17 +290,21 @@ export function PhoneOverlay({
               type="button"
               disabled={isRecording}
               onClick={() => setActiveApp('gallery')}
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 disabled:opacity-40"
+              className={`flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 font-semibold text-slate-200 hover:bg-white/15 disabled:opacity-40 ${
+                isPhone ? 'h-7 px-2 text-[11px]' : 'h-8 px-2.5 text-xs'
+              }`}
             >
               <ImageIcon className="h-3.5 w-3.5 text-amber-300" />
-              <span>Gallery ({totalMediaCount})</span>
+              <span>{isPhone ? totalMediaCount : `Gallery (${totalMediaCount})`}</span>
             </button>
             <button
               type="button"
               disabled={isRecording}
               onClick={onClose}
               aria-label="Close phone"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 hover:bg-red-500/25 hover:text-red-200 disabled:opacity-40"
+              className={`flex items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 hover:bg-red-500/25 hover:text-red-200 disabled:opacity-40 ${
+                isPhone ? 'h-7 w-7' : 'h-8 w-8'
+              }`}
             >
               <X className="h-4 w-4" />
             </button>
@@ -298,7 +312,11 @@ export function PhoneOverlay({
         </div>
 
         {/* Center Viewfinder Brackets (Completely non-blocking!) */}
-        <div className="pointer-events-none relative mx-auto flex h-56 w-full max-w-xl items-center justify-center">
+        <div
+          className={`pointer-events-none relative mx-auto flex w-full items-center justify-center ${
+            isPhone ? 'h-28 max-w-xs' : 'h-56 max-w-xl'
+          }`}
+        >
           <div className="absolute top-0 left-0 h-7 w-7 border-t-2 border-l-2 border-white/75 rounded-tl" />
           <div className="absolute top-0 right-0 h-7 w-7 border-t-2 border-r-2 border-white/75 rounded-tr" />
           <div className="absolute bottom-0 left-0 h-7 w-7 border-b-2 border-l-2 border-white/75 rounded-bl" />
@@ -317,7 +335,9 @@ export function PhoneOverlay({
 
         {/* Bottom Camera Controls Dock */}
         <div
-          className="pointer-events-auto mx-auto flex w-full max-w-2xl flex-col gap-2.5 rounded-2xl border border-white/15 p-3.5 shadow-2xl"
+          className={`pointer-events-auto mx-auto flex w-full max-w-2xl flex-col rounded-2xl border border-white/15 shadow-2xl ${
+            isPhone ? 'gap-1.5 p-2.5' : 'gap-2.5 p-3.5'
+          }`}
           style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
         >
           {/* Mode Toggle + Filter Strip + Quick Caption */}
@@ -600,9 +620,19 @@ export function PhoneOverlay({
   };
 
   return (
-    <div className="pointer-events-auto fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-30 flex h-[585px] max-h-[calc(100vh-5rem)] w-[348px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[28px] border-2 border-slate-700 bg-slate-950 shadow-2xl">
+    <div
+      className={`pointer-events-auto fixed z-30 flex flex-col overflow-hidden border-2 border-slate-700 bg-slate-950 shadow-2xl ${
+        isPhone
+          ? 'bottom-2 right-2 h-[min(440px,calc(100dvh-4rem))] w-[min(278px,calc(100vw-1rem))] rounded-[22px]'
+          : 'bottom-3 right-3 sm:bottom-5 sm:right-5 h-[585px] max-h-[calc(100vh-5rem)] w-[348px] max-w-[calc(100vw-1.5rem)] rounded-[28px]'
+      }`}
+    >
       {/* Top Status Bar */}
-      <div className="flex items-center justify-between border-b border-white/10 bg-slate-900 px-4 py-2 text-[11px] font-semibold text-slate-200">
+      <div
+        className={`flex items-center justify-between border-b border-white/10 bg-slate-900 font-semibold text-slate-200 ${
+          isPhone ? 'px-3 py-1.5 text-[10px]' : 'px-4 py-2 text-[11px]'
+        }`}
+      >
         <div className="flex items-center gap-1.5">
           <span className="tabular-nums">{hud.timeString}</span>
           <span className="text-slate-500">·</span>
@@ -624,7 +654,11 @@ export function PhoneOverlay({
 
       {/* App Header Bar */}
       {activeApp !== 'home' && (
-        <div className="flex items-center justify-between border-b border-white/10 bg-slate-900/80 px-3.5 py-2">
+        <div
+          className={`flex items-center justify-between border-b border-white/10 bg-slate-900/80 ${
+            isPhone ? 'px-2.5 py-1.5' : 'px-3.5 py-2'
+          }`}
+        >
           <button
             type="button"
             onClick={() => {
@@ -665,19 +699,23 @@ export function PhoneOverlay({
       <div className="flex-1 overflow-y-auto bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
         {/* HOME SCREEN */}
         {activeApp === 'home' && (
-          <div className="flex h-full flex-col justify-between p-4">
-            <div className="flex flex-col gap-3">
+          <div className={`flex h-full flex-col justify-between ${isPhone ? 'p-2.5 gap-2' : 'p-4'}`}>
+            <div className={`flex flex-col ${isPhone ? 'gap-2' : 'gap-3'}`}>
               {/* Owner / Cash Card */}
-              <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-slate-900/90 p-3">
+              <div
+                className={`flex items-center justify-between rounded-2xl border border-white/10 bg-slate-900/90 ${
+                  isPhone ? 'p-2' : 'p-3'
+                }`}
+              >
                 <div>
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     Signed in as
                   </div>
-                  <div className="font-display text-base font-extrabold text-white">
+                  <div className={`font-display font-extrabold text-white ${isPhone ? 'text-sm' : 'text-base'}`}>
                     {activeCharProfile?.name ?? hud.activeCharacterName}
                   </div>
                   <div
-                    className="text-[11px] font-semibold"
+                    className={`font-semibold ${isPhone ? 'text-[10px]' : 'text-[11px]'}`}
                     style={{ color: activeCharProfile?.accentColor ?? '#38bdf8' }}
                   >
                     {activeCharProfile?.title}
@@ -687,7 +725,11 @@ export function PhoneOverlay({
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     BayPay
                   </div>
-                  <div className="font-display text-lg font-extrabold text-emerald-400 tabular-nums">
+                  <div
+                    className={`font-display font-extrabold text-emerald-400 tabular-nums ${
+                      isPhone ? 'text-base' : 'text-lg'
+                    }`}
+                  >
                     ${hud.cash.toLocaleString()}
                   </div>
                 </div>
@@ -723,27 +765,41 @@ export function PhoneOverlay({
               )}
 
               {/* App Grid (2x3) */}
-              <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className={`grid grid-cols-3 pt-1 ${isPhone ? 'gap-2' : 'gap-3'}`}>
                 <button
                   type="button"
                   onClick={() => setActiveApp('camera')}
-                  className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/80 p-3 transition-colors hover:border-sky-400/60 hover:bg-slate-800"
+                  className={`flex flex-col items-center rounded-2xl border border-white/10 bg-slate-900/80 transition-colors hover:border-sky-400/60 hover:bg-slate-800 ${
+                    isPhone ? 'gap-1 p-2' : 'gap-1.5 p-3'
+                  }`}
                 >
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow">
-                    <Camera className="h-5 w-5" />
+                  <div
+                    className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow ${
+                      isPhone ? 'h-9 w-9' : 'h-11 w-11'
+                    }`}
+                  >
+                    <Camera className={isPhone ? 'h-4 w-4' : 'h-5 w-5'} />
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-100">Camera</span>
+                  <span className={`font-semibold text-slate-100 ${isPhone ? 'text-[10px]' : 'text-[11px]'}`}>
+                    Camera
+                  </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveApp('gallery')}
-                  className="relative flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/80 p-3 transition-colors hover:border-amber-400/60 hover:bg-slate-800"
+                  className={`relative flex flex-col items-center rounded-2xl border border-white/10 bg-slate-900/80 transition-colors hover:border-amber-400/60 hover:bg-slate-800 ${
+                    isPhone ? 'gap-1 p-2' : 'gap-1.5 p-3'
+                  }`}
                 >
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 shadow">
-                    <Film className="h-5 w-5" />
+                  <div
+                    className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 shadow ${
+                      isPhone ? 'h-9 w-9' : 'h-11 w-11'
+                    }`}
+                  >
+                    <Film className={isPhone ? 'h-4 w-4' : 'h-5 w-5'} />
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-100">
+                  <span className={`font-semibold text-slate-100 ${isPhone ? 'text-[10px]' : 'text-[11px]'}`}>
                     Media ({totalMediaCount})
                   </span>
                 </button>
@@ -751,23 +807,39 @@ export function PhoneOverlay({
                 <button
                   type="button"
                   onClick={() => setActiveApp('baygram')}
-                  className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/80 p-3 transition-colors hover:border-pink-400/60 hover:bg-slate-800"
+                  className={`flex flex-col items-center rounded-2xl border border-white/10 bg-slate-900/80 transition-colors hover:border-pink-400/60 hover:bg-slate-800 ${
+                    isPhone ? 'gap-1 p-2' : 'gap-1.5 p-3'
+                  }`}
                 >
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-pink-500 via-rose-500 to-amber-400 text-white shadow">
-                    <Sparkles className="h-5 w-5" />
+                  <div
+                    className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-pink-500 via-rose-500 to-amber-400 text-white shadow ${
+                      isPhone ? 'h-9 w-9' : 'h-11 w-11'
+                    }`}
+                  >
+                    <Sparkles className={isPhone ? 'h-4 w-4' : 'h-5 w-5'} />
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-100">BayGram</span>
+                  <span className={`font-semibold text-slate-100 ${isPhone ? 'text-[10px]' : 'text-[11px]'}`}>
+                    BayGram
+                  </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveApp('chirpbay')}
-                  className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/80 p-3 transition-colors hover:border-cyan-400/60 hover:bg-slate-800"
+                  className={`flex flex-col items-center rounded-2xl border border-white/10 bg-slate-900/80 transition-colors hover:border-cyan-400/60 hover:bg-slate-800 ${
+                    isPhone ? 'gap-1 p-2' : 'gap-1.5 p-3'
+                  }`}
                 >
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-sky-600 text-white shadow">
-                    <MessageCircle className="h-5 w-5" />
+                  <div
+                    className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-sky-600 text-white shadow ${
+                      isPhone ? 'h-9 w-9' : 'h-11 w-11'
+                    }`}
+                  >
+                    <MessageCircle className={isPhone ? 'h-4 w-4' : 'h-5 w-5'} />
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-100">ChirpBay</span>
+                  <span className={`font-semibold text-slate-100 ${isPhone ? 'text-[10px]' : 'text-[11px]'}`}>
+                    ChirpBay
+                  </span>
                 </button>
 
                 <button
@@ -776,31 +848,49 @@ export function PhoneOverlay({
                     setTokIndex(0);
                     setActiveApp('palmatok');
                   }}
-                  className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/80 p-3 transition-colors hover:border-emerald-400/60 hover:bg-slate-800"
+                  className={`flex flex-col items-center rounded-2xl border border-white/10 bg-slate-900/80 transition-colors hover:border-emerald-400/60 hover:bg-slate-800 ${
+                    isPhone ? 'gap-1 p-2' : 'gap-1.5 p-3'
+                  }`}
                 >
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 text-slate-950 shadow">
-                    <Clapperboard className="h-5 w-5" />
+                  <div
+                    className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 text-slate-950 shadow ${
+                      isPhone ? 'h-9 w-9' : 'h-11 w-11'
+                    }`}
+                  >
+                    <Clapperboard className={isPhone ? 'h-4 w-4' : 'h-5 w-5'} />
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-100">PalmaTok</span>
+                  <span className={`font-semibold text-slate-100 ${isPhone ? 'text-[10px]' : 'text-[11px]'}`}>
+                    PalmaTok
+                  </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveApp('contacts')}
-                  className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/80 p-3 transition-colors hover:border-red-400/60 hover:bg-slate-800"
+                  className={`flex flex-col items-center rounded-2xl border border-white/10 bg-slate-900/80 transition-colors hover:border-red-400/60 hover:bg-slate-800 ${
+                    isPhone ? 'gap-1 p-2' : 'gap-1.5 p-3'
+                  }`}
                 >
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-green-700 text-white shadow">
-                    <Phone className="h-5 w-5" />
+                  <div
+                    className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-green-700 text-white shadow ${
+                      isPhone ? 'h-9 w-9' : 'h-11 w-11'
+                    }`}
+                  >
+                    <Phone className={isPhone ? 'h-4 w-4' : 'h-5 w-5'} />
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-100">Phone / 911</span>
+                  <span className={`font-semibold text-slate-100 ${isPhone ? 'text-[10px]' : 'text-[11px]'}`}>
+                    Phone / 911
+                  </span>
                 </button>
               </div>
             </div>
 
-            <div className="rounded-xl border border-white/5 bg-slate-900/60 px-3 py-2 text-center text-[10px] text-slate-400">
-              Press <strong className="text-slate-200">P</strong> or{' '}
-              <strong className="text-slate-200">Esc</strong> anytime to pocket your phone
-            </div>
+            {!isPhone && (
+              <div className="rounded-xl border border-white/5 bg-slate-900/60 px-3 py-2 text-center text-[10px] text-slate-400">
+                Press <strong className="text-slate-200">P</strong> or{' '}
+                <strong className="text-slate-200">Esc</strong> anytime to pocket your phone
+              </div>
+            )}
           </div>
         )}
 
@@ -1317,7 +1407,11 @@ export function PhoneOverlay({
               const clip = palmatokPosts[safeIdx];
               const isVideoClip = Boolean(clip.videoUrl || clip.videoScene);
               return (
-                <div className="relative flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border border-white/15 bg-slate-900 min-h-[395px]">
+                <div
+                  className={`relative flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border border-white/15 bg-slate-900 ${
+                    isPhone ? 'min-h-[250px]' : 'min-h-[395px]'
+                  }`}
+                >
                   {isVideoClip ? (
                     <SocialVideoPlayer
                       key={clip.id}

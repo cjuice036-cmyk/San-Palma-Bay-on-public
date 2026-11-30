@@ -21,6 +21,7 @@ interface MainMenuProps {
   volume: number;
   muted: boolean;
   touchControls: boolean;
+  isPhone?: boolean;
   qualityPreset: QualityPreset;
   resolvedQualityTier: ResolvedQualityTier;
   savedGame: SanPalmaSaveData | null;
@@ -37,6 +38,7 @@ export function MainMenu({
   volume,
   muted,
   touchControls,
+  isPhone = false,
   qualityPreset,
   resolvedQualityTier,
   savedGame,
@@ -77,8 +79,16 @@ export function MainMenu({
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-slate-950/55" />
 
       {/* Top Margin Spacer / Clean Header Metadata */}
-      <header className="relative z-10 flex items-center justify-between px-6 pt-6 sm:px-12 sm:pt-9">
-        <span className="font-display text-sm font-bold tracking-widest uppercase text-amber-300 whitespace-nowrap shrink-0">
+      <header
+        className={`relative z-10 flex items-center justify-between ${
+          isPhone ? 'px-4 pt-3' : 'px-6 pt-6 sm:px-12 sm:pt-9'
+        }`}
+      >
+        <span
+          className={`font-display font-bold tracking-widest uppercase text-amber-300 whitespace-nowrap shrink-0 ${
+            isPhone ? 'text-xs' : 'text-sm'
+          }`}
+        >
           San Palma Bay
         </span>
         <span className="hidden sm:inline text-xs font-medium text-slate-300 whitespace-nowrap shrink-0">
@@ -87,24 +97,46 @@ export function MainMenu({
       </header>
 
       {/* Main Content Area */}
-      <div className="relative z-10 flex flex-1 items-center px-6 py-8 sm:px-12">
+      <div
+        className={`relative z-10 flex flex-1 items-center ${
+          isPhone ? 'px-4 py-3 overflow-y-auto' : 'px-6 py-8 sm:px-12'
+        }`}
+      >
         {view === 'home' ? (
           <div className="max-w-xl">
-            <h1 className="font-display text-4xl sm:text-6xl font-extrabold tracking-tight text-white leading-[1.05] text-balance">
+            <h1
+              className={`font-display font-extrabold tracking-tight text-white leading-[1.05] text-balance ${
+                isPhone ? 'text-3xl' : 'text-4xl sm:text-6xl'
+              }`}
+            >
               San Palma Bay
             </h1>
-            <p className="mt-3 max-w-md text-sm sm:text-base leading-relaxed text-slate-200">
+            <p
+              className={`max-w-md text-slate-200 ${
+                isPhone
+                  ? 'mt-2 text-xs leading-snug'
+                  : 'mt-3 text-sm sm:text-base leading-relaxed'
+              }`}
+            >
               Three crewmates across a sunlit coastal city. Take the wheel, claim your turf, and own every district from Ocean Beach to the airport runway.
             </p>
 
-            <div className="mt-8 flex flex-col items-start gap-4">
+            <div
+              className={`flex flex-col items-start ${
+                isPhone ? 'mt-4 gap-2.5' : 'mt-8 gap-4'
+              }`}
+            >
               {savedGame ? (
                 <>
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className={`flex flex-wrap items-center ${isPhone ? 'gap-2' : 'gap-3'}`}>
                     <button
                       type="button"
                       onClick={onLoadSave}
-                      className="flex min-h-[48px] items-center gap-2.5 rounded-lg bg-amber-500 px-7 py-3 text-base font-bold text-slate-950 shadow-xl transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
+                      className={`flex items-center gap-2 rounded-lg bg-amber-500 font-bold text-slate-950 shadow-xl transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0 ${
+                        isPhone
+                          ? 'min-h-[40px] px-4 py-2 text-sm'
+                          : 'min-h-[48px] px-7 py-3 text-base'
+                      }`}
                     >
                       <FolderOpen className="h-4 w-4" />
                       <span>Load Saved Game</span>
@@ -113,14 +145,22 @@ export function MainMenu({
                     <button
                       type="button"
                       onClick={onPlay}
-                      className="flex min-h-[48px] items-center gap-2 rounded-lg border border-white/25 bg-slate-900/80 px-6 py-3 text-base font-semibold text-white shadow-lg transition-colors hover:border-amber-400/70 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
+                      className={`flex items-center gap-2 rounded-lg border border-white/25 bg-slate-900/80 font-semibold text-white shadow-lg transition-colors hover:border-amber-400/70 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0 ${
+                        isPhone
+                          ? 'min-h-[40px] px-4 py-2 text-sm'
+                          : 'min-h-[48px] px-6 py-3 text-base'
+                      }`}
                     >
                       <Play className="h-4 w-4" />
                       <span>New Game</span>
                     </button>
                   </div>
 
-                  <p className="text-xs font-medium text-slate-300 tabular-nums">
+                  <p
+                    className={`font-medium text-slate-300 tabular-nums ${
+                      isPhone ? 'text-[11px]' : 'text-xs'
+                    }`}
+                  >
                     Saved: {savedGame.activeCharacter.toUpperCase()} · {savedGame.district} · $
                     {savedGame.cash.toLocaleString()} · Respect {savedGame.respect}
                   </p>
@@ -129,7 +169,11 @@ export function MainMenu({
                 <button
                   type="button"
                   onClick={onPlay}
-                  className="flex min-h-[48px] items-center gap-2.5 rounded-lg bg-amber-500 px-8 py-3 text-base font-bold text-slate-950 shadow-xl transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
+                  className={`flex items-center gap-2 rounded-lg bg-amber-500 font-bold text-slate-950 shadow-xl transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0 ${
+                    isPhone
+                      ? 'min-h-[40px] px-6 py-2 text-sm'
+                      : 'min-h-[48px] px-8 py-3 text-base'
+                  }`}
                 >
                   <Play className="h-4 w-4 fill-slate-950" />
                   <span>Play</span>
@@ -139,7 +183,9 @@ export function MainMenu({
               <button
                 type="button"
                 onClick={() => setView('settings')}
-                className="group flex min-h-[42px] items-center gap-2 px-1 py-2 text-base font-semibold text-slate-200 transition-colors hover:text-amber-300 focus-visible:outline-2 focus-visible:outline-amber-400 whitespace-nowrap shrink-0"
+                className={`group flex items-center gap-2 px-1 font-semibold text-slate-200 transition-colors hover:text-amber-300 focus-visible:outline-2 focus-visible:outline-amber-400 whitespace-nowrap shrink-0 ${
+                  isPhone ? 'min-h-[34px] py-1 text-sm' : 'min-h-[42px] py-2 text-base'
+                }`}
               >
                 <SlidersHorizontal className="h-4 w-4 text-slate-400 transition-colors group-hover:text-amber-300" />
                 <span className="underline decoration-white/25 underline-offset-4 transition-colors group-hover:decoration-amber-300">
@@ -150,24 +196,36 @@ export function MainMenu({
           </div>
         ) : (
           <div
-            className="w-full max-w-lg rounded-2xl border border-white/15 p-6 sm:p-8 shadow-2xl"
+            className={`w-full max-w-lg rounded-2xl border border-white/15 shadow-2xl ${
+              isPhone ? 'max-h-[78dvh] overflow-y-auto p-4' : 'p-6 sm:p-8'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.92)' }}
           >
-            <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-4">
-              <h2 className="font-display text-2xl font-bold tracking-tight text-white">
+            <div
+              className={`flex items-center justify-between gap-4 border-b border-white/10 ${
+                isPhone ? 'pb-2.5' : 'pb-4'
+              }`}
+            >
+              <h2
+                className={`font-display font-bold tracking-tight text-white ${
+                  isPhone ? 'text-lg' : 'text-2xl'
+                }`}
+              >
                 Settings
               </h2>
               <button
                 type="button"
                 onClick={() => setView('home')}
-                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-sm font-semibold text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400 whitespace-nowrap shrink-0"
+                className={`flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 font-semibold text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400 whitespace-nowrap shrink-0 ${
+                  isPhone ? 'min-h-[34px] px-2.5 py-1 text-xs' : 'min-h-[40px] px-3.5 py-2 text-sm'
+                }`}
               >
                 <ArrowLeft className="h-4 w-4" />
                 <span>Back</span>
               </button>
             </div>
 
-            <div className="mt-6 flex flex-col gap-6">
+            <div className={`flex flex-col ${isPhone ? 'mt-3.5 gap-4' : 'mt-6 gap-6'}`}>
               {/* Volume Loudness Control */}
               <div>
                 <div className="flex items-center justify-between gap-3">
@@ -305,7 +363,11 @@ export function MainMenu({
       </div>
 
       {/* Quiet Footer */}
-      <footer className="relative z-10 flex items-center justify-between px-6 pb-5 text-xs text-slate-400 sm:px-12 sm:pb-7">
+      <footer
+        className={`relative z-10 flex items-center justify-between text-slate-400 ${
+          isPhone ? 'px-4 pb-3 text-[10px]' : 'px-6 pb-5 text-xs sm:px-12 sm:pb-7'
+        }`}
+      >
         <span>Marc · Miggy · Zach</span>
         <span>{savedGame ? 'Load Saved Game or start New Game' : 'Press Play to begin'}</span>
       </footer>

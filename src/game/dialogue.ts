@@ -11,6 +11,8 @@ export type NpcDialogueCategory =
   | 'rain_chat'
   | 'good_reply'
   | 'insult_angry'
+  | 'fight_threat'
+  | 'gun_draw'
   | 'police_insult_warn'
   | 'recover'
   | 'robber_secret'
@@ -175,6 +177,19 @@ const DIALOGUE_POOLS: Record<NpcDialogueCategory, string[]> = {
     'Kiss my ass, motherfucker!! Mind your own business!!',
     'What the fuck is your problem, prick?! Keep walking!!',
     'Go fuck yourself, psycho!! Get out of my face!!',
+  ],
+  fight_threat: [
+    'Oh, you want a piece of me?! Let’s throw hands right now!!',
+    'Talk that shit one more time and I am knocking you out cold!!',
+    'Alright, fucker!! Put your hands up, I am putting you to sleep!!',
+    'You just picked the wrong person to run your mouth to!!',
+    'I am gonna beat your ass into the pavement, asshole!!',
+  ],
+  gun_draw: [
+    'Talk shit to ME?! Say hello to my piece, motherfucker!!',
+    'You picked the WRONG day to fuck with me!! Eat lead!!',
+    'Run your mouth now, asshole!! Let’s see how tough you are!!',
+    'Stay right there!! Nobody talks to me like that and walks away!!',
   ],
   police_insult_warn: [
     'Watch your fucking mouth, citizen! One more word and you are in cuffs!',

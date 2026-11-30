@@ -71,6 +71,18 @@ export function WeaponSilhouette({
       </svg>
     );
   }
+  if (id === 'minigun') {
+    return (
+      <svg viewBox="0 0 64 40" className={className} fill="none" aria-hidden="true">
+        <path
+          d="M6 17h12v-5h11v4h29v2.2H29v1.5h29v2.2H29v1.5h29v2.1H29v2H16v4H9v-5.5H6v-9z"
+          fill="currentColor"
+        />
+        <rect x="19" y="10" width="9" height="3" rx="1" fill="currentColor" opacity="0.85" />
+        <rect x="44" y="14.5" width="3" height="12.5" rx="0.8" fill="currentColor" opacity="0.9" />
+      </svg>
+    );
+  }
   // rifle / carbine
   return (
     <svg viewBox="0 0 64 40" className={className} fill="none" aria-hidden="true">
@@ -86,6 +98,7 @@ export function WeaponSilhouette({
 interface WeaponWheelProps {
   weapons: WeaponHudSlot[];
   equippedWeapon: WeaponId;
+  isPhone?: boolean;
   onSelectWeapon: (id: WeaponId) => void;
   onHoverWeapon?: (id: WeaponId) => void;
   onClose: () => void;
@@ -126,6 +139,7 @@ function buildWedgePath(startDeg: number, endDeg: number): string {
 export function WeaponWheel({
   weapons,
   equippedWeapon,
+  isPhone = false,
   onSelectWeapon,
   onHoverWeapon,
   onClose,
@@ -182,7 +196,11 @@ export function WeaponWheel({
       <div
         ref={wheelRef}
         className="relative flex items-center justify-center"
-        style={{ width: 'min(88vw, 380px)', height: 'min(88vw, 380px)' }}
+        style={
+          isPhone
+            ? { width: 'min(80vw, 74dvh, 256px)', height: 'min(80vw, 74dvh, 256px)' }
+            : { width: 'min(88vw, 380px)', height: 'min(88vw, 380px)' }
+        }
         onPointerMove={(e) => handlePointerMove(e.clientX, e.clientY)}
       >
         <svg
@@ -288,7 +306,10 @@ export function WeaponWheel({
                 top: `${(pos.y / SIZE) * 100}%`,
               }}
             >
-              <WeaponSilhouette id={slot.id} className="h-7 w-13 sm:h-8 sm:w-14" />
+              <WeaponSilhouette
+                id={slot.id}
+                className={isPhone ? 'h-5 w-9' : 'h-7 w-13 sm:h-8 sm:w-14'}
+              />
             </button>
           );
         })}
@@ -296,37 +317,61 @@ export function WeaponWheel({
         {/* Central Weapon Details & Stat Bars Hub */}
         {activeSlot && (
           <div
-            className="pointer-events-none absolute flex h-[142px] w-[142px] flex-col items-center justify-center rounded-full border border-white/15 px-3 text-center shadow-xl"
+            className={`pointer-events-none absolute flex flex-col items-center justify-center rounded-full border border-white/15 text-center shadow-xl ${
+              isPhone ? 'h-[37%] w-[37%] px-2' : 'h-[142px] w-[142px] px-3'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.96)' }}
           >
-            <div className="text-[9px] font-bold uppercase tracking-widest text-amber-400">
+            <div
+              className={`font-bold uppercase tracking-widest text-amber-400 ${
+                isPhone ? 'text-[7px]' : 'text-[9px]'
+              }`}
+            >
               {activeSlot.category}
             </div>
-            <div className="font-display mt-0.5 text-xs sm:text-sm font-bold text-white leading-tight">
+            <div
+              className={`font-display mt-0.5 font-bold text-white leading-tight ${
+                isPhone ? 'text-[10px]' : 'text-xs sm:text-sm'
+              }`}
+            >
               {activeSlot.name}
             </div>
-            <div className="mt-0.5 text-[10px] font-semibold tabular-nums text-slate-300">
+            <div
+              className={`mt-0.5 font-semibold tabular-nums text-slate-300 ${
+                isPhone ? 'text-[8px]' : 'text-[10px]'
+              }`}
+            >
               {activeSlot.infiniteAmmo
-                ? 'Melee · Unlimited'
-                : `${activeSlot.clipAmmo} / ${activeSlot.reserveAmmo} rds`}
+                ? 'Melee · ∞'
+                : `${activeSlot.clipAmmo}/${activeSlot.reserveAmmo}`}
             </div>
 
-            <div className="mt-2 flex w-full flex-col gap-1 px-2">
-              <StatRow label="DMG" value={activeSlot.damageStat} color="bg-amber-400" />
-              <StatRow label="ROF" value={activeSlot.fireRateStat} color="bg-sky-400" />
-              <StatRow label="RNG" value={activeSlot.rangeStat} color="bg-emerald-400" />
-            </div>
+            {!isPhone && (
+              <div className="mt-2 flex w-full flex-col gap-1 px-2">
+                <StatRow label="DMG" value={activeSlot.damageStat} color="bg-amber-400" />
+                <StatRow label="ROF" value={activeSlot.fireRateStat} color="bg-sky-400" />
+                <StatRow label="RNG" value={activeSlot.rangeStat} color="bg-emerald-400" />
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* Bottom close hint */}
       <div
-        className="pointer-events-none fixed bottom-8 left-1/2 -translate-x-1/2 rounded-lg border border-white/10 px-4 py-1.5 text-xs font-medium text-slate-200 shadow-lg"
+        className={`pointer-events-none fixed left-1/2 -translate-x-1/2 rounded-lg border border-white/10 font-medium text-slate-200 shadow-lg whitespace-nowrap ${
+          isPhone ? 'bottom-2.5 px-3 py-1 text-[10px]' : 'bottom-8 px-4 py-1.5 text-xs'
+        }`}
         style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
       >
-        Click a weapon or press <strong className="text-amber-300">1–6</strong> ·{' '}
-        <strong className="text-white">Q / Esc</strong> to close
+        {isPhone ? (
+          <span>Tap a weapon or tap outside to close</span>
+        ) : (
+          <>
+            Click a weapon or press <strong className="text-amber-300">1–7</strong> ·{' '}
+            <strong className="text-white">Q / Esc</strong> to close
+          </>
+        )}
       </div>
     </div>
   );

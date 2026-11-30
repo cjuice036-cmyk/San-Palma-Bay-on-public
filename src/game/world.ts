@@ -677,9 +677,20 @@ export function buildSanPalmaWorld(
         const isHospital = isHospitalBlock && bi === 0;
         const isFinancialTower = isFinancialTowerBlock && bi === 0;
         const isLandingTower = cx === 90 && cz === -30 && bi === 0;
+        const isZachMiggyHouse = cx === 150 && cz === -90 && bi === 0;
 
-        if (isLandingTower) {
-          bh = 22;
+        if (isZachMiggyHouse) {
+          let houseStucco = stuccoMatCache.get(0xfef3c7);
+          if (!houseStucco) {
+            houseStucco = new THREE.MeshStandardMaterial({
+              map: textures.facadeStucco,
+              color: 0xfef3c7,
+              roughness: 0.78,
+            });
+            stuccoMatCache.set(0xfef3c7, houseStucco);
+            disposables.push(houseStucco);
+          }
+          facadeMat = houseStucco;
         }
 
         if (
@@ -691,7 +702,9 @@ export function buildSanPalmaWorld(
           isMart ||
           isPoliceStation ||
           isHospital ||
-          isFinancialTower
+          isFinancialTower ||
+          isLandingTower ||
+          isZachMiggyHouse
         ) {
           const interiorSpec = isCafe
             ? {
@@ -789,17 +802,41 @@ export function buildSanPalmaWorld(
                               doorWidth: 5.2,
                               doorHeight: 4.0,
                             }
-                          : {
-                              id: 'mart' as const,
-                              name: 'Palma 24/7 Mart',
-                              bw: 17,
-                              bd: 24,
-                              groundH: 4.4,
-                              totalH: 14,
-                              doorSide: 'S' as const,
-                              doorWidth: 3.8,
-                              doorHeight: 3.4,
-                            };
+                          : isLandingTower
+                            ? {
+                                id: 'other_tower' as const,
+                                name: 'Bayview Corp Tower',
+                                bw: 15,
+                                bd: 28,
+                                groundH: 5.4,
+                                totalH: 22,
+                                doorSide: 'W' as const,
+                                doorWidth: 4.8,
+                                doorHeight: 3.8,
+                              }
+                            : isZachMiggyHouse
+                              ? {
+                                  id: 'zach_miggy_house' as const,
+                                  name: "Zach & Miggy's House",
+                                  bw: 22,
+                                  bd: 18,
+                                  groundH: 4.2,
+                                  totalH: 4.2,
+                                  doorSide: 'W' as const,
+                                  doorWidth: 3.6,
+                                  doorHeight: 3.1,
+                                }
+                              : {
+                                  id: 'mart' as const,
+                                  name: 'Palma 24/7 Mart',
+                                  bw: 17,
+                                  bd: 24,
+                                  groundH: 4.4,
+                                  totalH: 14,
+                                  doorSide: 'S' as const,
+                                  doorWidth: 3.8,
+                                  doorHeight: 3.4,
+                                };
 
           buildEnterableBuilding(
             {
@@ -860,99 +897,10 @@ export function buildSanPalmaWorld(
         bMesh.receiveShadow = true;
         group.add(bMesh);
 
-        if (isLandingTower) {
-          // Flat Helipad Rooftop on the Other Downtown Financial Tower (80.5, 22.14, -30)
-          const lRoofY = 0.14 + bh;
-          const padCanvas = document.createElement('canvas');
-          padCanvas.width = 256;
-          padCanvas.height = 256;
-          const pCtx = padCanvas.getContext('2d');
-          if (pCtx) {
-            pCtx.fillStyle = '#334155';
-            pCtx.fillRect(0, 0, 256, 256);
-            pCtx.strokeStyle = '#38bdf8';
-            pCtx.lineWidth = 14;
-            pCtx.beginPath();
-            pCtx.arc(128, 128, 96, 0, Math.PI * 2);
-            pCtx.stroke();
-            pCtx.fillStyle = '#f8fafc';
-            pCtx.font = 'bold 124px system-ui, sans-serif';
-            pCtx.textAlign = 'center';
-            pCtx.textBaseline = 'middle';
-            pCtx.fillText('H', 128, 134);
-          }
-          const padTex = new THREE.CanvasTexture(padCanvas);
-          padTex.colorSpace = THREE.SRGBColorSpace;
-          const padGeo = new THREE.PlaneGeometry(12.2, 12.2);
-          padGeo.rotateX(-Math.PI / 2);
-          const padMat = new THREE.MeshStandardMaterial({ map: padTex, roughness: 0.72 });
-          const padMesh = new THREE.Mesh(padGeo, padMat);
-          padMesh.position.set(bx, lRoofY + 0.04, bz);
-          group.add(padMesh);
-
-          const liftRingGeo = new THREE.RingGeometry(0.85, 1.15, 24);
-          liftRingGeo.rotateX(-Math.PI / 2);
-          const liftMat = new THREE.MeshStandardMaterial({
-            color: 0x22d3ee,
-            emissive: 0x06b6d4,
-            emissiveIntensity: 1.4,
-          });
-          const liftRing = new THREE.Mesh(liftRingGeo, liftMat);
-          liftRing.position.set(bx - bw * 0.5 + 1.8, lRoofY + 0.05, bz + 9.5);
-          group.add(liftRing);
-
-          // Safety parapet walls along rooftop rim
-          const parH = 1.05;
-          const parT = 0.45;
-          for (const [pw, pd, px, pz] of [
-            [bw, parT, bx, bz - bd * 0.5 + parT * 0.5],
-            [bw, parT, bx, bz + bd * 0.5 - parT * 0.5],
-            [parT, bd, bx - bw * 0.5 + parT * 0.5, bz],
-            [parT, bd, bx + bw * 0.5 - parT * 0.5, bz],
-          ] as const) {
-            const pm = new THREE.Mesh(SHARED_WORLD_UNIT_BOX, roofMat);
-            pm.scale.set(pw, parH, pd);
-            pm.position.set(px, lRoofY + parH * 0.5, pz);
-            group.add(pm);
-            buildings.push({
-              minX: px - pw * 0.5,
-              maxX: px + pw * 0.5,
-              minZ: pz - pd * 0.5,
-              maxZ: pz + pd * 0.5,
-              height: lRoofY + parH,
-              minY: lRoofY,
-            });
-          }
-          disposables.push(padTex, padGeo, padMat, liftRingGeo, liftMat);
-
-          rooftopDecks.push({
-            id: 'other_tower_roof',
-            name: 'Downtown North Helipad Tower',
-            minX: bx - bw * 0.5 + 0.45,
-            maxX: bx + bw * 0.5 - 0.45,
-            minZ: bz - bd * 0.5 + 0.45,
-            maxZ: bz + bd * 0.5 - 0.45,
-            y: lRoofY,
-            helipadX: bx,
-            helipadZ: bz,
-          });
-          elevatorPortals.push({
-            id: 'other_roof_down',
-            label: 'Take Lift to Downtown Street',
-            fromX: bx - bw * 0.5 + 1.8,
-            fromY: lRoofY,
-            fromZ: bz + 9.5,
-            toX: bx - bw * 0.5 - 3.0,
-            toY: 0.14,
-            toZ: bz + 9.5,
-            toYaw: -Math.PI * 0.5,
-          });
-        } else {
-          const pent = markShadowCaster(new THREE.Mesh(SHARED_WORLD_UNIT_BOX, roofMat));
-          pent.scale.set(bw * 0.42, 1.6, bd * 0.42);
-          pent.position.set(bx, 0.14 + bh + 0.8, bz);
-          group.add(pent);
-        }
+        const pent = markShadowCaster(new THREE.Mesh(SHARED_WORLD_UNIT_BOX, roofMat));
+        pent.scale.set(bw * 0.42, 1.6, bd * 0.42);
+        pent.position.set(bx, 0.14 + bh + 0.8, bz);
+        group.add(pent);
 
         buildings.push({
           minX: bx - bw * 0.5,
@@ -1718,7 +1666,9 @@ export function buildSanPalmaWorld(
     for (let i = 0; i < interiors.length; i++) {
       const zone = interiors[i];
       if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) {
-        return zone.id === 'cafe' || zone.id === 'safehouse' ? 'wood' : 'tile';
+        return zone.id === 'cafe' || zone.id === 'safehouse' || zone.id === 'zach_miggy_house'
+          ? 'wood'
+          : 'tile';
       }
     }
 

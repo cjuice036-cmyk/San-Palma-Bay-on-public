@@ -48,6 +48,7 @@ export function CharacterPortrait({
 interface CharacterWheelProps {
   characters: CharacterHudProfile[];
   activeCharacter: CharacterId;
+  isPhone?: boolean;
   onSelectCharacter: (id: CharacterId) => void;
   onHoverCharacter?: (id: CharacterId) => void;
   onClose: () => void;
@@ -88,6 +89,7 @@ function buildWedgePath(startDeg: number, endDeg: number): string {
 export function CharacterWheel({
   characters,
   activeCharacter,
+  isPhone = false,
   onSelectCharacter,
   onHoverCharacter,
   onClose,
@@ -144,7 +146,11 @@ export function CharacterWheel({
       <div
         ref={wheelRef}
         className="relative flex items-center justify-center"
-        style={{ width: 'min(88vw, 380px)', height: 'min(88vw, 380px)' }}
+        style={
+          isPhone
+            ? { width: 'min(80vw, 74dvh, 256px)', height: 'min(80vw, 74dvh, 256px)' }
+            : { width: 'min(88vw, 380px)', height: 'min(88vw, 380px)' }
+        }
         onPointerMove={(e) => handlePointerMove(e.clientX, e.clientY)}
       >
         <svg
@@ -247,7 +253,10 @@ export function CharacterWheel({
                 top: `${(pos.y / SIZE) * 100}%`,
               }}
             >
-              <CharacterPortrait character={char} className="h-11 w-11 sm:h-12 sm:w-12" />
+              <CharacterPortrait
+                character={char}
+                className={isPhone ? 'h-8 w-8' : 'h-11 w-11 sm:h-12 sm:w-12'}
+              />
             </button>
           );
         })}
@@ -255,41 +264,65 @@ export function CharacterWheel({
         {/* Central Character Bio & Stat Bars Hub */}
         {activeSlot && (
           <div
-            className="pointer-events-none absolute flex h-[150px] w-[150px] flex-col items-center justify-center rounded-full border border-white/15 px-3 text-center shadow-xl"
+            className={`pointer-events-none absolute flex flex-col items-center justify-center rounded-full border border-white/15 text-center shadow-xl ${
+              isPhone ? 'h-[39%] w-[39%] px-1.5' : 'h-[150px] w-[150px] px-3'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.96)' }}
           >
             <div
-              className="text-[9px] font-bold uppercase tracking-widest"
+              className={`font-bold uppercase tracking-widest ${
+                isPhone ? 'text-[7px]' : 'text-[9px]'
+              }`}
               style={{ color: activeSlot.accentColor }}
             >
               {activeSlot.title}
             </div>
-            <div className="font-display mt-0.5 text-sm font-extrabold text-white leading-tight">
+            <div
+              className={`font-display mt-0.5 font-extrabold text-white leading-tight ${
+                isPhone ? 'text-xs' : 'text-sm'
+              }`}
+            >
               {activeSlot.name}
             </div>
-            <div className="mt-0.5 text-[9px] font-semibold text-cyan-200 leading-tight truncate max-w-[130px]">
+            <div
+              className={`mt-0.5 font-semibold text-cyan-200 leading-tight truncate ${
+                isPhone ? 'text-[7.5px] max-w-[92px]' : 'text-[9px] max-w-[130px]'
+              }`}
+            >
               {activeSlot.district}
             </div>
-            <div className="mt-0.5 text-[9px] font-medium text-slate-300 leading-tight line-clamp-1 px-1">
-              HP {activeSlot.maxHealth} · {activeSlot.perk.split('·')[0].trim()}
-            </div>
+            {!isPhone && (
+              <>
+                <div className="mt-0.5 text-[9px] font-medium text-slate-300 leading-tight line-clamp-1 px-1">
+                  HP {activeSlot.maxHealth} · {activeSlot.perk.split('·')[0].trim()}
+                </div>
 
-            <div className="mt-2 flex w-full flex-col gap-1 px-2">
-              <StatRow label="PWR" value={activeSlot.powerStat} color="bg-amber-400" />
-              <StatRow label="TGH" value={activeSlot.toughnessStat} color="bg-emerald-400" />
-              <StatRow label="SPD" value={activeSlot.speedStat} color="bg-sky-400" />
-            </div>
+                <div className="mt-2 flex w-full flex-col gap-1 px-2">
+                  <StatRow label="PWR" value={activeSlot.powerStat} color="bg-amber-400" />
+                  <StatRow label="TGH" value={activeSlot.toughnessStat} color="bg-emerald-400" />
+                  <StatRow label="SPD" value={activeSlot.speedStat} color="bg-sky-400" />
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
 
       {/* Bottom close hint */}
       <div
-        className="pointer-events-none fixed bottom-8 left-1/2 -translate-x-1/2 rounded-lg border border-white/10 px-4 py-1.5 text-xs font-medium text-slate-200 shadow-lg"
+        className={`pointer-events-none fixed left-1/2 -translate-x-1/2 rounded-lg border border-white/10 font-medium text-slate-200 shadow-lg whitespace-nowrap ${
+          isPhone ? 'bottom-2.5 px-3 py-1 text-[10px]' : 'bottom-8 px-4 py-1.5 text-xs'
+        }`}
         style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
       >
-        Click a character or press <strong className="text-amber-300">1–3</strong> ·{' '}
-        <strong className="text-white">G / Esc</strong> to close
+        {isPhone ? (
+          <span>Tap a character or tap outside to close</span>
+        ) : (
+          <>
+            Click a character or press <strong className="text-amber-300">1–3</strong> ·{' '}
+            <strong className="text-white">G / Esc</strong> to close
+          </>
+        )}
       </div>
     </div>
   );

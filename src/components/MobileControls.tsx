@@ -26,6 +26,7 @@ import { useCallback, useRef, useState } from 'react';
 import { WeaponId } from '../game/types';
 
 interface MobileControlsProps {
+  isPhone?: boolean;
   inVehicle: boolean;
   inAircraft: boolean;
   inHelicopterGunner: boolean;
@@ -67,6 +68,7 @@ interface MobileControlsProps {
 }
 
 export function MobileControls({
+  isPhone = false,
   inVehicle,
   inAircraft,
   inHelicopterGunner,
@@ -198,21 +200,27 @@ export function MobileControls({
   };
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-5 sm:px-7 sm:pb-7">
+    <div
+      className={`pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between ${
+        isPhone ? 'px-2 pb-2.5' : 'px-5 pb-6 sm:px-8 sm:pb-7'
+      }`}
+    >
       {/* LEFT THUMB ZONE: Analog Stick, Steer Pad, or Gunner Aim Hint */}
       <div className="pointer-events-auto touch-none select-none">
         {inHelicopterGunner ? (
           <div
-            className="pointer-events-none rounded-xl border border-emerald-400/40 px-3 py-2 text-[11px] font-bold text-emerald-200 shadow-lg"
+            className={`pointer-events-none rounded-xl border border-emerald-400/40 font-bold text-emerald-200 shadow-lg ${
+              isPhone ? 'px-2 py-1 text-[9.5px]' : 'px-3.5 py-2.5 text-xs'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.72)' }}
           >
             Drag Screen to Aim M134
           </div>
         ) : inVehicle ? (
-          <div className="flex flex-col items-start gap-2.5">
+          <div className={`flex flex-col items-start ${isPhone ? 'gap-1.5' : 'gap-3'}`}>
             {/* Drive-By Action Row (hidden when piloting aircraft) */}
             {!inAircraft && (
-              <div className="flex items-center gap-2">
+              <div className={`flex items-center ${isPhone ? 'gap-1' : 'gap-2.5'}`}>
                 <button
                   type="button"
                   aria-label="Drive-By Fire"
@@ -226,10 +234,12 @@ export function MobileControls({
                     onFireChange(false);
                   }}
                   onPointerCancel={() => onFireChange(false)}
-                  className="flex h-11 items-center gap-1 rounded-full border-2 border-red-400/80 px-3 text-[10px] font-extrabold text-red-100 shadow-lg active:scale-95"
+                  className={`flex items-center gap-1.5 rounded-full border-2 border-red-400/80 font-extrabold text-red-100 shadow-lg active:scale-95 ${
+                    isPhone ? 'h-8 px-2 text-[9px]' : 'h-13 px-4 text-xs'
+                  }`}
                   style={{ backgroundColor: 'rgba(185, 28, 28, 0.72)' }}
                 >
-                  <Crosshair className="h-3.5 w-3.5" />
+                  <Crosshair className={isPhone ? 'h-3 w-3' : 'h-4.5 w-4.5'} />
                   <span>FIRE</span>
                 </button>
                 <button
@@ -240,7 +250,9 @@ export function MobileControls({
                     e.stopPropagation();
                     onToggleAim();
                   }}
-                  className={`flex h-10 items-center gap-1 rounded-full border px-2.5 text-[10px] font-bold active:scale-95 ${
+                  className={`flex items-center gap-1.5 rounded-full border font-bold active:scale-95 ${
+                    isPhone ? 'h-7.5 px-2 text-[9px]' : 'h-12 px-3.5 text-xs'
+                  } ${
                     isAiming
                       ? 'border-amber-400 bg-amber-500/40 text-amber-100'
                       : 'border-white/25 text-slate-100'
@@ -249,7 +261,7 @@ export function MobileControls({
                     isAiming ? undefined : { backgroundColor: 'rgba(9, 13, 22, 0.82)' }
                   }
                 >
-                  <Focus className="h-3.5 w-3.5" />
+                  <Focus className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                   <span>{isAiming ? 'AIM ON' : 'AIM'}</span>
                 </button>
                 {equippedWeapon !== 'fists' && equippedWeapon !== 'bat' && (
@@ -260,10 +272,12 @@ export function MobileControls({
                       e.stopPropagation();
                       onReload();
                     }}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-sky-400/50 text-sky-100 active:scale-95"
+                    className={`flex items-center justify-center rounded-full border border-sky-400/50 text-sky-100 active:scale-95 ${
+                      isPhone ? 'h-7.5 w-7.5' : 'h-12 w-12'
+                    }`}
                     style={{ backgroundColor: 'rgba(9, 13, 22, 0.82)' }}
                   >
-                    <RotateCw className="h-3.5 w-3.5" />
+                    <RotateCw className={isPhone ? 'h-3 w-3' : 'h-4.5 w-4.5'} />
                   </button>
                 )}
                 <button
@@ -273,15 +287,17 @@ export function MobileControls({
                     e.stopPropagation();
                     onToggleWheel();
                   }}
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-amber-400/55 text-amber-200 active:scale-95"
+                  className={`flex items-center justify-center rounded-full border border-amber-400/55 text-amber-200 active:scale-95 ${
+                    isPhone ? 'h-7.5 w-7.5' : 'h-12 w-12'
+                  }`}
                   style={{ backgroundColor: 'rgba(9, 13, 22, 0.82)' }}
                 >
-                  <Swords className="h-3.5 w-3.5" />
+                  <Swords className={isPhone ? 'h-3 w-3' : 'h-4.5 w-4.5'} />
                 </button>
               </div>
             )}
 
-            <div className="flex items-center gap-3">
+            <div className={`flex items-center ${isPhone ? 'gap-1.5' : 'gap-3.5'}`}>
               <button
                 type="button"
                 aria-label="Steer Left"
@@ -295,7 +311,9 @@ export function MobileControls({
                   setDriveFlag('left', false);
                 }}
                 onPointerCancel={() => setDriveFlag('left', false)}
-                className={`flex h-16 w-16 items-center justify-center rounded-2xl border transition-transform active:scale-95 ${
+                className={`flex items-center justify-center border transition-transform active:scale-95 ${
+                  isPhone ? 'h-12 w-12 rounded-xl' : 'h-19 w-19 rounded-2xl'
+                } ${
                   driveUi.left
                     ? 'border-cyan-400 bg-cyan-500/35 text-white'
                     : 'border-white/20 text-slate-200'
@@ -304,7 +322,7 @@ export function MobileControls({
                   driveUi.left ? undefined : { backgroundColor: 'rgba(9, 13, 22, 0.78)' }
                 }
               >
-                <ArrowLeft className="h-7 w-7" />
+                <ArrowLeft className={isPhone ? 'h-5 w-5' : 'h-8 w-8'} />
               </button>
               <button
                 type="button"
@@ -319,7 +337,9 @@ export function MobileControls({
                   setDriveFlag('right', false);
                 }}
                 onPointerCancel={() => setDriveFlag('right', false)}
-                className={`flex h-16 w-16 items-center justify-center rounded-2xl border transition-transform active:scale-95 ${
+                className={`flex items-center justify-center border transition-transform active:scale-95 ${
+                  isPhone ? 'h-12 w-12 rounded-xl' : 'h-19 w-19 rounded-2xl'
+                } ${
                   driveUi.right
                     ? 'border-cyan-400 bg-cyan-500/35 text-white'
                     : 'border-white/20 text-slate-200'
@@ -328,7 +348,7 @@ export function MobileControls({
                   driveUi.right ? undefined : { backgroundColor: 'rgba(9, 13, 22, 0.78)' }
                 }
               >
-                <ArrowRight className="h-7 w-7" />
+                <ArrowRight className={isPhone ? 'h-5 w-5' : 'h-8 w-8'} />
               </button>
             </div>
           </div>
@@ -340,19 +360,31 @@ export function MobileControls({
             onPointerUp={handleJoyUp}
             onPointerCancel={handleJoyUp}
             aria-label="Movement Joystick"
-            className="relative flex h-32 w-32 items-center justify-center rounded-full border-2 border-white/25 shadow-xl"
+            className={`relative flex items-center justify-center rounded-full border-2 border-white/25 shadow-xl ${
+              isPhone ? 'h-23 w-23' : 'h-36 w-36'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.62)' }}
           >
             {/* Inner guide ring */}
-            <div className="pointer-events-none h-20 w-20 rounded-full border border-white/10" />
+            <div
+              className={`pointer-events-none rounded-full border border-white/10 ${
+                isPhone ? 'h-14 w-14' : 'h-22 w-22'
+              }`}
+            />
             {/* Movable Thumb Knob */}
             <div
-              className="pointer-events-none absolute flex h-13 w-13 items-center justify-center rounded-full border-2 border-white/50 bg-slate-200/85 shadow-lg"
+              className={`pointer-events-none absolute flex items-center justify-center rounded-full border-2 border-white/50 bg-slate-200/85 shadow-lg ${
+                isPhone ? 'h-9 w-9' : 'h-14 w-14'
+              }`}
               style={{
                 transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
               }}
             >
-              <div className="h-4 w-4 rounded-full bg-slate-800/40" />
+              <div
+                className={`rounded-full bg-slate-800/40 ${
+                  isPhone ? 'h-3 w-3' : 'h-4.5 w-4.5'
+                }`}
+              />
             </div>
           </div>
         )}
@@ -375,17 +407,23 @@ export function MobileControls({
                 onFireChange(false);
               }}
               onPointerCancel={() => onFireChange(false)}
-              className="flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 border-red-400/85 text-xs font-extrabold tracking-wide text-red-100 shadow-2xl active:scale-90"
+              className={`flex flex-col items-center justify-center rounded-full border-2 border-red-400/85 font-extrabold tracking-wide text-red-100 shadow-2xl active:scale-90 ${
+                isPhone ? 'h-15 w-15 text-[10px]' : 'h-24 w-24 text-xs'
+              }`}
               style={{ backgroundColor: 'rgba(185, 28, 28, 0.78)' }}
             >
-              <Crosshair className="h-7 w-7" />
+              <Crosshair className={isPhone ? 'h-5 w-5' : 'h-8 w-8'} />
               <span>FIRE MG</span>
             </button>
           </div>
         ) : inVehicle ? (
-          <div className="flex flex-col items-end gap-3">
+          <div className={`flex flex-col items-end ${isPhone ? 'gap-1.5' : 'gap-3.5'}`}>
             {/* Upper driving/flight actions */}
-            <div className="flex items-center gap-2.5">
+            <div
+              className={`flex items-center ${
+                isPhone ? 'max-w-[56vw] flex-wrap justify-end gap-1' : 'gap-3'
+              }`}
+            >
               <button
                 type="button"
                 aria-label="Open Character Wheel"
@@ -393,10 +431,12 @@ export function MobileControls({
                   e.stopPropagation();
                   onToggleCharWheel();
                 }}
-                className="flex h-12 items-center gap-1 rounded-full border border-cyan-400/50 px-3 text-[10px] font-bold text-cyan-200 active:scale-95"
+                className={`flex items-center gap-1.5 rounded-full border border-cyan-400/50 font-bold text-cyan-200 active:scale-95 ${
+                  isPhone ? 'h-8 px-2 text-[9px]' : 'h-13 px-4 text-xs'
+                }`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.78)' }}
               >
-                <Users className="h-4 w-4" />
+                <Users className={isPhone ? 'h-3 w-3' : 'h-4.5 w-4.5'} />
                 <span>{activeCharacterName.toUpperCase()}</span>
               </button>
 
@@ -415,7 +455,9 @@ export function MobileControls({
                       setPitchFlag('dive', false);
                     }}
                     onPointerCancel={() => setPitchFlag('dive', false)}
-                    className={`flex h-13 w-13 flex-col items-center justify-center rounded-full border text-[10px] font-bold active:scale-95 ${
+                    className={`flex flex-col items-center justify-center rounded-full border font-bold active:scale-95 ${
+                      isPhone ? 'h-9 w-9 text-[8.5px]' : 'h-15 w-15 text-[11px]'
+                    } ${
                       pitchUi.dive
                         ? 'border-amber-400 bg-amber-500/40 text-amber-100'
                         : 'border-white/20 text-slate-200'
@@ -426,7 +468,7 @@ export function MobileControls({
                         : { backgroundColor: 'rgba(9, 13, 22, 0.78)' }
                     }
                   >
-                    <ArrowDown className="h-4 w-4" />
+                    <ArrowDown className={isPhone ? 'h-3 w-3' : 'h-5 w-5'} />
                     <span>DIVE</span>
                   </button>
                   <button
@@ -442,7 +484,9 @@ export function MobileControls({
                       setPitchFlag('climb', false);
                     }}
                     onPointerCancel={() => setPitchFlag('climb', false)}
-                    className={`flex h-13 w-13 flex-col items-center justify-center rounded-full border text-[10px] font-bold active:scale-95 ${
+                    className={`flex flex-col items-center justify-center rounded-full border font-bold active:scale-95 ${
+                      isPhone ? 'h-9 w-9 text-[8.5px]' : 'h-15 w-15 text-[11px]'
+                    } ${
                       pitchUi.climb
                         ? 'border-sky-400 bg-sky-500/40 text-sky-100'
                         : 'border-sky-400/50 text-sky-200'
@@ -453,7 +497,7 @@ export function MobileControls({
                         : { backgroundColor: 'rgba(9, 13, 22, 0.78)' }
                     }
                   >
-                    <ArrowUp className="h-4 w-4" />
+                    <ArrowUp className={isPhone ? 'h-3 w-3' : 'h-5 w-5'} />
                     <span>CLIMB</span>
                   </button>
                 </>
@@ -467,9 +511,11 @@ export function MobileControls({
                         e.stopPropagation();
                         onTalkNpc();
                       }}
-                      className="flex h-12 items-center gap-1 rounded-full border border-amber-400 bg-amber-500/45 px-3 text-[10px] font-extrabold text-amber-100 shadow-lg active:scale-95"
+                      className={`flex items-center gap-1.5 rounded-full border border-amber-400 bg-amber-500/45 font-extrabold text-amber-100 shadow-lg active:scale-95 ${
+                        isPhone ? 'h-8 px-2 text-[9px]' : 'h-13 px-4 text-xs'
+                      }`}
                     >
-                      <CupSoda className="h-3.5 w-3.5" />
+                      <CupSoda className={isPhone ? 'h-3 w-3' : 'h-4.5 w-4.5'} />
                       <span>
                         {kirsMissionStatus === 'active' && kirsLemonadesSold > 0
                           ? 'COLLECT $100'
@@ -484,10 +530,12 @@ export function MobileControls({
                       e.stopPropagation();
                       onHorn();
                     }}
-                    className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 text-slate-200 active:scale-95"
+                    className={`flex items-center justify-center rounded-full border border-white/20 text-slate-200 active:scale-95 ${
+                      isPhone ? 'h-8 w-8' : 'h-14 w-14'
+                    }`}
                     style={{ backgroundColor: 'rgba(9, 13, 22, 0.78)' }}
                   >
-                    <Megaphone className="h-5 w-5" />
+                    <Megaphone className={isPhone ? 'h-3.5 w-3.5' : 'h-6 w-6'} />
                   </button>
                   <button
                     type="button"
@@ -502,7 +550,9 @@ export function MobileControls({
                       setDriveFlag('handbrake', false);
                     }}
                     onPointerCancel={() => setDriveFlag('handbrake', false)}
-                    className={`flex h-13 w-13 flex-col items-center justify-center rounded-full border text-[10px] font-bold tracking-wide active:scale-95 ${
+                    className={`flex flex-col items-center justify-center rounded-full border font-bold tracking-wide active:scale-95 ${
+                      isPhone ? 'h-9 w-9 text-[8.5px]' : 'h-15 w-15 text-[11px]'
+                    } ${
                       driveUi.handbrake
                         ? 'border-amber-400 bg-amber-500/40 text-amber-100'
                         : 'border-white/20 text-slate-200'
@@ -525,19 +575,25 @@ export function MobileControls({
                   e.stopPropagation();
                   onInteractCar();
                 }}
-                className={`flex h-14 w-14 flex-col items-center justify-center rounded-full border text-[10px] font-bold active:scale-95 ${
+                className={`flex flex-col items-center justify-center rounded-full border font-bold active:scale-95 ${
+                  isPhone ? 'h-10 w-10 text-[8.5px]' : 'h-16 w-16 text-[11px]'
+                } ${
                   bailOutDanger
                     ? 'border-amber-400 bg-amber-500/40 text-amber-100'
                     : 'border-cyan-400/50 bg-cyan-500/25 text-white'
                 }`}
               >
-                {inAircraft ? <Plane className="h-5 w-5" /> : <Car className="h-5 w-5" />}
+                {inAircraft ? (
+                  <Plane className={isPhone ? 'h-3.5 w-3.5' : 'h-6 w-6'} />
+                ) : (
+                  <Car className={isPhone ? 'h-3.5 w-3.5' : 'h-6 w-6'} />
+                )}
                 <span>{bailOutDanger ? (inAircraft ? 'EJECT' : 'BAIL') : 'EXIT'}</span>
               </button>
             </div>
 
             {/* Gas/Thrust & Brake Pedals */}
-            <div className="flex items-end gap-3">
+            <div className={`flex items-end ${isPhone ? 'gap-1.5' : 'gap-3.5'}`}>
               <button
                 type="button"
                 aria-label={inAircraft ? 'Airbrake / Reverse' : 'Brake or Reverse'}
@@ -551,7 +607,11 @@ export function MobileControls({
                   setDriveFlag('brake', false);
                 }}
                 onPointerCancel={() => setDriveFlag('brake', false)}
-                className={`flex h-16 w-15 flex-col items-center justify-center rounded-2xl border text-[11px] font-bold active:scale-95 ${
+                className={`flex flex-col items-center justify-center border font-bold active:scale-95 ${
+                  isPhone
+                    ? 'h-12 w-12 rounded-xl text-[9.5px]'
+                    : 'h-19 w-18 rounded-2xl text-xs'
+                } ${
                   driveUi.brake
                     ? 'border-red-400 bg-red-500/40 text-white'
                     : 'border-white/20 text-slate-200'
@@ -577,7 +637,11 @@ export function MobileControls({
                   setDriveFlag('gas', false);
                 }}
                 onPointerCancel={() => setDriveFlag('gas', false)}
-                className={`flex h-20 w-16 flex-col items-center justify-center rounded-2xl border text-xs font-bold active:scale-95 ${
+                className={`flex flex-col items-center justify-center border font-bold active:scale-95 ${
+                  isPhone
+                    ? 'h-14 w-12 rounded-xl text-[10px]'
+                    : 'h-23 w-19 rounded-2xl text-sm'
+                } ${
                   driveUi.gas
                     ? 'border-emerald-400 bg-emerald-500/40 text-white'
                     : 'border-emerald-400/40 text-emerald-200'
@@ -593,8 +657,12 @@ export function MobileControls({
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-end gap-2">
-            <div className="flex items-center gap-2">
+          <div className={`flex flex-col items-end ${isPhone ? 'gap-1.5' : 'gap-2.5'}`}>
+            <div
+              className={`flex items-center ${
+                isPhone ? 'max-w-[58vw] flex-wrap justify-end gap-1' : 'flex-wrap justify-end gap-2.5'
+              }`}
+            >
               {equippedWeapon !== 'fists' && equippedWeapon !== 'bat' && (
                 <>
                   <button
@@ -605,7 +673,9 @@ export function MobileControls({
                       e.stopPropagation();
                       onToggleAim();
                     }}
-                    className={`flex h-10 items-center gap-1 rounded-full border px-3 text-[10px] font-bold active:scale-95 ${
+                    className={`flex items-center gap-1.5 rounded-full border font-bold active:scale-95 ${
+                      isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                    } ${
                       isAiming
                         ? 'border-amber-400 bg-amber-500/40 text-amber-100 shadow-lg'
                         : 'border-white/25 text-slate-100'
@@ -616,7 +686,7 @@ export function MobileControls({
                         : { backgroundColor: 'rgba(9, 13, 22, 0.84)' }
                     }
                   >
-                    <Focus className="h-3.5 w-3.5" />
+                    <Focus className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                     <span>{isAiming ? 'AIM ON' : 'AIM'}</span>
                   </button>
                   <button
@@ -626,10 +696,12 @@ export function MobileControls({
                       e.stopPropagation();
                       onReload();
                     }}
-                    className="flex h-10 items-center gap-1 rounded-full border border-sky-400/50 px-3 text-[10px] font-bold text-sky-100 active:scale-95"
+                    className={`flex items-center gap-1.5 rounded-full border border-sky-400/50 font-bold text-sky-100 active:scale-95 ${
+                      isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                    }`}
                     style={{ backgroundColor: 'rgba(9, 13, 22, 0.84)' }}
                   >
-                    <RotateCw className="h-3.5 w-3.5" />
+                    <RotateCw className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                     <span>RELOAD</span>
                   </button>
                 </>
@@ -642,7 +714,9 @@ export function MobileControls({
                   e.stopPropagation();
                   onToggleCrouch();
                 }}
-                className={`flex h-10 items-center gap-1 rounded-full border px-3 text-[10px] font-bold active:scale-95 ${
+                className={`flex items-center gap-1.5 rounded-full border font-bold active:scale-95 ${
+                  isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                } ${
                   crouched
                     ? 'border-amber-400 bg-amber-500/40 text-amber-100 shadow-lg'
                     : 'border-white/25 text-slate-100'
@@ -651,7 +725,7 @@ export function MobileControls({
                   crouched ? undefined : { backgroundColor: 'rgba(9, 13, 22, 0.84)' }
                 }
               >
-                <ArrowDownToLine className="h-3.5 w-3.5" />
+                <ArrowDownToLine className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                 <span>{crouched ? 'STAND' : 'CROUCH'}</span>
               </button>
               <button
@@ -661,10 +735,12 @@ export function MobileControls({
                   e.stopPropagation();
                   onToggleWheel();
                 }}
-                className="flex h-10 items-center gap-1 rounded-full border border-amber-400/55 px-3 text-[10px] font-bold text-amber-200 active:scale-95"
+                className={`flex items-center gap-1.5 rounded-full border border-amber-400/55 font-bold text-amber-200 active:scale-95 ${
+                  isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                }`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.84)' }}
               >
-                <Swords className="h-3.5 w-3.5" />
+                <Swords className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                 <span>WEAPONS</span>
               </button>
               {nearGymStation && (
@@ -675,9 +751,11 @@ export function MobileControls({
                     e.stopPropagation();
                     onExercise();
                   }}
-                  className="flex h-10 items-center gap-1 rounded-full border border-orange-400 bg-orange-500/40 px-3 text-[10px] font-extrabold text-orange-100 shadow-lg active:scale-95"
+                  className={`flex items-center gap-1.5 rounded-full border border-orange-400 bg-orange-500/40 font-extrabold text-orange-100 shadow-lg active:scale-95 ${
+                    isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                  }`}
                 >
-                  <Dumbbell className="h-3.5 w-3.5" />
+                  <Dumbbell className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                   <span>TRAIN</span>
                 </button>
               )}
@@ -689,9 +767,11 @@ export function MobileControls({
                     e.stopPropagation();
                     onSaveGame();
                   }}
-                  className="flex h-10 items-center gap-1 rounded-full border border-cyan-400 bg-cyan-500/40 px-3 text-[10px] font-extrabold text-cyan-100 shadow-lg active:scale-95"
+                  className={`flex items-center gap-1.5 rounded-full border border-cyan-400 bg-cyan-500/40 font-extrabold text-cyan-100 shadow-lg active:scale-95 ${
+                    isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                  }`}
                 >
-                  <Save className="h-3.5 w-3.5" />
+                  <Save className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                   <span>SAVE</span>
                 </button>
               )}
@@ -703,9 +783,11 @@ export function MobileControls({
                     e.stopPropagation();
                     onHospitalHeal();
                   }}
-                  className="flex h-10 items-center gap-1 rounded-full border border-emerald-400 bg-emerald-500/40 px-3 text-[10px] font-extrabold text-emerald-100 shadow-lg active:scale-95"
+                  className={`flex items-center gap-1.5 rounded-full border border-emerald-400 bg-emerald-500/40 font-extrabold text-emerald-100 shadow-lg active:scale-95 ${
+                    isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                  }`}
                 >
-                  <HeartPulse className="h-3.5 w-3.5" />
+                  <HeartPulse className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                   <span>HEAL</span>
                 </button>
               )}
@@ -717,9 +799,11 @@ export function MobileControls({
                     e.stopPropagation();
                     onUseElevator();
                   }}
-                  className="flex h-10 items-center gap-1 rounded-full border border-cyan-400 bg-cyan-500/45 px-3 text-[10px] font-extrabold text-cyan-100 shadow-lg active:scale-95"
+                  className={`flex items-center gap-1.5 rounded-full border border-cyan-400 bg-cyan-500/45 font-extrabold text-cyan-100 shadow-lg active:scale-95 ${
+                    isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                  }`}
                 >
-                  <ArrowUpDown className="h-3.5 w-3.5" />
+                  <ArrowUpDown className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                   <span>{nearElevatorLabel.toLowerCase().includes('rooftop') ? 'LIFT UP' : 'LIFT DOWN'}</span>
                 </button>
               )}
@@ -731,9 +815,11 @@ export function MobileControls({
                     e.stopPropagation();
                     onBuyLemonade();
                   }}
-                  className="flex h-10 items-center gap-1 rounded-full border border-yellow-400 bg-yellow-500/40 px-3 text-[10px] font-extrabold text-yellow-100 shadow-lg active:scale-95"
+                  className={`flex items-center gap-1.5 rounded-full border border-yellow-400 bg-yellow-500/40 font-extrabold text-yellow-100 shadow-lg active:scale-95 ${
+                    isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                  }`}
                 >
-                  <CupSoda className="h-3.5 w-3.5" />
+                  <CupSoda className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                   <span>BUY $5</span>
                 </button>
               )}
@@ -745,9 +831,11 @@ export function MobileControls({
                     e.stopPropagation();
                     onTalkNpc();
                   }}
-                  className="flex h-10 items-center gap-1 rounded-full border border-amber-400 bg-amber-500/45 px-3 text-[10px] font-extrabold text-amber-100 shadow-lg active:scale-95"
+                  className={`flex items-center gap-1.5 rounded-full border border-amber-400 bg-amber-500/45 font-extrabold text-amber-100 shadow-lg active:scale-95 ${
+                    isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                  }`}
                 >
-                  <CupSoda className="h-3.5 w-3.5" />
+                  <CupSoda className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                   <span>
                     {kirsMissionStatus === 'active' && kirsLemonadesSold > 0
                       ? 'COLLECT $100'
@@ -762,15 +850,17 @@ export function MobileControls({
                   e.stopPropagation();
                   onToggleCharWheel();
                 }}
-                className="flex h-10 items-center gap-1 rounded-full border border-cyan-400/55 px-3 text-[10px] font-bold text-cyan-200 active:scale-95"
+                className={`flex items-center gap-1.5 rounded-full border border-cyan-400/55 font-bold text-cyan-200 active:scale-95 ${
+                  isPhone ? 'h-7 px-2 text-[9px]' : 'h-12 px-4 text-xs'
+                }`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.84)' }}
               >
-                <Users className="h-3.5 w-3.5" />
+                <Users className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                 <span>{activeCharacterName.toUpperCase()}</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-3 items-end gap-2.5">
+            <div className={`grid grid-cols-3 items-end ${isPhone ? 'gap-1.5' : 'gap-3'}`}>
               {/* Row 1: Ragdoll Dive, Steal Car, Jump */}
               <button
                 type="button"
@@ -779,10 +869,12 @@ export function MobileControls({
                   e.stopPropagation();
                   onRagdollDive();
                 }}
-                className="flex h-12 w-12 flex-col items-center justify-center justify-self-end rounded-full border border-white/20 text-[10px] font-bold text-slate-200 active:scale-95"
+                className={`flex flex-col items-center justify-center justify-self-end rounded-full border border-white/20 font-bold text-slate-200 active:scale-95 ${
+                  isPhone ? 'h-9 w-9 text-[8px]' : 'h-14 w-14 text-[10.5px]'
+                }`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.78)' }}
               >
-                <PersonStanding className="h-4 w-4" />
+                <PersonStanding className={isPhone ? 'h-3.5 w-3.5' : 'h-5 w-5'} />
                 <span>DIVE</span>
               </button>
 
@@ -793,7 +885,9 @@ export function MobileControls({
                   e.stopPropagation();
                   onInteractCar();
                 }}
-                className={`flex h-14 w-14 flex-col items-center justify-center justify-self-center rounded-full border text-[10px] font-bold active:scale-95 ${
+                className={`flex flex-col items-center justify-center justify-self-center rounded-full border font-bold active:scale-95 ${
+                  isPhone ? 'h-10.5 w-10.5 text-[8.5px]' : 'h-16 w-16 text-[11px]'
+                } ${
                   canStealCar
                     ? 'border-amber-400 bg-amber-500/40 text-amber-100 shadow-lg'
                     : 'border-white/20 text-slate-300'
@@ -804,7 +898,7 @@ export function MobileControls({
                     : { backgroundColor: 'rgba(9, 13, 22, 0.76)' }
                 }
               >
-                <Car className="h-5 w-5" />
+                <Car className={isPhone ? 'h-4 w-4' : 'h-6 w-6'} />
                 <span>STEAL</span>
               </button>
 
@@ -815,10 +909,12 @@ export function MobileControls({
                   e.stopPropagation();
                   onJump();
                 }}
-                className="flex h-14 w-14 flex-col items-center justify-center rounded-full border border-white/20 text-[10px] font-bold text-slate-200 active:scale-95"
+                className={`flex flex-col items-center justify-center rounded-full border border-white/20 font-bold text-slate-200 active:scale-95 ${
+                  isPhone ? 'h-10.5 w-10.5 text-[8.5px]' : 'h-16 w-16 text-[11px]'
+                }`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.78)' }}
               >
-                <ArrowUp className="h-5 w-5" />
+                <ArrowUp className={isPhone ? 'h-4 w-4' : 'h-6 w-6'} />
                 <span>JUMP</span>
               </button>
 
@@ -830,7 +926,9 @@ export function MobileControls({
                   e.stopPropagation();
                   onTalkNpc();
                 }}
-                className={`flex h-12 w-12 flex-col items-center justify-center justify-self-end rounded-full border text-[10px] font-bold active:scale-95 ${
+                className={`flex flex-col items-center justify-center justify-self-end rounded-full border font-bold active:scale-95 ${
+                  isPhone ? 'h-9 w-9 text-[8px]' : 'h-14 w-14 text-[10.5px]'
+                } ${
                   canTalkNpc
                     ? 'border-emerald-400 bg-emerald-500/40 text-emerald-100 shadow-lg'
                     : 'border-white/15 text-slate-400'
@@ -841,7 +939,7 @@ export function MobileControls({
                     : { backgroundColor: 'rgba(9, 13, 22, 0.72)' }
                 }
               >
-                <MessageCircle className="h-4 w-4" />
+                <MessageCircle className={isPhone ? 'h-3.5 w-3.5' : 'h-5 w-5'} />
                 <span>TALK</span>
               </button>
 
@@ -863,7 +961,9 @@ export function MobileControls({
                   setSprintActive(false);
                   onSprintChange(false);
                 }}
-                className={`flex h-15 w-15 flex-col items-center justify-center rounded-full border text-[10px] font-bold tracking-wide active:scale-95 ${
+                className={`flex flex-col items-center justify-center rounded-full border font-bold tracking-wide active:scale-95 ${
+                  isPhone ? 'h-11 w-11 text-[8.5px]' : 'h-18 w-18 text-[11px]'
+                } ${
                   sprintActive
                     ? 'border-cyan-400 bg-cyan-500/45 text-white shadow-lg'
                     : 'border-white/25 text-slate-100'
@@ -874,7 +974,7 @@ export function MobileControls({
                     : { backgroundColor: 'rgba(9, 13, 22, 0.8)' }
                 }
               >
-                <Footprints className="h-5 w-5" />
+                <Footprints className={isPhone ? 'h-4 w-4' : 'h-6 w-6'} />
                 <span>RUN</span>
               </button>
 
@@ -897,15 +997,17 @@ export function MobileControls({
                   onFireChange(false);
                 }}
                 onPointerCancel={() => onFireChange(false)}
-                className="flex h-17 w-17 flex-col items-center justify-center rounded-full border-2 border-red-400/75 text-[11px] font-extrabold tracking-wide text-red-100 shadow-xl active:scale-90"
+                className={`flex flex-col items-center justify-center rounded-full border-2 border-red-400/75 font-extrabold tracking-wide text-red-100 shadow-xl active:scale-90 ${
+                  isPhone ? 'h-13 w-13 text-[9.5px]' : 'h-21 w-21 text-xs'
+                }`}
                 style={{ backgroundColor: 'rgba(185, 28, 28, 0.65)' }}
               >
                 {equippedWeapon === 'fists' ? (
-                  <Hand className="h-6 w-6" />
+                  <Hand className={isPhone ? 'h-5 w-5' : 'h-7 w-7'} />
                 ) : equippedWeapon === 'bat' ? (
-                  <Swords className="h-6 w-6" />
+                  <Swords className={isPhone ? 'h-5 w-5' : 'h-7 w-7'} />
                 ) : (
-                  <Crosshair className="h-6 w-6" />
+                  <Crosshair className={isPhone ? 'h-5 w-5' : 'h-7 w-7'} />
                 )}
                 <span>
                   {equippedWeapon === 'fists'

@@ -77,6 +77,14 @@ export class SoundEngine {
   private radioNextStepTime = 0;
   private radioStep = 0;
 
+  // Cinematic loading screen music bus & 64-step sequencer
+  private loadingMusicGain: GainNode | null = null;
+  private loadingMusicComp: DynamicsCompressorNode | null = null;
+  private loadingMusicActive = false;
+  private loadingMusicIntervalId: number | null = null;
+  private loadingMusicNextStepTime = 0;
+  private loadingMusicStep = 0;
+
   private noiseBuffer: AudioBuffer | null = null;
   private gunShaper: WaveShaperNode | null = null;
   private footstepIdx = 0;
@@ -415,10 +423,27 @@ export class SoundEngine {
       this.radioFilter = radioFilter;
       this.radioGain = radioGain;
 
+      // Dedicated glued compressor + gain bus for loading screen theme
+      const loadingComp = ctx.createDynamicsCompressor();
+      loadingComp.threshold.value = -16;
+      loadingComp.knee.value = 12;
+      loadingComp.ratio.value = 4.5;
+      loadingComp.attack.value = 0.004;
+      loadingComp.release.value = 0.16;
+      const loadingGain = ctx.createGain();
+      loadingGain.gain.value = 0;
+      loadingComp.connect(loadingGain);
+      loadingGain.connect(master);
+      this.loadingMusicComp = loadingComp;
+      this.loadingMusicGain = loadingGain;
+
       this.initialized = true;
 
       if (this.radioInVehicle && this.activeRadioStation !== 'off') {
         this.startRadioLoop();
+      }
+      if (this.loadingMusicActive) {
+        this.beginLoadingMusicLoop();
       }
     } catch {
       // Ignore Web Audio failures in restricted environments
@@ -1645,6 +1670,49 @@ export class SoundEngine {
     pOsc.stop(t + 0.1);
   }
 
+  public playExplosion(volumeScale = 1): void {
+    if (
+      !this.initialized ||
+      !this.ctx ||
+      !this.masterGain ||
+      !this.noiseBuffer ||
+      this.muted
+    ) {
+      return;
+    }
+    const vol = Math.max(0.15, Math.min(1.2, volumeScale));
+    const t = this.ctx.currentTime;
+
+    // Deep sub-bass concussion thump
+    const subOsc = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(115, t);
+    subOsc.frequency.exponentialRampToValueAtTime(24, t + 0.72);
+    subGain.gain.setValueAtTime(0.85 * vol, t);
+    subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.88);
+    subOsc.connect(subGain);
+    subGain.connect(this.masterGain);
+    subOsc.start(t);
+    subOsc.stop(t + 0.9);
+
+    // Filtered roaring blast noise tail
+    const nSrc = this.ctx.createBufferSource();
+    nSrc.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1400, t);
+    lp.frequency.exponentialRampToValueAtTime(180, t + 1.25);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.75 * vol, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 1.35);
+    nSrc.connect(lp);
+    lp.connect(nGain);
+    nGain.connect(this.masterGain);
+    nSrc.start(t, 0, 1.4);
+    nSrc.stop(t + 1.42);
+  }
+
   public playGunshot(
     weaponId: 'pistol' | 'smg' | 'shotgun' | 'rifle',
     volumeScale = 1,
@@ -2686,8 +2754,428 @@ export class SoundEngine {
     if (step % 2 === 0) this.radioHat(t, 0.045, 4200, 0.04);
   }
 
+  public startLoadingMusic(): void {
+    this.loadingMusicActive = true;
+    this.unlock();
+    if (!this.initialized || !this.ctx || !this.loadingMusicGain || !this.loadingMusicComp) {
+      return;
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    this.beginLoadingMusicLoop();
+  }
+
+  private beginLoadingMusicLoop(): void {
+    if (typeof window === 'undefined' || !this.ctx || !this.loadingMusicGain) return;
+    if (this.loadingMusicIntervalId !== null) {
+      window.clearInterval(this.loadingMusicIntervalId);
+      this.loadingMusicIntervalId = null;
+    }
+    const t = this.ctx.currentTime;
+    this.loadingMusicGain.gain.cancelScheduledValues(t);
+    this.loadingMusicGain.gain.setValueAtTime(0.01, t);
+    this.loadingMusicGain.gain.linearRampToValueAtTime(0.64, t + 0.08);
+    this.loadingMusicStep = 0;
+    this.loadingMusicNextStepTime = t + 0.03;
+    this.scheduleLoadingMusicSteps();
+    this.loadingMusicIntervalId = window.setInterval(() => {
+      this.scheduleLoadingMusicSteps();
+    }, 30);
+  }
+
+  public stopLoadingMusic(fadeMs = 850): void {
+    this.loadingMusicActive = false;
+    if (typeof window !== 'undefined' && this.loadingMusicIntervalId !== null) {
+      window.clearInterval(this.loadingMusicIntervalId);
+      this.loadingMusicIntervalId = null;
+    }
+    if (!this.ctx || !this.loadingMusicGain) return;
+    try {
+      const t = this.ctx.currentTime;
+      const fadeSec = Math.max(0.06, fadeMs / 1000);
+      this.loadingMusicGain.gain.cancelScheduledValues(t);
+      this.loadingMusicGain.gain.setValueAtTime(Math.max(0.0001, this.loadingMusicGain.gain.value), t);
+      this.loadingMusicGain.gain.exponentialRampToValueAtTime(0.0001, t + fadeSec);
+    } catch {
+      // Ignore WebAudio fade error
+    }
+  }
+
+  private scheduleLoadingMusicSteps(): void {
+    if (
+      !this.ctx ||
+      !this.loadingMusicComp ||
+      !this.loadingMusicActive ||
+      this.muted ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
+
+    const bpm = 96; // Heavy 96 BPM coastal crime-epic groove
+    const stepDur = 60 / bpm / 4; // 16th note (~0.15625s; 32 steps = 5.0s)
+    const horizon = this.ctx.currentTime + 0.16;
+    if (this.loadingMusicNextStepTime < this.ctx.currentTime - 0.15) {
+      this.loadingMusicNextStepTime = this.ctx.currentTime + 0.02;
+    }
+
+    while (this.loadingMusicNextStepTime < horizon) {
+      this.triggerLoadingMusicStep(
+        this.loadingMusicStep % 64,
+        this.loadingMusicNextStepTime,
+        stepDur,
+      );
+      this.loadingMusicNextStepTime += stepDur;
+      this.loadingMusicStep = (this.loadingMusicStep + 1) % 64;
+    }
+  }
+
+  private loadingKick(t: number, punch = 1.0): void {
+    if (!this.ctx || !this.loadingMusicComp) return;
+    // Sub 808 body + click attack
+    const sub = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(148, t);
+    sub.frequency.exponentialRampToValueAtTime(42, t + 0.085);
+    sub.frequency.exponentialRampToValueAtTime(32, t + 0.34);
+    subG.gain.setValueAtTime(0.001, t);
+    subG.gain.linearRampToValueAtTime(0.62 * punch, t + 0.005);
+    subG.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+    sub.connect(subG);
+    subG.connect(this.loadingMusicComp);
+    sub.start(t);
+    sub.stop(t + 0.4);
+
+    const click = this.ctx.createOscillator();
+    const clickG = this.ctx.createGain();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(320, t);
+    click.frequency.exponentialRampToValueAtTime(75, t + 0.03);
+    clickG.gain.setValueAtTime(0.26 * punch, t);
+    clickG.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+    click.connect(clickG);
+    clickG.connect(this.loadingMusicComp);
+    click.start(t);
+    click.stop(t + 0.04);
+  }
+
+  private loadingSnareClap(t: number, accent = 1.0): void {
+    if (!this.ctx || !this.loadingMusicComp) return;
+    const body = this.ctx.createOscillator();
+    const bodyG = this.ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(215, t);
+    body.frequency.exponentialRampToValueAtTime(112, t + 0.09);
+    bodyG.gain.setValueAtTime(0.28 * accent, t);
+    bodyG.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    body.connect(bodyG);
+    bodyG.connect(this.loadingMusicComp);
+    body.start(t);
+    body.stop(t + 0.12);
+
+    if (this.noiseBuffer) {
+      // Tight layered clap + crisp snare tail
+      for (const [offset, hp, vol, dur] of [
+        [0, 1450, 0.32 * accent, 0.17],
+        [0.014, 2100, 0.2 * accent, 0.14],
+      ] as const) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const filt = this.ctx.createBiquadFilter();
+        filt.type = 'bandpass';
+        filt.frequency.value = hp;
+        filt.Q.value = 0.9;
+        const ng = this.ctx.createGain();
+        ng.gain.setValueAtTime(vol, t + offset);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + offset + dur);
+        src.connect(filt);
+        filt.connect(ng);
+        ng.connect(this.loadingMusicComp);
+        src.start(t + offset);
+        src.stop(t + offset + dur + 0.02);
+      }
+    }
+  }
+
+  private loadingHat(t: number, vol = 0.09, dur = 0.045, cutoff = 7200): void {
+    if (!this.ctx || !this.loadingMusicComp || !this.noiseBuffer) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'highpass';
+    filt.frequency.value = cutoff;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(filt);
+    filt.connect(g);
+    g.connect(this.loadingMusicComp);
+    src.start(t);
+    src.stop(t + dur + 0.015);
+  }
+
+  private loadingImpactCrash(t: number): void {
+    if (!this.ctx || !this.loadingMusicComp || !this.noiseBuffer) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(4800, t);
+    filt.frequency.exponentialRampToValueAtTime(1600, t + 1.2);
+    filt.Q.value = 0.65;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.25);
+    src.connect(filt);
+    filt.connect(g);
+    g.connect(this.loadingMusicComp);
+    src.start(t);
+    src.stop(t + 1.3);
+  }
+
+  private loadingReeseBass(t: number, freq: number, dur: number, vol = 0.24): void {
+    if (!this.ctx || !this.loadingMusicComp || freq <= 0) return;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(640, t);
+    filt.frequency.exponentialRampToValueAtTime(155, t + dur);
+    filt.Q.value = 2.8;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.014);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    filt.connect(g);
+    g.connect(this.loadingMusicComp);
+
+    for (const detune of [-7, 7]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.detune.setValueAtTime(detune, t);
+      osc.connect(filt);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+
+    // Sub reinforcement
+    const sub = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(freq, t);
+    subG.gain.setValueAtTime(0.001, t);
+    subG.gain.linearRampToValueAtTime(vol * 0.9, t + 0.012);
+    subG.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    sub.connect(subG);
+    subG.connect(this.loadingMusicComp);
+    sub.start(t);
+    sub.stop(t + dur + 0.02);
+  }
+
+  private loadingDarkBrassChord(t: number, notes: number[], dur: number, vol = 0.085): void {
+    if (!this.ctx || !this.loadingMusicComp) return;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(220, t);
+    filt.frequency.exponentialRampToValueAtTime(2200, t + 0.08);
+    filt.frequency.exponentialRampToValueAtTime(620, t + dur);
+    filt.Q.value = 1.4;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    filt.connect(g);
+    g.connect(this.loadingMusicComp);
+
+    for (const f of notes) {
+      for (const det of [-5, 5]) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, t);
+        osc.detune.setValueAtTime(det, t);
+        osc.connect(filt);
+        osc.start(t);
+        osc.stop(t + dur + 0.03);
+      }
+    }
+  }
+
+  private loadingLeadHook(
+    t: number,
+    freq: number,
+    glideFrom: number,
+    dur: number,
+    vol = 0.12,
+  ): void {
+    if (!this.ctx || !this.loadingMusicComp || freq <= 0) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(glideFrom > 0 ? glideFrom : freq, t);
+    if (glideFrom > 0 && glideFrom !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(freq, t + 0.045);
+    }
+
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(glideFrom > 0 ? glideFrom * 2 : freq * 2, t);
+    if (glideFrom > 0 && glideFrom !== freq) {
+      sub.frequency.exponentialRampToValueAtTime(freq * 2, t + 0.045);
+    }
+
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(2900, t);
+    filt.frequency.exponentialRampToValueAtTime(1150, t + dur);
+    filt.Q.value = 2.2;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.015);
+    g.gain.setValueAtTime(vol * 0.85, Math.max(t + 0.02, t + dur * 0.65));
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    osc.connect(filt);
+    sub.connect(filt);
+    filt.connect(g);
+    g.connect(this.loadingMusicComp);
+    osc.start(t);
+    sub.start(t);
+    osc.stop(t + dur + 0.025);
+    sub.stop(t + dur + 0.025);
+  }
+
+  private loadingNoirPluck(t: number, freq: number, dur: number, vol = 0.08): void {
+    if (!this.ctx || !this.loadingMusicComp || freq <= 0) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    osc.connect(g);
+    g.connect(this.loadingMusicComp);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
+
+  private triggerLoadingMusicStep(step: number, t: number, stepDur: number): void {
+    // 4-bar 64-step dark coastal crime anthem in C minor (Cm -> Ab -> Fm -> G7)
+    const bar = Math.floor(step / 16);
+    const localStep = step % 16;
+
+    // 1. Sub/Reese Bass Progression
+    const bassMap: Record<number, [number, number]> = {
+      0: [65.41, 4.5], // C2
+      6: [65.41, 2.2],
+      10: [77.78, 2.0], // Eb2
+      12: [98.0, 2.5], // G2
+      16: [51.91, 4.5], // Ab1
+      22: [51.91, 2.2],
+      26: [58.27, 2.5], // Bb1
+      30: [65.41, 1.8], // C2
+      32: [43.65, 4.5], // F1
+      38: [43.65, 2.2],
+      42: [51.91, 2.0], // Ab1
+      44: [65.41, 2.5], // C2
+      48: [49.0, 4.5], // G1
+      54: [49.0, 2.2],
+      58: [58.27, 2.0], // Bb1
+      60: [61.74, 3.2], // B1 sinister pull back to Cm
+    };
+    const bass = bassMap[step];
+    if (bass) {
+      this.loadingReeseBass(t, bass[0], stepDur * bass[1], 0.25);
+    }
+
+    // 2. Dark Cinematic Brass / Synth Pad Chords
+    if (localStep === 0) {
+      const chords: number[][] = [
+        [130.81, 155.56, 196.0, 293.66], // Cm9
+        [103.83, 130.81, 155.56, 246.94], // Abmaj7
+        [87.31, 130.81, 155.56, 196.0], // Fm9
+        [98.0, 123.47, 146.83, 174.61], // G7
+      ];
+      this.loadingDarkBrassChord(t, chords[bar], stepDur * 11.5, 0.085);
+      if (bar === 0 || bar === 2) {
+        this.loadingImpactCrash(t);
+      }
+    } else if (localStep === 10 && (bar === 1 || bar === 3)) {
+      const stabs = bar === 1 ? [116.54, 146.83, 174.61] : [98.0, 123.47, 155.56];
+      this.loadingDarkBrassChord(t, stabs, stepDur * 3.8, 0.075);
+    }
+
+    // 3. Heavy Boom-Bap / Trap-Hybrid Percussion
+    const kickSteps = [0, 3, 7, 10, 14];
+    if (kickSteps.includes(localStep)) {
+      const punch = localStep === 0 ? 1.08 : localStep === 10 ? 0.96 : 0.78;
+      this.loadingKick(t, punch);
+    }
+    if (localStep === 4 || localStep === 12) {
+      this.loadingSnareClap(t, 1.0);
+    } else if (step === 63) {
+      this.loadingSnareClap(t, 0.65);
+    }
+
+    // Crisp hi-hats + triplet roll at bar 2 & bar 4 turnarounds
+    if (localStep % 2 === 0) {
+      this.loadingHat(t, localStep % 4 === 0 ? 0.09 : 0.055, 0.04, 7400);
+    }
+    if (localStep === 14 && (bar === 1 || bar === 3)) {
+      // Rapid 32nd trap hat roll into the drop
+      this.loadingHat(t, 0.07, 0.03, 8600);
+      this.loadingHat(t + stepDur * 0.5, 0.085, 0.03, 9000);
+      this.loadingHat(t + stepDur, 0.095, 0.03, 9400);
+      this.loadingHat(t + stepDur * 1.5, 0.11, 0.035, 9800);
+    } else if (localStep === 6 || localStep === 10) {
+      this.loadingHat(t + stepDur * 0.5, 0.05, 0.06, 6200);
+    }
+
+    // 4. Noir Pluck Arpeggio Texture (dark electric piano / guitar feel)
+    const arpNotes = [
+      [523.25, 622.25, 783.99, 622.25], // Cm
+      [415.3, 523.25, 622.25, 523.25], // Ab
+      [349.23, 415.3, 523.25, 622.25], // Fm
+      [392.0, 493.88, 587.33, 493.88], // G7
+    ];
+    if (localStep % 2 === 0) {
+      const f = arpNotes[bar][(localStep / 2) % 4];
+      this.loadingNoirPluck(t, f, stepDur * 1.7, 0.065);
+    }
+
+    // 5. Iconic Gangster Synth Lead Melody (smooth portamento glides)
+    const leadMap: Record<number, [number, number, number]> = {
+      0: [523.25, 493.88, 3.2], // C5
+      4: [622.25, 587.33, 2.4], // Eb5
+      8: [783.99, 622.25, 3.6], // G5
+      12: [698.46, 783.99, 2.8], // F5
+      16: [622.25, 698.46, 3.4], // Eb5
+      20: [587.33, 622.25, 2.5], // D5
+      24: [523.25, 587.33, 3.8], // C5
+      28: [493.88, 523.25, 2.8], // B4
+      32: [698.46, 523.25, 3.2], // F5
+      36: [622.25, 698.46, 2.4], // Eb5
+      40: [523.25, 622.25, 3.6], // C5
+      44: [783.99, 698.46, 2.8], // G5
+      48: [739.99, 783.99, 3.4], // F#5 blue note tension
+      52: [698.46, 739.99, 2.6], // F5
+      56: [587.33, 622.25, 3.4], // D5
+      60: [493.88, 587.33, 3.5], // B4 -> resolves into C5!
+    };
+    const lead = leadMap[step];
+    if (lead) {
+      this.loadingLeadHook(t, lead[0], lead[1], stepDur * lead[2], 0.115);
+    }
+  }
+
   public dispose(): void {
     try {
+      this.stopLoadingMusic(50);
       this.stopRadioLoop();
       this.stopAllVoice();
       this.engineSubOsc?.stop();

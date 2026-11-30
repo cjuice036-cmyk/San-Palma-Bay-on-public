@@ -37,6 +37,7 @@ interface GameHUDProps {
   hud: HudSnapshot;
   muted: boolean;
   touchControls: boolean;
+  isPhone?: boolean;
   onToggleTouchControls: () => void;
   onToggleMute: () => void;
   onRespawn: () => void;
@@ -107,6 +108,7 @@ export function GameHUD({
   hud,
   muted,
   touchControls,
+  isPhone = false,
   onToggleTouchControls,
   onToggleMute,
   onRespawn,
@@ -171,17 +173,23 @@ export function GameHUD({
       <>
         {/* Top Letterbox Bar */}
         <div
-          className="pointer-events-none fixed inset-x-0 top-0 z-20 flex h-14 sm:h-16 items-center justify-between px-4 sm:px-6"
+          className={`pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between ${
+            isPhone ? 'h-10 px-3' : 'h-14 sm:h-16 px-4 sm:px-6'
+          }`}
           style={{ backgroundColor: 'rgba(4, 6, 11, 0.96)' }}
         >
-          <div className="flex items-center gap-2.5">
-            <span className="font-display text-xs sm:text-sm font-bold tracking-widest uppercase text-white">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`font-display font-bold tracking-widest uppercase text-white shrink-0 ${
+                isPhone ? 'text-[11px]' : 'text-xs sm:text-sm'
+              }`}
+            >
               {isDeath ? 'San Palma EMS' : 'San Palma Bay'}
             </span>
             <span
-              className={`text-[11px] font-medium tracking-wider uppercase ${
-                isDeath ? 'text-rose-400' : 'text-amber-300/90'
-              }`}
+              className={`font-medium tracking-wider uppercase truncate ${
+                isPhone ? 'text-[9.5px]' : 'text-[11px]'
+              } ${isDeath ? 'text-rose-400' : 'text-amber-300/90'}`}
             >
               {cutsceneSubtitle}
             </span>
@@ -190,12 +198,22 @@ export function GameHUD({
 
         {/* Brief Non-Blocking WASTED Badge During Initial Impact */}
         {isDeath && hud.deathCutsceneStageLabel === 'Emergency Dispatched' && (
-          <div className="pointer-events-none fixed inset-x-0 top-20 sm:top-24 z-20 flex justify-center">
+          <div
+            className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center ${
+              isPhone ? 'top-12' : 'top-20 sm:top-24'
+            }`}
+          >
             <div
-              className="rounded-xl border border-red-500/60 px-5 py-2 shadow-2xl"
+              className={`rounded-xl border border-red-500/60 shadow-2xl ${
+                isPhone ? 'px-3.5 py-1' : 'px-5 py-2'
+              }`}
               style={{ backgroundColor: 'rgba(15, 6, 10, 0.84)' }}
             >
-              <span className="font-display text-2xl sm:text-3xl font-extrabold tracking-widest text-red-500">
+              <span
+                className={`font-display font-extrabold tracking-widest text-red-500 ${
+                  isPhone ? 'text-xl' : 'text-2xl sm:text-3xl'
+                }`}
+              >
                 WASTED
               </span>
             </div>
@@ -208,7 +226,11 @@ export function GameHUD({
             type="button"
             onClick={isIntro ? onSkipIntro : isDeath ? onRespawn : onSkipMissionCutscene}
             aria-label="Skip cutscene"
-            className="pointer-events-auto fixed top-3 right-3 sm:top-4 sm:right-5 z-30 flex items-center gap-1.5 rounded-lg border border-white/25 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white shadow-lg transition-colors hover:border-amber-400/75 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-amber-400"
+            className={`pointer-events-auto fixed z-30 flex items-center gap-1.5 rounded-lg border border-white/25 font-semibold text-white shadow-lg transition-colors hover:border-amber-400/75 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+              isPhone
+                ? 'top-1.5 right-2 px-2.5 py-1 text-[11px]'
+                : 'top-3 right-3 sm:top-4 sm:right-5 px-3.5 py-2 text-xs sm:text-sm'
+            }`}
             style={{ backgroundColor: 'rgba(15, 23, 42, 0.92)' }}
           >
             <span>Skip</span>
@@ -248,13 +270,23 @@ export function GameHUD({
               }}
             >
               <div
-                className={`max-w-[230px] rounded-xl border px-3 py-1.5 shadow-xl ${borderClass}`}
+                className={`rounded-xl border shadow-xl ${
+                  isPhone ? 'max-w-[160px] px-2 py-1' : 'max-w-[230px] px-3 py-1.5'
+                } ${borderClass}`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.92)' }}
               >
-                <div className={`text-[10px] font-bold tracking-wide uppercase ${nameColor}`}>
+                <div
+                  className={`font-bold tracking-wide uppercase ${
+                    isPhone ? 'text-[8.5px]' : 'text-[10px]'
+                  } ${nameColor}`}
+                >
                   {bubble.speakerName}
                 </div>
-                <div className="text-[11px] sm:text-xs font-semibold leading-snug">
+                <div
+                  className={`font-semibold leading-snug ${
+                    isPhone ? 'text-[10px]' : 'text-[11px] sm:text-xs'
+                  }`}
+                >
                   “{bubble.text}”
                 </div>
               </div>
@@ -268,11 +300,17 @@ export function GameHUD({
 
         {/* Bottom Letterbox Bar + Centered Dialogue Subtitle */}
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex min-h-14 sm:min-h-16 items-center justify-center px-4 py-2.5"
+          className={`pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-center justify-center ${
+            isPhone ? 'min-h-10 px-3 py-1.5' : 'min-h-14 sm:min-h-16 px-4 py-2.5'
+          }`}
           style={{ backgroundColor: 'rgba(4, 6, 11, 0.96)' }}
         >
           {hud.activeSubtitle && (
-            <div className="max-w-xl text-center text-xs sm:text-sm font-medium text-white">
+            <div
+              className={`max-w-xl text-center font-medium text-white ${
+                isPhone ? 'text-[11px] leading-snug' : 'text-xs sm:text-sm'
+              }`}
+            >
               <span
                 className={`mr-1.5 font-bold ${
                   hud.activeSubtitle.tone === 'police'
@@ -304,38 +342,60 @@ export function GameHUD({
   }
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-5">
+    <div
+      className={`pointer-events-none fixed inset-0 z-10 flex flex-col justify-between ${
+        isPhone ? 'p-1.5' : 'p-3 sm:p-5'
+      }`}
+    >
       {/* Top Row: Title + Time/Weather + Touch/Audio Toggles on Left, Wanted/Cash/Vitals on Right */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex flex-col items-start gap-2.5">
+      <div className={`flex items-start justify-between ${isPhone ? 'gap-1.5' : 'gap-3'}`}>
+        <div className={`flex flex-col items-start min-w-0 ${isPhone ? 'gap-1' : 'gap-2.5'}`}>
           {/* Top-Left Title, Time & Weather Controls, Touch Pad Toggle & Audio Toggle */}
           <div
-            className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-2.5 rounded-xl border border-white/10 px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-lg"
+            className={`pointer-events-auto flex flex-wrap items-center border border-white/10 shadow-lg ${
+              isPhone
+                ? 'gap-1.5 rounded-lg px-2 py-1'
+                : 'gap-2 sm:gap-2.5 rounded-xl px-3 py-2 sm:px-3.5 sm:py-2.5'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.84)' }}
           >
-            <div>
-              <h1 className="font-display text-sm sm:text-base font-bold tracking-wide text-white leading-tight">
+            <div className="min-w-0">
+              <h1
+                className={`font-display font-bold tracking-wide text-white leading-tight ${
+                  isPhone ? 'text-[11px]' : 'text-sm sm:text-base'
+                }`}
+              >
                 San Palma Bay
               </h1>
-              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-300">
-                <span>{hud.district}</span>
+              <div
+                className={`flex items-center gap-1 text-slate-300 ${
+                  isPhone ? 'max-w-[168px] truncate text-[9px]' : 'gap-1.5 text-[11px] sm:text-xs'
+                }`}
+              >
+                <span className="truncate">{hud.district}</span>
                 <span aria-hidden="true">·</span>
-                <span>{LOCOMOTION_LABELS[hud.locomotion]}</span>
+                <span className="shrink-0">{LOCOMOTION_LABELS[hud.locomotion]}</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className={`flex items-center ${isPhone ? 'gap-1' : 'gap-1.5'}`}>
               <button
                 type="button"
                 onClick={onCycleTime}
                 title="Cycle Time of Day (U)"
                 aria-label={`Time ${hud.timeString} (${hud.timePhase}), click to advance`}
-                className="flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-[11px] sm:text-xs font-medium text-slate-100 transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-amber-400"
+                className={`flex items-center rounded-lg border border-white/10 bg-white/5 font-medium text-slate-100 transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  isPhone
+                    ? 'h-6.5 gap-1 px-1.5 text-[9.5px]'
+                    : touchControls
+                      ? 'h-10 sm:h-11 gap-1.5 px-3 text-xs'
+                      : 'h-8 sm:h-9 gap-1.5 px-2.5 text-[11px] sm:text-xs'
+                }`}
               >
                 {hud.isNight ? (
-                  <Moon className="h-3.5 w-3.5 text-indigo-300" />
+                  <Moon className={isPhone ? 'h-3 w-3 text-indigo-300' : 'h-4 w-4 text-indigo-300'} />
                 ) : (
-                  <Sun className="h-3.5 w-3.5 text-amber-300" />
+                  <Sun className={isPhone ? 'h-3 w-3 text-amber-300' : 'h-4 w-4 text-amber-300'} />
                 )}
                 <span className="tabular-nums">{hud.timeString}</span>
               </button>
@@ -345,10 +405,16 @@ export function GameHUD({
                 onClick={onCycleWeather}
                 title="Cycle Dynamic Weather (I)"
                 aria-label={`Weather ${hud.weatherLabel}, click to change`}
-                className="flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-[11px] sm:text-xs font-medium text-slate-100 transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-amber-400"
+                className={`flex items-center justify-center rounded-lg border border-white/10 bg-white/5 font-medium text-slate-100 transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  isPhone
+                    ? 'h-6.5 w-6.5'
+                    : touchControls
+                      ? 'h-10 sm:h-11 gap-1.5 px-3 text-xs'
+                      : 'h-8 sm:h-9 gap-1.5 px-2.5 text-[11px] sm:text-xs'
+                }`}
               >
                 <WeatherIcon weather={hud.weather} />
-                <span className="hidden sm:inline">{hud.weatherLabel}</span>
+                {!isPhone && <span className="hidden sm:inline">{hud.weatherLabel}</span>}
               </button>
 
               <button
@@ -357,14 +423,28 @@ export function GameHUD({
                 aria-pressed={hud.firstPerson}
                 aria-label={hud.firstPerson ? 'Switch to Third Person View' : 'Switch to First Person View'}
                 title="Toggle First Person View (V)"
-                className={`flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                className={`flex items-center rounded-lg border font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  isPhone
+                    ? 'h-6.5 gap-1 px-1.5 text-[9.5px]'
+                    : touchControls
+                      ? 'h-10 sm:h-11 gap-1.5 px-3 text-xs'
+                      : 'h-8 sm:h-9 gap-1.5 px-2 sm:px-2.5 text-[11px] sm:text-xs'
+                } ${
                   hud.firstPerson
                     ? 'border-amber-400/75 bg-amber-500/25 text-amber-100'
                     : 'border-white/10 bg-white/5 text-slate-100 hover:bg-white/15'
                 }`}
               >
-                <Eye className="h-3.5 w-3.5 text-amber-300" />
-                <span>{hud.firstPerson ? '1st Person' : '3rd Person'}</span>
+                <Eye className={isPhone ? 'h-3 w-3 text-amber-300' : 'h-4 w-4 text-amber-300'} />
+                <span>
+                  {isPhone
+                    ? hud.firstPerson
+                      ? '1st'
+                      : '3rd'
+                    : hud.firstPerson
+                      ? '1st Person'
+                      : '3rd Person'}
+                </span>
                 {!touchControls && (
                   <span className="text-[10px] text-slate-400">[V]</span>
                 )}
@@ -377,14 +457,20 @@ export function GameHUD({
                   aria-pressed={hud.crouched}
                   aria-label={hud.crouched ? 'Stand Up' : 'Crouch'}
                   title="Toggle Crouch (Ctrl or C)"
-                  className={`flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  className={`flex items-center justify-center rounded-lg border font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    isPhone
+                      ? 'h-6.5 w-6.5'
+                      : touchControls
+                        ? 'h-10 sm:h-11 gap-1.5 px-3 text-xs'
+                        : 'h-8 sm:h-9 gap-1.5 px-2 sm:px-2.5 text-[11px] sm:text-xs'
+                  } ${
                     hud.crouched
                       ? 'border-cyan-400/75 bg-cyan-500/25 text-cyan-100'
                       : 'border-white/10 bg-white/5 text-slate-100 hover:bg-white/15'
                   }`}
                 >
-                  <ArrowDownToLine className="h-3.5 w-3.5 text-cyan-300" />
-                  <span>Crouch</span>
+                  <ArrowDownToLine className={isPhone ? 'h-3 w-3 text-cyan-300' : 'h-4 w-4 text-cyan-300'} />
+                  {!isPhone && <span>Crouch</span>}
                   {!touchControls && (
                     <span className="text-[10px] text-slate-400">[C]</span>
                   )}
@@ -396,13 +482,19 @@ export function GameHUD({
                 onClick={onToggleTouchControls}
                 aria-label={touchControls ? 'Hide touch controls' : 'Show touch controls'}
                 title={touchControls ? 'Hide Touch Controls' : 'Show Touch Controls'}
-                className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                className={`flex items-center justify-center rounded-lg border transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  isPhone
+                    ? 'h-6.5 w-6.5'
+                    : touchControls
+                      ? 'h-10 w-10 sm:h-11 sm:w-11'
+                      : 'h-8 w-8 sm:h-9 sm:w-9'
+                } ${
                   touchControls
                     ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
                     : 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/15'
                 }`}
               >
-                <Gamepad2 className="h-4 w-4" />
+                <Gamepad2 className={isPhone ? 'h-3.5 w-3.5' : touchControls ? 'h-5 w-5' : 'h-4 w-4'} />
               </button>
 
               <button
@@ -410,14 +502,20 @@ export function GameHUD({
                 onClick={onTogglePhone}
                 aria-label={hud.phoneOpen ? 'Close phone' : 'Open phone'}
                 title="Open Smartphone & Camera (P)"
-                className={`relative flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                className={`relative flex items-center justify-center rounded-lg border font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  isPhone
+                    ? 'h-6.5 w-6.5'
+                    : touchControls
+                      ? 'h-10 sm:h-11 gap-1.5 px-3 text-xs'
+                      : 'h-8 sm:h-9 gap-1.5 px-2 sm:px-2.5 text-[11px] sm:text-xs'
+                } ${
                   hud.phoneOpen
                     ? 'border-sky-400/70 bg-sky-500/25 text-sky-100'
                     : 'border-white/10 bg-white/5 text-slate-100 hover:bg-white/15'
                 }`}
               >
-                <Smartphone className="h-4 w-4 text-sky-300" />
-                <span className="hidden sm:inline">Phone</span>
+                <Smartphone className={isPhone ? 'h-3.5 w-3.5 text-sky-300' : touchControls ? 'h-4.5 w-4.5 text-sky-300' : 'h-4 w-4 text-sky-300'} />
+                {!isPhone && <span className="hidden sm:inline">Phone</span>}
                 {!touchControls && (
                   <span className="text-[10px] text-slate-400">[P]</span>
                 )}
@@ -430,9 +528,19 @@ export function GameHUD({
                 type="button"
                 onClick={onToggleMute}
                 aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-amber-400"
+                className={`flex items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  isPhone
+                    ? 'h-6.5 w-6.5'
+                    : touchControls
+                      ? 'h-10 w-10 sm:h-11 sm:w-11'
+                      : 'h-8 w-8 sm:h-9 sm:w-9'
+                }`}
               >
-                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                {muted ? (
+                  <VolumeX className={isPhone ? 'h-3.5 w-3.5' : touchControls ? 'h-5 w-5' : 'h-4 w-4'} />
+                ) : (
+                  <Volume2 className={isPhone ? 'h-3.5 w-3.5' : touchControls ? 'h-5 w-5' : 'h-4 w-4'} />
+                )}
               </button>
             </div>
           </div>
@@ -440,15 +548,27 @@ export function GameHUD({
           {/* Active Mission Objective Banner */}
           {hud.missionObjective && !hud.wasted && (
             <div
-              className="pointer-events-none max-w-xs sm:max-w-sm rounded-xl border border-amber-400/45 px-3.5 py-2 shadow-lg"
+              className={`pointer-events-none border border-amber-400/45 shadow-lg ${
+                isPhone
+                  ? 'max-w-[188px] rounded-lg px-2 py-1'
+                  : 'max-w-xs sm:max-w-sm rounded-xl px-3.5 py-2'
+              }`}
               style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
             >
               {hud.missionTitle && (
-                <div className="text-[10px] font-bold tracking-wider uppercase text-amber-300">
+                <div
+                  className={`font-bold tracking-wider uppercase text-amber-300 ${
+                    isPhone ? 'text-[8.5px]' : 'text-[10px]'
+                  }`}
+                >
                   {hud.missionTitle}
                 </div>
               )}
-              <div className="mt-0.5 text-xs sm:text-[13px] font-semibold text-white leading-snug">
+              <div
+                className={`mt-0.5 font-semibold text-white ${
+                  isPhone ? 'text-[10px] leading-tight' : 'text-xs sm:text-[13px] leading-snug'
+                }`}
+              >
                 {hud.missionObjective}
               </div>
             </div>
@@ -458,7 +578,7 @@ export function GameHUD({
           {touchControls && (
             <div className="shrink-0">
               <Minimap
-                size={112}
+                size={isPhone ? 72 : 112}
                 playerX={hud.playerX}
                 playerZ={hud.playerZ}
                 playerHeading={hud.playerHeading}
@@ -471,9 +591,13 @@ export function GameHUD({
         </div>
 
         {/* Top-Right GTA Stats: Character Badge, Wanted Stars, Cash, Health & Stamina */}
-        <div className="flex flex-col items-end gap-2">
+        <div className={`flex flex-col items-end shrink-0 ${isPhone ? 'gap-1' : 'gap-2'}`}>
           <div
-            className="flex flex-col items-end gap-1.5 sm:gap-2 rounded-xl border border-white/10 px-3 py-2.5 sm:px-4 sm:py-3 shadow-lg"
+            className={`flex flex-col items-end border border-white/10 shadow-lg ${
+              isPhone
+                ? 'gap-1 rounded-lg px-2 py-1.5'
+                : 'gap-1.5 sm:gap-2 rounded-xl px-3 py-2.5 sm:px-4 sm:py-3'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.84)' }}
           >
             {/* Active Character Badge (clickable to open Character Wheel) */}
@@ -483,23 +607,31 @@ export function GameHUD({
                 onClick={() => onSetCharacterWheelOpen(!hud.characterWheelOpen)}
                 title="Switch Character (G)"
                 aria-label={`Playing as ${hud.activeCharacterName}. Click to switch character`}
-                className="pointer-events-auto flex w-full items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-left transition-colors hover:border-cyan-400/60 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400"
+                className={`pointer-events-auto flex w-full items-center justify-between border border-white/10 bg-white/5 text-left transition-colors hover:border-cyan-400/60 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  isPhone ? 'gap-1 rounded-md px-1.5 py-0.5' : 'gap-2 rounded-lg px-2 py-1'
+                }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
+                <div className={`flex items-center min-w-0 ${isPhone ? 'gap-1.5' : 'gap-2'}`}>
                   <CharacterPortrait
                     character={activeCharacterProfile}
-                    className="h-6 w-6 shrink-0"
+                    className={isPhone ? 'h-4.5 w-4.5 shrink-0' : 'h-6 w-6 shrink-0'}
                   />
                   <div className="leading-tight min-w-0">
-                    <div className="truncate text-[11px] sm:text-xs font-extrabold tracking-wide text-white">
+                    <div
+                      className={`truncate font-extrabold tracking-wide text-white ${
+                        isPhone ? 'text-[10px]' : 'text-[11px] sm:text-xs'
+                      }`}
+                    >
                       {hud.activeCharacterName}
                     </div>
-                    <div
-                      className="truncate text-[9px] font-semibold uppercase tracking-wider"
-                      style={{ color: activeCharacterProfile.accentColor }}
-                    >
-                      {activeCharacterProfile.title}
-                    </div>
+                    {!isPhone && (
+                      <div
+                        className="truncate text-[9px] font-semibold uppercase tracking-wider"
+                        style={{ color: activeCharacterProfile.accentColor }}
+                      >
+                        {activeCharacterProfile.title}
+                      </div>
+                    )}
                   </div>
                 </div>
                 {!touchControls && (
@@ -511,13 +643,18 @@ export function GameHUD({
             )}
 
             {/* Wanted Stars */}
-            <div className="flex items-center gap-1" aria-label={`Wanted level ${hud.wantedLevel} of 5`}>
+            <div
+              className={`flex items-center ${isPhone ? 'gap-0.5' : 'gap-1'}`}
+              aria-label={`Wanted level ${hud.wantedLevel} of 5`}
+            >
               {[1, 2, 3, 4, 5].map((star) => {
                 const active = star <= hud.wantedLevel;
                 return (
                   <Star
                     key={star}
-                    className={`h-3.5 w-3.5 sm:h-4 sm:w-4 transition-opacity ${
+                    className={`transition-opacity ${
+                      isPhone ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5 sm:h-4 sm:w-4'
+                    } ${
                       active
                         ? hud.wantedFlashing
                           ? 'fill-amber-400 text-amber-400 opacity-85'
@@ -530,27 +667,59 @@ export function GameHUD({
             </div>
 
             {/* Cash & Respect */}
-            <div className="font-display text-lg sm:text-xl font-bold tracking-tight text-emerald-400 tabular-nums leading-none">
+            <div
+              className={`font-display font-bold tracking-tight text-emerald-400 tabular-nums leading-none ${
+                isPhone ? 'text-sm' : 'text-lg sm:text-xl'
+              }`}
+            >
               ${hud.cash.toLocaleString()}
             </div>
-            <div className="text-[10px] font-bold tracking-wider uppercase text-amber-300 tabular-nums leading-none">
+            <div
+              className={`font-bold tracking-wider uppercase text-amber-300 tabular-nums leading-none ${
+                isPhone ? 'text-[8.5px]' : 'text-[10px]'
+              }`}
+            >
               Respect {hud.respect}
             </div>
 
             {/* Health & Stamina Bars */}
-            <div className="flex w-28 sm:w-40 flex-col gap-1.5 pt-0.5">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="w-6 text-[10px] sm:text-[11px] font-medium text-slate-300">HP</span>
-                <div className="h-2 flex-1 overflow-hidden rounded-sm bg-slate-800">
+            <div
+              className={`flex flex-col ${
+                isPhone ? 'w-22 gap-0.5 pt-0' : 'w-28 sm:w-40 gap-1.5 pt-0.5'
+              }`}
+            >
+              <div className={`flex items-center ${isPhone ? 'gap-1' : 'gap-1.5 sm:gap-2'}`}>
+                <span
+                  className={`font-medium text-slate-300 ${
+                    isPhone ? 'w-5 text-[8.5px]' : 'w-6 text-[10px] sm:text-[11px]'
+                  }`}
+                >
+                  HP
+                </span>
+                <div
+                  className={`flex-1 overflow-hidden rounded-sm bg-slate-800 ${
+                    isPhone ? 'h-1.5' : 'h-2'
+                  }`}
+                >
                   <div
                     className="h-full bg-emerald-500 transition-[width] duration-150"
                     style={{ width: `${healthPct}%` }}
                   />
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="w-6 text-[10px] sm:text-[11px] font-medium text-slate-300">STM</span>
-                <div className="h-1.5 flex-1 overflow-hidden rounded-sm bg-slate-800">
+              <div className={`flex items-center ${isPhone ? 'gap-1' : 'gap-1.5 sm:gap-2'}`}>
+                <span
+                  className={`font-medium text-slate-300 ${
+                    isPhone ? 'w-5 text-[8.5px]' : 'w-6 text-[10px] sm:text-[11px]'
+                  }`}
+                >
+                  STM
+                </span>
+                <div
+                  className={`flex-1 overflow-hidden rounded-sm bg-slate-800 ${
+                    isPhone ? 'h-1' : 'h-1.5'
+                  }`}
+                >
                   <div
                     className="h-full bg-sky-400 transition-[width] duration-100"
                     style={{ width: `${Math.max(0, Math.min(100, hud.stamina))}%` }}
@@ -558,41 +727,65 @@ export function GameHUD({
                 </div>
               </div>
               <div
-                className="flex items-center gap-1.5 sm:gap-2"
+                className={`flex items-center ${isPhone ? 'gap-1' : 'gap-1.5 sm:gap-2'}`}
                 title={`Visible Abs: ${hud.fitnessLevel}% · Punch Power: ${hud.punchPowerMultiplier}x`}
               >
-                <span className="w-6 text-[10px] sm:text-[11px] font-medium text-orange-300">ABS</span>
-                <div className="h-1.5 flex-1 overflow-hidden rounded-sm bg-slate-800">
+                <span
+                  className={`font-medium text-orange-300 ${
+                    isPhone ? 'w-5 text-[8.5px]' : 'w-6 text-[10px] sm:text-[11px]'
+                  }`}
+                >
+                  ABS
+                </span>
+                <div
+                  className={`flex-1 overflow-hidden rounded-sm bg-slate-800 ${
+                    isPhone ? 'h-1' : 'h-1.5'
+                  }`}
+                >
                   <div
                     className="h-full bg-orange-400 transition-[width] duration-150"
                     style={{ width: `${Math.max(0, Math.min(100, hud.fitnessLevel))}%` }}
                   />
                 </div>
               </div>
-              <div className="flex justify-end text-[9px] font-semibold text-orange-300/90 tabular-nums">
+              <div
+                className={`flex justify-end font-semibold text-orange-300/90 tabular-nums ${
+                  isPhone ? 'text-[8px]' : 'text-[9px]'
+                }`}
+              >
                 Punch {hud.punchPowerMultiplier.toFixed(2)}x
               </div>
             </div>
           </div>
 
-          {/* Equipped Weapon & Ammo Card + Aim Toggle Button (On Foot & Drive-By in Car) */}
+          {/* Equipped Weapon & Aim Toggle Button (On Foot & Drive-By in Car) */}
           {hud.inHelicopterGunner ? (
             <div
-              className="pointer-events-none flex items-center gap-2.5 rounded-xl border border-emerald-400/50 px-3 py-1.5 text-right shadow-lg"
+              className={`pointer-events-none flex items-center gap-2 border border-emerald-400/50 text-right shadow-lg ${
+                isPhone ? 'rounded-lg px-2 py-1' : 'rounded-xl px-3 py-1.5'
+              }`}
               style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
             >
               <div className="flex flex-col items-end leading-tight">
-                <span className="text-[11px] font-extrabold tracking-wide text-emerald-300 uppercase">
-                  Army Helicopter M134
+                <span
+                  className={`font-extrabold tracking-wide text-emerald-300 uppercase ${
+                    isPhone ? 'text-[9.5px]' : 'text-[11px]'
+                  }`}
+                >
+                  {isPhone ? 'M134 Gunner' : 'Army Helicopter M134'}
                 </span>
-                <span className="text-[10px] font-semibold text-slate-200 tabular-nums">
-                  Heavy Machine Gun · ∞ Ammo
+                <span
+                  className={`font-semibold text-slate-200 tabular-nums ${
+                    isPhone ? 'text-[8.5px]' : 'text-[10px]'
+                  }`}
+                >
+                  Heavy MG · ∞
                 </span>
               </div>
             </div>
           ) : (
             activeWeapon && !hud.inAircraft && (
-            <div className="pointer-events-auto flex items-center gap-2">
+            <div className={`pointer-events-auto flex items-center ${isPhone ? 'gap-1' : 'gap-2'}`}>
               {(isFirearm || hud.inVehicle) && (
                 <button
                   type="button"
@@ -604,7 +797,13 @@ export function GameHUD({
                   }
                   aria-label={hud.isAiming ? 'Exit Aim Mode' : 'Enter Aim Mode'}
                   aria-pressed={hud.isAiming}
-                  className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-[11px] font-bold shadow-lg transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  className={`flex items-center border font-bold shadow-lg transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    isPhone
+                      ? 'gap-1 rounded-lg px-2 py-1 text-[9.5px]'
+                      : touchControls
+                        ? 'gap-2 rounded-xl px-4 py-2.5 text-xs'
+                        : 'gap-1.5 rounded-xl px-3 py-2 text-[11px]'
+                  } ${
                     hud.isAiming
                       ? 'border-amber-400 bg-amber-500/35 text-amber-100'
                       : 'border-white/10 text-slate-200 hover:border-amber-400/50 hover:text-white'
@@ -615,7 +814,7 @@ export function GameHUD({
                       : { backgroundColor: 'rgba(9, 13, 22, 0.84)' }
                   }
                 >
-                  <Focus className="h-3.5 w-3.5" />
+                  <Focus className={isPhone ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
                   <span>{hud.isAiming ? 'AIM ON' : hud.inVehicle ? 'DRIVE-BY' : 'AIM'}</span>
                   {!touchControls && (
                     <span className="text-[10px] font-medium text-slate-400">[Z]</span>
@@ -628,23 +827,37 @@ export function GameHUD({
                 onClick={() => onSetWeaponWheelOpen(!hud.weaponWheelOpen)}
                 title="Open Weapon Wheel (Q or Tab)"
                 aria-label={`Equipped ${activeWeapon.name}, click to open weapon wheel`}
-                className="flex items-center gap-2.5 rounded-xl border border-white/10 px-3 py-1.5 text-right shadow-lg transition-colors hover:border-amber-400/50 focus-visible:outline-2 focus-visible:outline-amber-400"
+                className={`flex items-center border border-white/10 text-right shadow-lg transition-colors hover:border-amber-400/50 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  isPhone ? 'gap-1.5 rounded-lg px-2 py-1' : 'gap-2.5 rounded-xl px-3 py-1.5'
+                }`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.84)' }}
               >
                 <WeaponSilhouette
                   id={activeWeapon.id}
-                  className="h-6 w-11 text-amber-300"
+                  className={isPhone ? 'h-4 w-7 text-amber-300' : 'h-6 w-11 text-amber-300'}
                 />
                 <div className="flex flex-col items-end leading-tight">
-                  <span className="text-[11px] font-bold text-white">
+                  <span
+                    className={`font-bold text-white ${
+                      isPhone ? 'text-[9.5px]' : 'text-[11px]'
+                    }`}
+                  >
                     {activeWeapon.shortName}
                   </span>
-                  <span className="text-[10px] font-semibold tabular-nums text-slate-300">
+                  <span
+                    className={`font-semibold tabular-nums text-slate-300 ${
+                      isPhone ? 'text-[8.5px]' : 'text-[10px]'
+                    }`}
+                  >
                     {hud.reloading
-                      ? 'RELOADING...'
+                      ? 'RELOAD...'
                       : activeWeapon.infiniteAmmo
-                        ? 'MELEE · [Q]'
-                        : `${activeWeapon.clipAmmo} / ${activeWeapon.reserveAmmo} · [Q]`}
+                        ? isPhone
+                          ? 'MELEE'
+                          : 'MELEE · [Q]'
+                        : isPhone
+                          ? `${activeWeapon.clipAmmo}/${activeWeapon.reserveAmmo}`
+                          : `${activeWeapon.clipAmmo} / ${activeWeapon.reserveAmmo} · [Q]`}
                   </span>
                 </div>
               </button>
@@ -653,22 +866,42 @@ export function GameHUD({
           )}
 
           {touchControls && hud.inVehicle && !hud.wasted && (
-            <div className="flex flex-col items-end gap-2">
+            <div className={`flex flex-col items-end ${isPhone ? 'gap-1' : 'gap-2'}`}>
               <div
-                className="flex flex-col items-end rounded-xl border border-white/10 px-3 py-2 shadow-lg"
+                className={`flex flex-col items-end border border-white/10 shadow-lg ${
+                  isPhone ? 'rounded-lg px-2 py-1' : 'rounded-xl px-3 py-2'
+                }`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.84)' }}
               >
-                <div className="text-[11px] font-medium text-slate-300">
+                <div
+                  className={`font-medium text-slate-300 truncate ${
+                    isPhone ? 'max-w-[116px] text-[9px]' : 'text-[11px]'
+                  }`}
+                >
                   {hud.vehicleName}
                 </div>
                 <div className="flex items-baseline gap-1">
-                  <span className="font-display text-2xl font-extrabold text-white tabular-nums leading-none">
+                  <span
+                    className={`font-display font-extrabold text-white tabular-nums leading-none ${
+                      isPhone ? 'text-base' : 'text-2xl'
+                    }`}
+                  >
                     {hud.speedKmh}
                   </span>
-                  <span className="text-[10px] font-semibold text-slate-400">KM/H</span>
+                  <span
+                    className={`font-semibold text-slate-400 ${
+                      isPhone ? 'text-[8.5px]' : 'text-[10px]'
+                    }`}
+                  >
+                    KM/H
+                  </span>
                 </div>
                 {hud.inAircraft && (
-                  <div className="mt-0.5 text-[10px] font-semibold text-sky-300 tabular-nums">
+                  <div
+                    className={`mt-0.5 font-semibold text-sky-300 tabular-nums ${
+                      isPhone ? 'text-[8.5px]' : 'text-[10px]'
+                    }`}
+                  >
                     ALT {hud.altitudeMeters}m · {hud.aircraftAirborne ? 'AIRBORNE' : 'TAXI'}
                   </div>
                 )}
@@ -676,6 +909,7 @@ export function GameHUD({
               <RadioHudWidget
                 station={hud.radioStation}
                 compact
+                isPhone={isPhone}
                 onSelectStation={onSelectRadioStation}
                 onCycleStation={onCycleRadioStation}
                 onTogglePower={onToggleRadioPower}
@@ -745,6 +979,7 @@ export function GameHUD({
         <WeaponWheel
           weapons={hud.weapons}
           equippedWeapon={hud.equippedWeapon}
+          isPhone={isPhone}
           onSelectWeapon={onSelectWeapon}
           onHoverWeapon={onHoverWeapon}
           onClose={() => onSetWeaponWheelOpen(false)}
@@ -756,6 +991,7 @@ export function GameHUD({
         <CharacterWheel
           characters={hud.characters}
           activeCharacter={hud.activeCharacter}
+          isPhone={isPhone}
           onSelectCharacter={onSelectCharacter}
           onHoverCharacter={onHoverCharacter}
           onClose={() => onSetCharacterWheelOpen(false)}
@@ -792,13 +1028,23 @@ export function GameHUD({
               }}
             >
               <div
-                className={`max-w-[210px] rounded-xl border px-3 py-1.5 shadow-xl ${borderClass}`}
+                className={`rounded-xl border shadow-xl ${
+                  isPhone ? 'max-w-[155px] px-2 py-1' : 'max-w-[210px] px-3 py-1.5'
+                } ${borderClass}`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.92)' }}
               >
-                <div className={`text-[10px] font-bold tracking-wide uppercase ${nameColor}`}>
+                <div
+                  className={`font-bold tracking-wide uppercase ${
+                    isPhone ? 'text-[8.5px]' : 'text-[10px]'
+                  } ${nameColor}`}
+                >
                   {bubble.speakerName}
                 </div>
-                <div className="text-[11px] sm:text-xs font-medium leading-snug">
+                <div
+                  className={`font-medium leading-snug ${
+                    isPhone ? 'text-[10px]' : 'text-[11px] sm:text-xs'
+                  }`}
+                >
                   “{bubble.text}”
                 </div>
               </div>
@@ -812,9 +1058,17 @@ export function GameHUD({
 
       {/* Transient Event Toast (Top Center, unobtrusive) */}
       {hud.toastMessage && !hud.wasted && (
-        <div className="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2">
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 ${
+            isPhone ? 'top-13 max-w-[86vw]' : 'top-20'
+          }`}
+        >
           <div
-            className="rounded-lg border border-amber-400/30 px-4 py-1.5 text-xs font-semibold tracking-wide text-amber-200 shadow-lg whitespace-nowrap"
+            className={`rounded-lg border border-amber-400/30 font-semibold tracking-wide text-amber-200 shadow-lg ${
+              isPhone
+                ? 'px-2.5 py-1 text-[10px] truncate'
+                : 'px-4 py-1.5 text-xs whitespace-nowrap'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
           >
             {hud.toastMessage}
@@ -827,23 +1081,42 @@ export function GameHUD({
         <RadioNotificationBanner
           station={hud.radioStation}
           hasToastAbove={Boolean(hud.toastMessage)}
+          isPhone={isPhone}
         />
       )}
 
       {/* Mission Passed Reward Banner (Respect + Cash Bonus) */}
       {hud.missionRewardBanner && !hud.wasted && (
-        <div className="pointer-events-none fixed inset-x-0 top-24 sm:top-28 z-30 flex justify-center px-4">
+        <div
+          className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center ${
+            isPhone ? 'top-16 px-3' : 'top-24 sm:top-28 px-4'
+          }`}
+        >
           <div
-            className="flex flex-col items-center rounded-2xl border border-amber-400/75 px-7 py-4 sm:px-10 sm:py-5 text-center shadow-2xl"
+            className={`flex flex-col items-center border border-amber-400/75 text-center shadow-2xl ${
+              isPhone ? 'rounded-xl px-4 py-2.5' : 'rounded-2xl px-7 py-4 sm:px-10 sm:py-5'
+            }`}
             style={{ backgroundColor: 'rgba(9, 13, 22, 0.94)' }}
           >
-            <div className="font-display text-2xl sm:text-3xl font-extrabold tracking-widest uppercase text-amber-400">
+            <div
+              className={`font-display font-extrabold tracking-widest uppercase text-amber-400 ${
+                isPhone ? 'text-lg' : 'text-2xl sm:text-3xl'
+              }`}
+            >
               Mission Passed
             </div>
-            <div className="mt-1 text-xs sm:text-sm font-semibold text-white">
+            <div
+              className={`mt-1 font-semibold text-white ${
+                isPhone ? 'text-[11px]' : 'text-xs sm:text-sm'
+              }`}
+            >
               {hud.missionRewardBanner.title}
             </div>
-            <div className="mt-2.5 flex items-center gap-4 text-sm sm:text-base font-extrabold tracking-wide tabular-nums">
+            <div
+              className={`flex items-center font-extrabold tracking-wide tabular-nums ${
+                isPhone ? 'mt-1.5 gap-2 text-xs' : 'mt-2.5 gap-4 text-sm sm:text-base'
+              }`}
+            >
               <span className="text-amber-300">{hud.missionRewardBanner.respectText}</span>
               <span className="text-slate-500">·</span>
               <span className="text-emerald-400">
@@ -856,21 +1129,29 @@ export function GameHUD({
 
       {/* Wasted Respawn Modal */}
       {hud.wasted && (
-        <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-black/60">
+        <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4">
           <div
-            className="flex flex-col items-center gap-4 rounded-2xl border border-red-500/40 px-10 py-8 text-center shadow-2xl"
+            className={`flex flex-col items-center rounded-2xl border border-red-500/40 text-center shadow-2xl ${
+              isPhone ? 'gap-2.5 px-6 py-5' : 'gap-4 px-10 py-8'
+            }`}
             style={{ backgroundColor: 'rgba(12, 14, 20, 0.94)' }}
           >
-            <h2 className="font-display text-5xl font-extrabold tracking-widest text-red-500">
+            <h2
+              className={`font-display font-extrabold tracking-widest text-red-500 ${
+                isPhone ? 'text-3xl' : 'text-5xl'
+              }`}
+            >
               WASTED
             </h2>
-            <p className="max-w-xs text-sm text-slate-300">
+            <p className={`max-w-xs text-slate-300 ${isPhone ? 'text-xs' : 'text-sm'}`}>
               You took too much damage in San Palma Bay.
             </p>
             <button
               type="button"
               onClick={onRespawn}
-              className="mt-1 flex items-center gap-2 rounded-lg bg-red-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-white"
+              className={`mt-1 flex items-center gap-2 rounded-lg bg-red-600 font-semibold text-white transition-colors hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-white ${
+                isPhone ? 'px-4 py-2 text-xs' : 'px-6 py-2.5 text-sm'
+              }`}
             >
               <RotateCcw className="h-4 w-4" />
               <span>Respawn at Beach</span>
@@ -1284,10 +1565,18 @@ export function GameHUD({
         /* Mobile/Touch Mode: Subtitle + Context prompt centered above thumb controls + GTA SA Touch Overlay */
         <>
           {(hud.activeSubtitle || hud.actionPrompt || hud.talkChoiceTarget) && !hud.wasted && (
-            <div className="pointer-events-none fixed bottom-42 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1.5">
+            <div
+              className={`pointer-events-none fixed left-1/2 flex -translate-x-1/2 flex-col items-center ${
+                isPhone ? 'bottom-28 gap-1' : 'bottom-48 gap-2'
+              }`}
+            >
               {hud.activeSubtitle && (
                 <div
-                  className="max-w-[72vw] rounded-lg border border-white/10 px-3 py-1 text-center text-[11px] font-medium text-white shadow-lg"
+                  className={`rounded-lg border border-white/10 text-center font-medium text-white shadow-lg ${
+                    isPhone
+                      ? 'max-w-[76vw] px-2.5 py-0.5 text-[10px]'
+                      : 'max-w-[72vw] px-3.5 py-1.5 text-xs'
+                  }`}
                   style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
                 >
                   <span
@@ -1310,10 +1599,16 @@ export function GameHUD({
 
               {hud.talkChoiceTarget && (
                 <div
-                  className="pointer-events-auto flex flex-col items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 shadow-2xl"
+                  className={`pointer-events-auto flex flex-col items-center rounded-xl border border-white/15 shadow-2xl ${
+                    isPhone ? 'gap-1 px-2.5 py-1.5' : 'gap-2 px-4 py-2.5'
+                  }`}
                   style={{ backgroundColor: 'rgba(9, 13, 22, 0.94)' }}
                 >
-                  <div className="flex w-full items-center justify-between gap-3 text-[10px] font-semibold text-slate-300">
+                  <div
+                    className={`flex w-full items-center justify-between gap-3 font-semibold text-slate-300 ${
+                      isPhone ? 'text-[10px]' : 'text-xs'
+                    }`}
+                  >
                     <span>
                       Talk to{' '}
                       <span className="text-white">{hud.talkChoiceTarget.name}</span>
@@ -1326,18 +1621,22 @@ export function GameHUD({
                       Cancel
                     </button>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => onSelectTalkOption('good')}
-                      className="rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-200 active:scale-95"
+                      className={`rounded-lg border border-emerald-400/60 bg-emerald-500/20 font-bold text-emerald-200 active:scale-95 ${
+                        isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                      }`}
                     >
                       Good Talk
                     </button>
                     <button
                       type="button"
                       onClick={() => onSelectTalkOption('shit')}
-                      className="rounded-lg border border-rose-400/60 bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-200 active:scale-95"
+                      className={`rounded-lg border border-rose-400/60 bg-rose-500/20 font-bold text-rose-200 active:scale-95 ${
+                        isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                      }`}
                     >
                       Talk Shit
                     </button>
@@ -1350,7 +1649,9 @@ export function GameHUD({
                   <button
                     type="button"
                     onClick={onSaveGame}
-                    className="pointer-events-auto rounded-lg border border-cyan-400/75 px-3.5 py-1.5 text-xs font-semibold text-cyan-200 shadow-lg whitespace-nowrap"
+                    className={`pointer-events-auto rounded-lg border border-cyan-400/75 font-semibold text-cyan-200 shadow-lg whitespace-nowrap ${
+                      isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                    }`}
                     style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                   >
                     {hud.actionPrompt}
@@ -1359,7 +1660,9 @@ export function GameHUD({
                   <button
                     type="button"
                     onClick={onHospitalHeal}
-                    className="pointer-events-auto rounded-lg border border-emerald-400/80 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg whitespace-nowrap"
+                    className={`pointer-events-auto rounded-lg border border-emerald-400/80 font-semibold text-emerald-200 shadow-lg whitespace-nowrap ${
+                      isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                    }`}
                     style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                   >
                     {hud.actionPrompt}
@@ -1368,17 +1671,21 @@ export function GameHUD({
                   <button
                     type="button"
                     onClick={onUseElevator}
-                    className="pointer-events-auto rounded-lg border border-cyan-400/85 px-3.5 py-1.5 text-xs font-semibold text-cyan-200 shadow-lg whitespace-nowrap"
+                    className={`pointer-events-auto rounded-lg border border-cyan-400/85 font-semibold text-cyan-200 shadow-lg whitespace-nowrap ${
+                      isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                    }`}
                     style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                   >
                     {hud.actionPrompt}
                   </button>
                 ) : hud.nearLemonadeStand ? (
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
                       onClick={onBuyLemonade}
-                      className="pointer-events-auto rounded-lg border border-yellow-400/80 px-3.5 py-1.5 text-xs font-semibold text-yellow-200 shadow-lg whitespace-nowrap"
+                      className={`pointer-events-auto rounded-lg border border-yellow-400/80 font-semibold text-yellow-200 shadow-lg whitespace-nowrap ${
+                        isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                      }`}
                       style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                     >
                       {hud.actionPrompt}
@@ -1387,7 +1694,9 @@ export function GameHUD({
                       <button
                         type="button"
                         onClick={onTalkNpc}
-                        className="pointer-events-auto rounded-lg border border-amber-400/85 px-3.5 py-1.5 text-xs font-semibold text-amber-200 shadow-lg whitespace-nowrap"
+                        className={`pointer-events-auto rounded-lg border border-amber-400/85 font-semibold text-amber-200 shadow-lg whitespace-nowrap ${
+                          isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                        }`}
                         style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                       >
                         {hud.kirsMissionStatus === 'active'
@@ -1402,14 +1711,18 @@ export function GameHUD({
                   <button
                     type="button"
                     onClick={onTalkNpc}
-                    className="pointer-events-auto rounded-lg border border-amber-400/85 px-3.5 py-1.5 text-xs font-semibold text-amber-200 shadow-lg whitespace-nowrap"
+                    className={`pointer-events-auto rounded-lg border border-amber-400/85 font-semibold text-amber-200 shadow-lg whitespace-nowrap ${
+                      isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                    }`}
                     style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                   >
                     {hud.actionPrompt}
                   </button>
                 ) : (
                   <div
-                    className={`rounded-lg border px-3.5 py-1.5 text-xs font-semibold shadow-lg whitespace-nowrap ${
+                    className={`rounded-lg border font-semibold shadow-lg whitespace-nowrap ${
+                      isPhone ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-sm'
+                    } ${
                       hud.actionDanger
                         ? 'border-amber-400/60 text-amber-300'
                         : 'border-cyan-400/45 text-white'
@@ -1425,6 +1738,7 @@ export function GameHUD({
 
           {!hud.wasted && (
             <MobileControls
+              isPhone={isPhone}
               inVehicle={hud.inVehicle}
               inAircraft={hud.inAircraft}
               inHelicopterGunner={hud.inHelicopterGunner}

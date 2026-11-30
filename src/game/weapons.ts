@@ -34,6 +34,7 @@ export const WEAPON_ORDER: WeaponId[] = [
   'smg',
   'shotgun',
   'rifle',
+  'minigun',
 ];
 
 export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
@@ -175,11 +176,36 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     fireRateStat: 84,
     rangeStat: 94,
   },
+  minigun: {
+    id: 'minigun',
+    name: 'M134 Minigun',
+    shortName: 'Minigun',
+    category: 'heavy',
+    holdMode: 'twoHand',
+    automatic: true,
+    fireInterval: 0.062,
+    damage: 34,
+    pellets: 1,
+    range: 145,
+    spread: 0.022,
+    knockback: 9.2,
+    clipSize: 200,
+    startReserve: 800,
+    reloadTime: 1.85,
+    infiniteAmmo: false,
+    muzzleLocalZ: 0.96,
+    muzzleLocalY: 0.04,
+    damageStat: 92,
+    fireRateStat: 100,
+    rangeStat: 90,
+  },
 };
 
 export class WeaponRigAttachment {
   public readonly root = new THREE.Group();
   private models: Partial<Record<WeaponId, THREE.Group>> = {};
+  private minigunBarrels: THREE.Group | null = null;
+  private minigunSpinVel = 0;
   private muzzleFlash = new THREE.Group();
   private muzzleTimer = 0;
   private currentId: WeaponId = 'fists';
@@ -332,6 +358,34 @@ export class WeaponRigAttachment {
     this.root.add(rifleGroup);
     this.models.rifle = rifleGroup;
 
+    // 6. M134 Handheld Rotary Minigun (6 spinning barrels, ammo drum, top carry handle)
+    const minigunGroup = new THREE.Group();
+    addPart(minigunGroup, new THREE.BoxGeometry(0.11, 0.13, 0.34), steelDark, 0, 0.03, 0.02); // Main electric motor housing
+    addPart(minigunGroup, new THREE.BoxGeometry(0.08, 0.09, 0.14), polymerMat, 0, 0.11, 0.11); // Top chainsaw handle mount
+    addPart(minigunGroup, new THREE.CylinderGeometry(0.016, 0.016, 0.12, 8), polymerMat, 0, 0.155, 0.11, 0, 0, Math.PI * 0.5); // Top cross grip
+    addPart(minigunGroup, new THREE.BoxGeometry(0.036, 0.11, 0.05), gripTapeMat, 0, -0.04, -0.08, -0.2); // Rear trigger grip
+    addPart(minigunGroup, new THREE.CylinderGeometry(0.085, 0.085, 0.14, 12), gunMetal, -0.09, -0.03, 0.05, 0, 0, Math.PI * 0.5); // Side ammo drum
+
+    const barrelRotor = new THREE.Group();
+    barrelRotor.position.set(0, 0.04, 0.2);
+    const mgBarrelGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.72, 6);
+    mgBarrelGeo.rotateX(Math.PI * 0.5);
+    this.disposables.push(mgBarrelGeo);
+    for (let bi = 0; bi < 6; bi++) {
+      const ang = (bi / 6) * Math.PI * 2;
+      const bMesh = new THREE.Mesh(mgBarrelGeo, gunMetal);
+      bMesh.position.set(Math.cos(ang) * 0.036, Math.sin(ang) * 0.036, 0.38);
+      barrelRotor.add(bMesh);
+    }
+    addPart(barrelRotor, new THREE.CylinderGeometry(0.055, 0.055, 0.04, 12), steelDark, 0, 0, 0.25, Math.PI * 0.5);
+    addPart(barrelRotor, new THREE.CylinderGeometry(0.054, 0.054, 0.04, 12), steelDark, 0, 0, 0.66, Math.PI * 0.5);
+    minigunGroup.add(barrelRotor);
+    this.minigunBarrels = barrelRotor;
+
+    minigunGroup.visible = false;
+    this.root.add(minigunGroup);
+    this.models.minigun = minigunGroup;
+
     // Muzzle flash star + forward cone
     const coneGeo = new THREE.ConeGeometry(0.06, 0.22, 6);
     const finGeo = new THREE.PlaneGeometry(0.18, 0.18);
@@ -367,6 +421,9 @@ export class WeaponRigAttachment {
     this.muzzleFlash.visible = true;
     this.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
     this.muzzleFlash.scale.setScalar(scale * (0.85 + Math.random() * 0.35));
+    if (this.currentId === 'minigun') {
+      this.minigunSpinVel = 38;
+    }
   }
 
   public getMuzzleWorldPos(out: THREE.Vector3): THREE.Vector3 {
@@ -382,6 +439,10 @@ export class WeaponRigAttachment {
       if (this.muzzleTimer <= 0) {
         this.muzzleFlash.visible = false;
       }
+    }
+    if (this.minigunBarrels && this.minigunSpinVel > 0.05) {
+      this.minigunBarrels.rotation.z += this.minigunSpinVel * dt;
+      this.minigunSpinVel = Math.max(0, this.minigunSpinVel - 42 * dt);
     }
   }
 

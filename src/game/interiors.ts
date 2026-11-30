@@ -72,7 +72,9 @@ export interface EnterableSpec {
     | 'safehouse'
     | 'police'
     | 'hospital'
-    | 'financial_tower';
+    | 'financial_tower'
+    | 'other_tower'
+    | 'zach_miggy_house';
   name: string;
   bx: number;
   bz: number;
@@ -190,7 +192,10 @@ export function buildEnterableBuilding(
 
   // 1. Interior Floor & Ground Ceiling Slab
   const floorMat = new THREE.MeshStandardMaterial({
-    map: id === 'cafe' || id === 'safehouse' ? textures.floorWood : textures.floorTile,
+    map:
+      id === 'cafe' || id === 'safehouse' || id === 'zach_miggy_house'
+        ? textures.floorWood
+        : textures.floorTile,
     color:
       id === 'bank'
         ? 0xf8fafc
@@ -228,7 +233,7 @@ export function buildEnterableBuilding(
     if (ctx.shadowMeshes) ctx.shadowMeshes.push(upperMesh);
     group.add(upperMesh);
 
-    if (id !== 'financial_tower') {
+    if (id !== 'financial_tower' && id !== 'other_tower') {
       const pent = new THREE.Mesh(SHARED_UNIT_BOX, roofMat);
       pent.scale.set(bw * 0.42, 1.6, bd * 0.42);
       pent.position.set(bx, baseY + totalH + 0.8, bz);
@@ -349,13 +354,15 @@ export function buildEnterableBuilding(
             ? 0x3b82f6
             : id === 'hospital'
               ? 0xef4444
-              : id === 'financial_tower'
-                ? 0x38bdf8
-                : id === 'showroom'
-                  ? 0x38bdf8
-                  : id === 'gym'
-                    ? 0xf97316
-                    : 0x4ade80;
+      : id === 'financial_tower' || id === 'other_tower'
+        ? 0x38bdf8
+        : id === 'zach_miggy_house'
+          ? 0xa855f7
+          : id === 'showroom'
+            ? 0x38bdf8
+            : id === 'gym'
+              ? 0xf97316
+              : 0x4ade80;
   const signMat = new THREE.MeshStandardMaterial({
     color: signColor,
     emissive: signColor,
@@ -1253,16 +1260,24 @@ export function buildEnterableBuilding(
     extSign.position.set(bx - bw * 0.5 - 0.14, baseY + groundH + 1.8, bz);
     group.add(extSign);
 
-    // Interior Cover: Security Desk facing West plaza + 4 Outer Marble Columns
+    // Interior Cover: Security Desk facing West plaza + 4 Outer Marble Columns + 2 Tactical Rectangular Pillars
     const secX = bx - 0.2;
     addBox(1.3, 1.12, 4.8, secX, baseY + 0.56, bz, darkGraniteMat);
     addBox(1.45, 0.08, 5.0, secX, baseY + 1.16, bz, steelMat);
     addWallCollider(secX - 0.78, secX + 0.78, bz - 2.5, bz + 2.5, baseY + 1.45);
 
+    // Front Rectangular Pillars where Miggy (North/South) & Zach crouch behind cover
+    for (const pz of [bz - 4.8, bz + 4.8]) {
+      const px = bx - 5.6;
+      addBox(1.55, groundH - 0.16, 1.75, px, baseY + (groundH - 0.16) * 0.5, pz, marbleMat);
+      addBox(1.66, 0.24, 1.86, px, baseY + 0.12, pz, darkGraniteMat);
+      addWallCollider(px - 0.85, px + 0.85, pz - 0.95, pz + 0.95, baseY + groundH, false);
+    }
+
     for (const px of [bx - 2.0, bx + 3.6]) {
       for (const pz of [bz - 8.6, bz + 8.6]) {
         addBox(1.1, groundH - 0.2, 1.1, px, baseY + (groundH - 0.2) * 0.5, pz, marbleMat);
-        addWallCollider(px - 0.6, px + 0.6, pz - 0.6, pz + 0.6, baseY + groundH);
+        addWallCollider(px - 0.6, px + 0.6, pz - 0.6, pz + 0.6, baseY + groundH, false);
       }
     }
 
@@ -1353,6 +1368,282 @@ export function buildEnterableBuilding(
         toYaw: -Math.PI * 0.5,
       },
     );
+  } else if (id === 'other_tower') {
+    // Downtown North Helipad Tower (1st-Floor Interior + Elevator + Helipad Rooftop)
+    const marbleMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.26,
+      metalness: 0.12,
+    });
+    const darkSlateMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.36,
+      metalness: 0.24,
+    });
+    const liftCyanMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.4,
+      roughness: 0.2,
+    });
+
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 128;
+    const sCtx = signCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.fillStyle = '#0f172a';
+      sCtx.fillRect(0, 0, 512, 128);
+      sCtx.strokeStyle = '#38bdf8';
+      sCtx.lineWidth = 6;
+      sCtx.strokeRect(5, 5, 502, 118);
+      sCtx.fillStyle = '#38bdf8';
+      sCtx.font = 'bold 34px system-ui, sans-serif';
+      sCtx.textAlign = 'center';
+      sCtx.fillText('BAYVIEW CORP TOWER', 256, 54);
+      sCtx.fillStyle = '#e2e8f0';
+      sCtx.font = 'bold 26px system-ui, sans-serif';
+      sCtx.fillText('1ST FLOOR LOBBY & HELIPAD', 256, 98);
+    }
+    const towerSignTex = new THREE.CanvasTexture(signCanvas);
+    towerSignTex.colorSpace = THREE.SRGBColorSpace;
+    const towerSignGeo = new THREE.PlaneGeometry(6.8, 1.7);
+    const towerSignMat = new THREE.MeshStandardMaterial({
+      map: towerSignTex,
+      emissive: 0xffffff,
+      emissiveMap: towerSignTex,
+      emissiveIntensity: 0.3,
+      roughness: 0.35,
+    });
+
+    const padCanvas = document.createElement('canvas');
+    padCanvas.width = 256;
+    padCanvas.height = 256;
+    const pCtx = padCanvas.getContext('2d');
+    if (pCtx) {
+      pCtx.fillStyle = '#334155';
+      pCtx.fillRect(0, 0, 256, 256);
+      pCtx.strokeStyle = '#38bdf8';
+      pCtx.lineWidth = 14;
+      pCtx.beginPath();
+      pCtx.arc(128, 128, 96, 0, Math.PI * 2);
+      pCtx.stroke();
+      pCtx.fillStyle = '#f8fafc';
+      pCtx.font = 'bold 124px system-ui, sans-serif';
+      pCtx.textAlign = 'center';
+      pCtx.textBaseline = 'middle';
+      pCtx.fillText('H', 128, 134);
+    }
+    const padTex = new THREE.CanvasTexture(padCanvas);
+    padTex.colorSpace = THREE.SRGBColorSpace;
+    const padGeo = new THREE.PlaneGeometry(12.2, 12.2);
+    padGeo.rotateX(-Math.PI / 2);
+    const padMat = new THREE.MeshStandardMaterial({ map: padTex, roughness: 0.72 });
+
+    const liftRingGeo = new THREE.RingGeometry(0.85, 1.15, 24);
+    liftRingGeo.rotateX(-Math.PI / 2);
+    disposables.push(
+      marbleMat,
+      darkSlateMat,
+      liftCyanMat,
+      towerSignTex,
+      towerSignGeo,
+      towerSignMat,
+      padTex,
+      padGeo,
+      padMat,
+      liftRingGeo,
+    );
+
+    const extSign = new THREE.Mesh(towerSignGeo, towerSignMat);
+    extSign.rotation.y = -Math.PI * 0.5;
+    extSign.position.set(bx - bw * 0.5 - 0.14, baseY + groundH + 1.8, bz);
+    group.add(extSign);
+
+    // 1st-floor Lobby Reception Desk + 4 Interior Pillars + Elevator Alcove on East Wall
+    addBox(1.2, 1.08, 4.4, bx - 0.2, baseY + 0.54, bz - 6.8, darkSlateMat);
+    addBox(1.35, 0.08, 4.6, bx - 0.2, baseY + 1.12, bz - 6.8, steelMat);
+    addWallCollider(bx - 0.9, bx + 0.55, bz - 9.2, bz - 4.4, baseY + 1.4);
+
+    for (const pz of [bz - 9.2, bz + 9.2]) {
+      for (const px of [bx - 2.6, bx + 2.4]) {
+        addBox(0.9, groundH - 0.2, 0.9, px, baseY + (groundH - 0.2) * 0.5, pz, marbleMat);
+        addWallCollider(px - 0.5, px + 0.5, pz - 0.5, pz + 0.5, baseY + groundH);
+      }
+    }
+
+    // Back-East Elevator Doors & Glowing Floor Ring inside 1st-Floor Lobby
+    const lobbyLiftX = bx + bw * 0.5 - 2.1;
+    addBox(0.32, 3.2, 4.2, bx + bw * 0.5 - 0.72, baseY + 1.6, bz, darkSlateMat);
+    addBox(0.18, 2.8, 2.8, bx + bw * 0.5 - 0.62, baseY + 1.4, bz, liftCyanMat, false, false);
+    const lobbyLiftRing = new THREE.Mesh(liftRingGeo, liftCyanMat);
+    lobbyLiftRing.position.set(lobbyLiftX, baseY + 0.05, bz);
+    group.add(lobbyLiftRing);
+
+    // Rooftop Helipad + Return Elevator Beacon + Parapet Rim
+    const lRoofY = baseY + totalH;
+    const padMesh = new THREE.Mesh(padGeo, padMat);
+    padMesh.position.set(bx, lRoofY + 0.04, bz);
+    group.add(padMesh);
+
+    const roofLiftX = bx - bw * 0.5 + 1.8;
+    const roofLiftZ = bz + 9.5;
+    const roofLiftRing = new THREE.Mesh(liftRingGeo, liftCyanMat);
+    roofLiftRing.position.set(roofLiftX, lRoofY + 0.05, roofLiftZ);
+    group.add(roofLiftRing);
+
+    const parH = 1.05;
+    const parT = 0.45;
+    addBox(bw, parH, parT, bx, lRoofY + parH * 0.5, bz - bd * 0.5 + parT * 0.5, roofMat);
+    addBox(bw, parH, parT, bx, lRoofY + parH * 0.5, bz + bd * 0.5 - parT * 0.5, roofMat);
+    addBox(parT, parH, bd, bx - bw * 0.5 + parT * 0.5, lRoofY + parH * 0.5, bz, roofMat);
+    addBox(parT, parH, bd, bx + bw * 0.5 - parT * 0.5, lRoofY + parH * 0.5, bz, roofMat);
+    addWallCollider(bx - bw * 0.5, bx + bw * 0.5, bz - bd * 0.5, bz - bd * 0.5 + parT, lRoofY + parH, false, lRoofY);
+    addWallCollider(bx - bw * 0.5, bx + bw * 0.5, bz + bd * 0.5 - parT, bz + bd * 0.5, lRoofY + parH, false, lRoofY);
+    addWallCollider(bx - bw * 0.5, bx - bw * 0.5 + parT, bz - bd * 0.5, bz + bd * 0.5, lRoofY + parH, false, lRoofY);
+    addWallCollider(bx + bw * 0.5 - parT, bx + bw * 0.5, bz - bd * 0.5, bz + bd * 0.5, lRoofY + parH, false, lRoofY);
+
+    ctx.rooftopDecks?.push({
+      id: 'other_tower_roof',
+      name: 'Downtown North Helipad Tower',
+      minX: bx - bw * 0.5 + 0.45,
+      maxX: bx + bw * 0.5 - 0.45,
+      minZ: bz - bd * 0.5 + 0.45,
+      maxZ: bz + bd * 0.5 - 0.45,
+      y: lRoofY,
+      helipadX: bx,
+      helipadZ: bz,
+    });
+
+    ctx.elevatorPortals?.push(
+      {
+        id: 'other_roof_down',
+        label: 'Take an elevator',
+        fromX: roofLiftX,
+        fromY: lRoofY,
+        fromZ: roofLiftZ,
+        toX: bx + 2.4,
+        toY: baseY,
+        toZ: bz,
+        toYaw: -Math.PI * 0.5,
+      },
+      {
+        id: 'other_up',
+        label: 'Take an elevator to Helipad',
+        fromX: lobbyLiftX,
+        fromY: baseY,
+        fromZ: bz,
+        toX: roofLiftX + 2.2,
+        toY: lRoofY,
+        toZ: roofLiftZ - 1.8,
+        toYaw: Math.PI * 0.25,
+      },
+    );
+  } else if (id === 'zach_miggy_house') {
+    const sofaMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.84,
+    });
+    const rugMat = new THREE.MeshStandardMaterial({
+      color: 0x4c1d95,
+      roughness: 0.92,
+    });
+    const bedSheetMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.82,
+    });
+    const zachBlanketMat = new THREE.MeshStandardMaterial({
+      color: 0x7c3aed,
+      roughness: 0.85,
+    });
+    const miggyBlanketMat = new THREE.MeshStandardMaterial({
+      color: 0xea580c,
+      roughness: 0.85,
+    });
+    const tvScreenMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      emissive: 0x1e293b,
+      emissiveIntensity: 0.85,
+      roughness: 0.18,
+    });
+
+    const houseCanvas = document.createElement('canvas');
+    houseCanvas.width = 512;
+    houseCanvas.height = 128;
+    const hCtx = houseCanvas.getContext('2d');
+    if (hCtx) {
+      hCtx.fillStyle = '#1e1b4b';
+      hCtx.fillRect(0, 0, 512, 128);
+      hCtx.strokeStyle = '#c084fc';
+      hCtx.lineWidth = 8;
+      hCtx.strokeRect(6, 6, 500, 116);
+      hCtx.fillStyle = '#f8fafc';
+      hCtx.font = 'bold 38px system-ui, sans-serif';
+      hCtx.textAlign = 'center';
+      hCtx.textBaseline = 'middle';
+      hCtx.fillText("ZACH & MIGGY'S HOUSE", 256, 66);
+    }
+    const houseTex = new THREE.CanvasTexture(houseCanvas);
+    houseTex.colorSpace = THREE.SRGBColorSpace;
+    const houseSignGeo = new THREE.PlaneGeometry(7.2, 1.8);
+    const houseSignMat = new THREE.MeshStandardMaterial({
+      map: houseTex,
+      emissive: 0xffffff,
+      emissiveMap: houseTex,
+      emissiveIntensity: 0.25,
+      roughness: 0.4,
+    });
+    disposables.push(
+      sofaMat,
+      rugMat,
+      bedSheetMat,
+      zachBlanketMat,
+      miggyBlanketMat,
+      tvScreenMat,
+      houseTex,
+      houseSignGeo,
+      houseSignMat,
+    );
+
+    const extSign = new THREE.Mesh(houseSignGeo, houseSignMat);
+    extSign.rotation.y = -Math.PI * 0.5;
+    extSign.position.set(bx - bw * 0.5 - 0.14, baseY + groundH + 0.55, bz);
+    group.add(extSign);
+
+    // Living Room Rug, Sofa, Coffee Table & TV against North Wall
+    addBox(6.8, 0.03, 5.2, bx - 1.5, baseY + 0.04, bz - 3.8, rugMat, false, true);
+    addBox(4.0, 0.46, 1.15, bx - 1.5, baseY + 0.24, bz - 2.1, sofaMat);
+    addBox(4.0, 0.56, 0.32, bx - 1.5, baseY + 0.65, bz - 1.65, sofaMat);
+    addWallCollider(bx - 3.6, bx + 0.6, bz - 2.8, bz - 1.4, baseY + 1.0);
+
+    addBox(2.2, 0.08, 1.0, bx - 1.5, baseY + 0.42, bz - 3.9, woodCounterMat);
+    addWallCollider(bx - 2.7, bx - 0.3, bz - 4.5, bz - 3.3, baseY + 0.6);
+
+    const tvZ = bz - bd * 0.5 + 1.15;
+    addBox(3.4, 0.65, 0.75, bx - 1.5, baseY + 0.33, tvZ, woodCounterMat);
+    addBox(2.6, 1.35, 0.14, bx - 1.5, baseY + 1.48, tvZ - 0.12, trimDarkMat);
+    addBox(2.4, 1.18, 0.16, bx - 1.5, baseY + 1.48, tvZ - 0.09, tvScreenMat, false, false);
+    addWallCollider(bx - 3.3, bx + 0.3, tvZ - 0.45, tvZ + 0.45, baseY + 2.2);
+
+    // Kitchenette & Fridge along South Wall
+    const kitZ = bz + bd * 0.5 - 1.25;
+    addBox(5.6, 0.96, 1.15, bx - 2.2, baseY + 0.48, kitZ, woodCounterMat);
+    addBox(5.7, 0.08, 1.25, bx - 2.2, baseY + 0.99, kitZ, steelMat);
+    addBox(1.25, 2.25, 1.2, bx - 6.0, baseY + 1.13, kitZ, steelMat);
+    addWallCollider(bx - 6.7, bx + 0.7, kitZ - 0.7, kitZ + 0.7, baseY + 2.3);
+
+    // East Bedroom Wing: Zach's Bed (North-East, purple blanket) & Miggy's Bed (South-East, orange blanket)
+    const bedX = bx + 6.8;
+    for (const [bedZ, blanketMat] of [
+      [bz - 3.4, zachBlanketMat],
+      [bz + 3.4, miggyBlanketMat],
+    ] as const) {
+      addBox(2.6, 0.42, 3.2, bedX, baseY + 0.21, bedZ, woodCounterMat);
+      addBox(2.4, 0.26, 3.0, bedX, baseY + 0.54, bedZ, bedSheetMat);
+      addBox(2.42, 0.28, 2.0, bedX, baseY + 0.56, bedZ + 0.45, blanketMat);
+      addBox(0.85, 0.18, 0.5, bedX, baseY + 0.72, bedZ - 1.15, bedSheetMat);
+      addWallCollider(bedX - 1.4, bedX + 1.4, bedZ - 1.7, bedZ + 1.7, baseY + 1.1);
+    }
   }
 
   const zone: InteriorZone = {

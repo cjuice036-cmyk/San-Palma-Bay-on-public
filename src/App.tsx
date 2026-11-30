@@ -274,6 +274,13 @@ function detectTouchMode(): boolean {
   );
 }
 
+function detectPhoneViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  const minDim = Math.min(window.innerWidth, window.innerHeight);
+  const maxDim = Math.max(window.innerWidth, window.innerHeight);
+  return minDim < 500 && maxDim < 940;
+}
+
 const VOLUME_STORAGE_KEY = 'san_palma_volume';
 const QUALITY_STORAGE_KEY = 'san_palma_quality';
 
@@ -336,12 +343,25 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [muted, setMuted] = useState(false);
   const [touchControls, setTouchControls] = useState<boolean>(detectTouchMode);
+  const [isPhone, setIsPhone] = useState<boolean>(detectPhoneViewport);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [photos, setPhotos] = useState<CapturedPhoto[]>([]);
   const [videos, setVideos] = useState<CapturedVideo[]>([]);
   const [posts, setPosts] = useState<SocialPost[]>(INITIAL_SOCIAL_POSTS);
   const seenRobberyIdsRef = useRef<Set<string>>(new Set());
   const videoUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    const updatePhoneState = () => {
+      setIsPhone(detectPhoneViewport());
+    };
+    window.addEventListener('resize', updatePhoneState);
+    window.addEventListener('orientationchange', updatePhoneState);
+    return () => {
+      window.removeEventListener('resize', updatePhoneState);
+      window.removeEventListener('orientationchange', updatePhoneState);
+    };
+  }, []);
 
   useEffect(() => {
     const container = canvasMountRef.current;
@@ -787,6 +807,7 @@ export default function App() {
 
   const handlePlayFromMenu = useCallback(() => {
     engineRef.current?.audio.unlock();
+    engineRef.current?.audio.startLoadingMusic();
     pendingLoadSaveRef.current = null;
     setScreen('loading');
   }, []);
@@ -795,11 +816,13 @@ export default function App() {
     const latest = readSavedGame();
     if (!latest) return;
     engineRef.current?.audio.unlock();
+    engineRef.current?.audio.startLoadingMusic();
     pendingLoadSaveRef.current = latest;
     setScreen('loading');
   }, []);
 
   const handleLoadingComplete = useCallback(() => {
+    engineRef.current?.audio.stopLoadingMusic(900);
     const pendingSave = pendingLoadSaveRef.current;
     pendingLoadSaveRef.current = null;
     if (pendingSave) {
@@ -837,7 +860,7 @@ export default function App() {
   }, []);
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-slate-950 touch-none">
+    <main className="relative h-dvh w-screen overflow-hidden bg-slate-950 touch-none">
       {/* Dedicated isolated WebGL canvas container */}
       <div
         ref={canvasMountRef}
@@ -860,6 +883,7 @@ export default function App() {
               volume={volume}
               muted={muted}
               touchControls={touchControls}
+              isPhone={isPhone}
               qualityPreset={qualityPreset}
               resolvedQualityTier={resolvedQualityTier}
               savedGame={savedGame}
@@ -883,6 +907,7 @@ export default function App() {
                 hud={hud}
                 muted={muted}
                 touchControls={touchControls}
+                isPhone={isPhone}
                 onToggleTouchControls={handleToggleTouchControls}
                 onToggleMute={handleToggleMute}
                 onRespawn={handleRespawn}
@@ -926,6 +951,7 @@ export default function App() {
               {hud.phoneOpen && !hud.wasted && !hud.introActive && !hud.missionCutsceneActive && (
                 <PhoneOverlay
                   hud={hud}
+                  isPhone={isPhone}
                   photos={photos}
                   videos={videos}
                   posts={posts}

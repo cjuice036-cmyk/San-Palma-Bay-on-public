@@ -187,14 +187,16 @@ export type WeaponId =
   | 'pistol'
   | 'smg'
   | 'shotgun'
-  | 'rifle';
+  | 'rifle'
+  | 'minigun';
 
 export type WeaponCategory =
   | 'melee'
   | 'handgun'
   | 'smg'
   | 'shotgun'
-  | 'rifle';
+  | 'rifle'
+  | 'heavy';
 
 export interface WeaponHudSlot {
   id: WeaponId;
@@ -415,6 +417,7 @@ export interface SanPalmaSaveData {
   industrialTourCompleted: boolean;
   corruptionCompleted?: boolean;
   corruptionWorseCompleted?: boolean;
+  fullCorruptCompleted?: boolean;
   kirsMet?: boolean;
   kirsScooterMissionCompleted?: boolean;
 }
