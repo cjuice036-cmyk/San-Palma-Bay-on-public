@@ -1,20 +1,26 @@
 import {
   ArrowDownToLine,
+  Check,
   ChevronDown,
   ChevronUp,
   Cloud,
   CloudFog,
   CloudLightning,
   CloudRain,
+  Copy,
   Eye,
   Focus,
   Gamepad2,
+  LogOut,
+  MessageSquare,
   Moon,
   RotateCcw,
+  Send,
   SkipForward,
   Smartphone,
   Star,
   Sun,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -76,6 +82,8 @@ interface GameHUDProps {
   onBuyLemonade: () => void;
   onHospitalHeal: () => void;
   onUseElevator: () => void;
+  onSendMultiplayerChat: (text: string) => void;
+  onLeaveMultiplayer: () => void;
 }
 
 const LOCOMOTION_LABELS: Record<LocomotionState, string> = {
@@ -147,8 +155,29 @@ export function GameHUD({
   onBuyLemonade,
   onHospitalHeal,
   onUseElevator,
+  onSendMultiplayerChat,
+  onLeaveMultiplayer,
 }: GameHUDProps) {
   const [controlsOpen, setControlsOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatDraft, setChatDraft] = useState('');
+  const [copiedRoomCode, setCopiedRoomCode] = useState(false);
+
+  const handleCopyServerCode = () => {
+    if (!hud.multiplayerServerCode) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(hud.multiplayerServerCode).catch(() => {});
+    }
+    setCopiedRoomCode(true);
+    window.setTimeout(() => setCopiedRoomCode(false), 1500);
+  };
+
+  const handleSubmitChat = () => {
+    const trimmed = chatDraft.trim();
+    if (!trimmed) return;
+    onSendMultiplayerChat(trimmed);
+    setChatDraft('');
+  };
   const activeWeapon =
     hud.weapons.find((w) => w.id === hud.equippedWeapon) ?? hud.weapons[0];
   const isFirearm = Boolean(activeWeapon && !activeWeapon.infiniteAmmo);
@@ -544,6 +573,128 @@ export function GameHUD({
               </button>
             </div>
           </div>
+
+          {/* Multiplayer Room Status Bar + Collapsible Chat */}
+          {hud.multiplayerActive && (
+            <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+              <div
+                className={`flex flex-wrap items-center border border-cyan-400/35 shadow-lg ${
+                  isPhone ? 'gap-1.5 rounded-lg px-2 py-1 text-[9.5px]' : 'gap-2 rounded-xl px-3 py-1.5 text-xs'
+                }`}
+                style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    hud.multiplayerConnected ? 'bg-emerald-400' : 'bg-rose-400 animate-pulse'
+                  }`}
+                />
+                <span className="font-mono font-bold tracking-wider text-cyan-300">
+                  {hud.multiplayerServerCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyServerCode}
+                  title="Copy Server Code"
+                  className="flex items-center gap-1 rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-white/15"
+                >
+                  {copiedRoomCode ? (
+                    <Check className="h-3 w-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  {!isPhone && <span>{copiedRoomCode ? 'Copied' : 'Code'}</span>}
+                </button>
+                <span className="flex items-center gap-1 font-semibold text-slate-200 tabular-nums">
+                  <Users className="h-3 w-3 text-cyan-300" />
+                  <span>{hud.multiplayerOnlineCount}</span>
+                </span>
+                {!isPhone && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                      hud.multiplayerLastAutosaveAt
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    {hud.multiplayerLastAutosaveAt ? 'Server Autosaved' : 'Save at $2,000+'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setChatOpen((prev) => !prev)}
+                  className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                    chatOpen
+                      ? 'border-cyan-400 bg-cyan-500/25 text-cyan-100'
+                      : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/15'
+                  }`}
+                >
+                  <MessageSquare className="h-3 w-3" />
+                  <span>Chat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onLeaveMultiplayer}
+                  title="Leave Multiplayer Server"
+                  className="flex items-center gap-1 rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                >
+                  <LogOut className="h-3 w-3" />
+                  {!isPhone && <span>Leave</span>}
+                </button>
+              </div>
+
+              {chatOpen && (
+                <div
+                  className={`flex flex-col border border-cyan-400/30 shadow-2xl ${
+                    isPhone ? 'w-56 rounded-lg p-2' : 'w-72 rounded-xl p-2.5'
+                  }`}
+                  style={{ backgroundColor: 'rgba(9, 13, 22, 0.92)' }}
+                >
+                  <div className="max-h-32 overflow-y-auto flex flex-col gap-1 pr-1">
+                    {hud.multiplayerChat.map((m) => (
+                      <div key={m.id} className="text-[11px] leading-snug">
+                        <span
+                          className={`font-bold ${
+                            m.isSystem ? 'text-cyan-300' : 'text-amber-300'
+                          }`}
+                        >
+                          {m.senderName}:
+                        </span>{' '}
+                        <span className={m.isSystem ? 'text-slate-300' : 'text-white'}>
+                          {m.text}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={160}
+                      value={chatDraft}
+                      onChange={(e) => setChatDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') {
+                          handleSubmitChat();
+                        } else if (e.key === 'Escape') {
+                          setChatOpen(false);
+                        }
+                      }}
+                      placeholder="Message room..."
+                      className="min-w-0 flex-1 rounded border border-white/15 bg-slate-950/90 px-2 py-1 text-xs text-white outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSubmitChat}
+                      aria-label="Send message"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-cyan-400 text-slate-950 hover:bg-cyan-300"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Active Mission Objective Banner */}
           {hud.missionObjective && !hud.wasted && (
@@ -1052,6 +1203,31 @@ export function GameHUD({
                 className="mx-auto h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent"
                 style={{ borderTopColor: 'rgba(9, 13, 22, 0.92)' }}
               />
+            </div>
+          );
+        })}
+
+      {/* 3D-Projected Remote Multiplayer Nametags */}
+      {hud.multiplayerActive &&
+        !hud.wasted &&
+        hud.remotePlayerTags.map((tag) => {
+          if (!tag.visible) return null;
+          return (
+            <div
+              key={tag.id}
+              className="pointer-events-none fixed z-10 -translate-x-1/2 -translate-y-full"
+              style={{
+                left: `${tag.screenX}%`,
+                top: `${tag.screenY}%`,
+              }}
+            >
+              <div
+                className="flex items-center gap-1 rounded-md border border-cyan-400/60 px-2 py-0.5 text-[10px] font-bold text-cyan-100 shadow-lg whitespace-nowrap"
+                style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span>{tag.name}</span>
+              </div>
             </div>
           );
         })}

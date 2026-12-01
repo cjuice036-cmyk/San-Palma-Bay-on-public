@@ -9,6 +9,7 @@ import {
   SanPalmaEngine,
   SAVE_STORAGE_KEY,
 } from './game/engine';
+import { checkMultiplayerOnline } from './game/multiplayerClient';
 import type { RadioStationId } from './game/radio';
 import {
   CameraFilter,
@@ -115,6 +116,14 @@ const INITIAL_HUD: HudSnapshot = {
   kirsMissionStatus: 'available',
   kirsLemonadesSold: 0,
   canInteractKirsMission: false,
+  multiplayerActive: false,
+  multiplayerServerCode: null,
+  multiplayerServerName: null,
+  multiplayerOnlineCount: 0,
+  multiplayerConnected: false,
+  multiplayerLastAutosaveAt: null,
+  remotePlayerTags: [],
+  multiplayerChat: [],
 };
 
 const INITIAL_SOCIAL_POSTS: SocialPost[] = [
@@ -338,18 +347,44 @@ export default function App() {
   );
   const [savedGame, setSavedGame] = useState<SanPalmaSaveData | null>(readSavedGame);
   const pendingLoadSaveRef = useRef<SanPalmaSaveData | null>(null);
+  const pendingMultiplayerRef = useRef<{
+    serverCode: string;
+    serverName: string;
+    playerName: string;
+  } | null>(null);
   const initialVolumeRef = useRef(volume);
   const initialQualityRef = useRef(qualityPreset);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [muted, setMuted] = useState(false);
   const [touchControls, setTouchControls] = useState<boolean>(detectTouchMode);
   const [isPhone, setIsPhone] = useState<boolean>(detectPhoneViewport);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+  );
   const [webglError, setWebglError] = useState<string | null>(null);
   const [photos, setPhotos] = useState<CapturedPhoto[]>([]);
   const [videos, setVideos] = useState<CapturedVideo[]>([]);
   const [posts, setPosts] = useState<SocialPost[]>(INITIAL_SOCIAL_POSTS);
   const seenRobberyIdsRef = useRef<Set<string>>(new Set());
   const videoUrlsRef = useRef<string[]>([]);
+
+  const refreshOnlineStatus = useCallback(() => {
+    void checkMultiplayerOnline().then((ok) => {
+      setIsOnline(ok);
+    });
+  }, []);
+
+  useEffect(() => {
+    refreshOnlineStatus();
+    const handleOnline = () => refreshOnlineStatus();
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [refreshOnlineStatus]);
 
   useEffect(() => {
     const updatePhoneState = () => {
@@ -377,6 +412,8 @@ export default function App() {
             speechBubbles: [...snapshot.speechBubbles],
             weapons: [...snapshot.weapons],
             characters: [...snapshot.characters],
+            remotePlayerTags: [...snapshot.remotePlayerTags],
+            multiplayerChat: [...snapshot.multiplayerChat],
           });
         },
         {
@@ -809,6 +846,7 @@ export default function App() {
     engineRef.current?.audio.unlock();
     engineRef.current?.audio.startLoadingMusic();
     pendingLoadSaveRef.current = null;
+    pendingMultiplayerRef.current = null;
     setScreen('loading');
   }, []);
 
@@ -818,14 +856,30 @@ export default function App() {
     engineRef.current?.audio.unlock();
     engineRef.current?.audio.startLoadingMusic();
     pendingLoadSaveRef.current = latest;
+    pendingMultiplayerRef.current = null;
     setScreen('loading');
   }, []);
 
+  const handleStartMultiplayer = useCallback(
+    (cfg: { serverCode: string; serverName: string; playerName: string }) => {
+      engineRef.current?.audio.unlock();
+      engineRef.current?.audio.startLoadingMusic();
+      pendingLoadSaveRef.current = null;
+      pendingMultiplayerRef.current = cfg;
+      setScreen('loading');
+    },
+    [],
+  );
+
   const handleLoadingComplete = useCallback(() => {
     engineRef.current?.audio.stopLoadingMusic(900);
+    const pendingMp = pendingMultiplayerRef.current;
     const pendingSave = pendingLoadSaveRef.current;
+    pendingMultiplayerRef.current = null;
     pendingLoadSaveRef.current = null;
-    if (pendingSave) {
+    if (pendingMp) {
+      engineRef.current?.beginMultiplayer(pendingMp);
+    } else if (pendingSave) {
       engineRef.current?.beginFromSavedGame(pendingSave);
     } else {
       engineRef.current?.beginFromMenu();
@@ -859,6 +913,17 @@ export default function App() {
     engineRef.current?.useNearestElevator();
   }, []);
 
+  const handleSendMultiplayerChat = useCallback((text: string) => {
+    engineRef.current?.sendMultiplayerChat(text);
+  }, []);
+
+  const handleLeaveMultiplayer = useCallback(() => {
+    engineRef.current?.leaveMultiplayerToMenu();
+    setSavedGame(readSavedGame());
+    refreshOnlineStatus();
+    setScreen('menu');
+  }, [refreshOnlineStatus]);
+
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-slate-950 touch-none">
       {/* Dedicated isolated WebGL canvas container */}
@@ -884,11 +949,14 @@ export default function App() {
               muted={muted}
               touchControls={touchControls}
               isPhone={isPhone}
+              isOnline={isOnline}
               qualityPreset={qualityPreset}
               resolvedQualityTier={resolvedQualityTier}
               savedGame={savedGame}
               onPlay={handlePlayFromMenu}
               onLoadSave={handleLoadSavedGame}
+              onStartMultiplayer={handleStartMultiplayer}
+              onRefreshOnline={refreshOnlineStatus}
               onChangeVolume={handleChangeVolume}
               onToggleMute={handleToggleMute}
               onTestVolume={handleTestVolume}
@@ -946,6 +1014,8 @@ export default function App() {
                 onBuyLemonade={handleBuyLemonade}
                 onHospitalHeal={handleHospitalHeal}
                 onUseElevator={handleUseElevator}
+                onSendMultiplayerChat={handleSendMultiplayerChat}
+                onLeaveMultiplayer={handleLeaveMultiplayer}
               />
 
               {hud.phoneOpen && !hud.wasted && !hud.introActive && !hud.missionCutsceneActive && (

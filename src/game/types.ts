@@ -113,6 +113,7 @@ export interface MinimapBlip {
     | 'crew'
     | 'safehouse'
     | 'mission'
+    | 'side_mission'
     | 'check'
     | 'enemy'
     | 'lemonade'
@@ -388,6 +389,78 @@ export interface HudSnapshot {
   deathCutsceneActive: boolean;
   deathCutsceneStageLabel: string | null;
   inHelicopterGunner: boolean;
+  multiplayerActive: boolean;
+  multiplayerServerCode: string | null;
+  multiplayerServerName: string | null;
+  multiplayerOnlineCount: number;
+  multiplayerConnected: boolean;
+  multiplayerLastAutosaveAt: string | null;
+  remotePlayerTags: RemotePlayerTag[];
+  multiplayerChat: MultiplayerChatMessage[];
+}
+
+export interface MultiplayerServerInfo {
+  code: string;
+  name: string;
+  hostName: string;
+  onlineCount: number;
+  savedPlayersCount: number;
+  createdAt: string;
+}
+
+export interface MultiplayerChatMessage {
+  id: string;
+  senderName: string;
+  text: string;
+  time: string;
+  isSystem?: boolean;
+}
+
+export interface RemotePlayerTag {
+  id: string;
+  name: string;
+  character: CharacterId;
+  screenX: number;
+  screenY: number;
+  visible: boolean;
+  inVehicle: boolean;
+}
+
+export interface MultiplayerServerSave {
+  clientId: string;
+  playerName: string;
+  cash: number;
+  respect: number;
+  equippedWeapon: WeaponId;
+  weaponAmmo: Record<WeaponId, { clip: number; reserve: number }>;
+  character: CharacterId;
+  fitness: Record<CharacterId, number>;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  updatedAt: string;
+}
+
+export interface RemotePlayerSnapshot {
+  id: string;
+  clientId: string;
+  name: string;
+  character: CharacterId;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  locomotion: string;
+  speed: number;
+  weapon: WeaponId;
+  crouched: boolean;
+  inVehicle: boolean;
+  vehicleType: VehicleType;
+  vehicleColor: number;
+  vehicleYaw: number;
+  health: number;
+  talking: boolean;
 }
 
 export interface SanPalmaSaveData {

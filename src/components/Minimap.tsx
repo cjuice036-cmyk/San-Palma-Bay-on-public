@@ -132,6 +132,7 @@ export function Minimap({
       if (
         b.kind === 'crew' ||
         b.kind === 'mission' ||
+        b.kind === 'side_mission' ||
         b.kind === 'check' ||
         b.kind === 'safehouse' ||
         b.kind === 'enemy' ||
@@ -159,6 +160,19 @@ export function Minimap({
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText('M', bx, by + 0.5);
+        } else if (b.kind === 'side_mission') {
+          ctx.fillStyle = '#10b981';
+          ctx.strokeStyle = '#090d16';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(bx, by, 6.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#090d16';
+          ctx.font = 'bold 8.5px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('S', bx, by + 0.5);
         } else if (b.kind === 'check') {
           ctx.fillStyle = '#22d3ee';
           ctx.strokeStyle = '#090d16';

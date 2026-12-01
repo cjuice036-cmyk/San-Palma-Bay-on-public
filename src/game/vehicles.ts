@@ -370,6 +370,7 @@ function getSharedDashMat(type: VehicleType): THREE.MeshStandardMaterial {
 export class Vehicle {
   public readonly id: number;
   public readonly spec: VehicleSpec;
+  public readonly paintColor: number;
   public readonly isMotorcycle: boolean;
   public readonly root = new THREE.Group();
   public readonly bodyPivot = new THREE.Group();
@@ -448,6 +449,7 @@ export class Vehicle {
   ) {
     this.id = id;
     this.spec = VEHICLE_SPECS[type];
+    this.paintColor = paintColor;
     this.isMotorcycle = type === 'sportbike' || type === 'chopper' || type === 'scooter';
     this.radioStation = getDefaultStationForVehicle(type, id);
     const s = this.spec;

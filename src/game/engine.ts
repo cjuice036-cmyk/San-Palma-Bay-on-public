@@ -41,7 +41,11 @@ import {
   HudSnapshot,
   LocomotionState,
   MinimapBlip,
+  MultiplayerChatMessage,
+  MultiplayerServerSave,
   QualityPreset,
+  RemotePlayerSnapshot,
+  RemotePlayerTag,
   ResolvedQualityTier,
   RobberyEventFeedItem,
   SanPalmaSaveData,
@@ -49,6 +53,7 @@ import {
   WeaponHudSlot,
   WeaponId,
 } from './types';
+import { MultiplayerSocketClient } from './multiplayerClient';
 import { Vehicle, VehicleControlInput } from './vehicles';
 import {
   TracerPool,
@@ -119,7 +124,8 @@ interface Pedestrian {
     | 'air_worse'
     | 'fc_ground'
     | 'fc_air'
-    | 'fc_helipad';
+    | 'fc_helipad'
+    | 'mp_bounty';
   enemyKind?: 'corrupted' | 'dealer';
   cwCountedDead?: boolean;
   corpseDisposeTimer?: number;
@@ -560,6 +566,51 @@ export class SanPalmaEngine {
   private fcTaxiStep = 0;
   private fcTaxiWayIdx = 0;
   private fcCameraShake = 0;
+
+  // Multiplayer Mode, Remote Players, Server-Scoped Autosave & Side Missions
+  private multiplayerMode = false;
+  private mpClient: MultiplayerSocketClient | null = null;
+  private mpPlayerId: string | null = null;
+  private mpServerCode: string | null = null;
+  private mpServerName: string | null = null;
+  private mpPlayerName = 'Player';
+  private mpConnected = false;
+  private mpLastAutosaveAt: string | null = null;
+  private mpAutosaveTimer = 0;
+  private mpLastSavedCash = 500;
+  private mpLastSavedRespect = 0;
+  private mpBigMoneyAnnounced = false;
+  private mpChatMessages: MultiplayerChatMessage[] = [];
+  private remotePlayers = new Map<
+    string,
+    {
+      snapshot: RemotePlayerSnapshot;
+      rig: HumanoidRig;
+      weaponRig: WeaponRigAttachment;
+      car: Vehicle | null;
+      smoothPos: THREE.Vector3;
+      smoothYaw: number;
+    }
+  >();
+  private remotePlayerTagsCache: RemotePlayerTag[] = [];
+  private mpSideMissionId: 'vip_taxi' | 'harbor_bounty' | 'stash_run' | null = null;
+  private mpSideMissionStep = 0;
+  private mpSideBountyKills = 0;
+  private mpSideMarkers: {
+    id: 'vip_taxi' | 'harbor_bounty' | 'stash_run';
+    title: string;
+    x: number;
+    z: number;
+    reward: number;
+    group: THREE.Group;
+    ring: THREE.Mesh;
+  }[] = [];
+  private mpSideObjectiveGroup: THREE.Group | null = null;
+  private mpSideObjectiveRing: THREE.Mesh | null = null;
+  private mpSideVipRig: HumanoidRig | null = null;
+  private mpSideVipPos = new THREE.Vector3();
+  private mpSideVipInCar = false;
+  private mpSideDisposables: { dispose: () => void }[] = [];
 
   // World entities
   private vehicles: Vehicle[] = [];
@@ -3333,6 +3384,8 @@ export class SanPalmaEngine {
 
   public beginFromMenu(): void {
     if (!this.menuHolding || this.disposed) return;
+    this.cleanupMultiplayer();
+    this.multiplayerMode = false;
     this.menuHolding = false;
     this.audio.unlock();
     this.timer.update();
@@ -3343,6 +3396,8 @@ export class SanPalmaEngine {
 
   public beginFromSavedGame(save: SanPalmaSaveData): void {
     if (!this.menuHolding || this.disposed) return;
+    this.cleanupMultiplayer();
+    this.multiplayerMode = false;
     this.menuHolding = false;
     this.audio.unlock();
     this.finishIntroCutscene();
@@ -3452,6 +3507,10 @@ export class SanPalmaEngine {
   }
 
   public saveGameAtSafehouse(): boolean {
+    if (this.multiplayerMode) {
+      this.showToast('Multiplayer autosaves automatically to this server only!');
+      return false;
+    }
     if (
       this.introActive ||
       this.industrialTourPhase === 'cutscene' ||
@@ -4822,6 +4881,14 @@ export class SanPalmaEngine {
 
     if (anyHit) {
       this.hitMarkerTimer = 0.14;
+    }
+
+    if (this.multiplayerMode && this.mpClient) {
+      this.mpClient.sendShoot(
+        [this._muzzlePos.x, this._muzzlePos.y, this._muzzlePos.z],
+        [this._rayDir.x, this._rayDir.y, this._rayDir.z],
+        this.equippedWeapon,
+      );
     }
 
     this.alertNearbyPedestriansOnGunfire(26);
@@ -6542,11 +6609,15 @@ export class SanPalmaEngine {
     this.updatePedestrians(dt);
     this.updateNpcSpeech(dt);
 
-    // 4b. Missions ("Reunion at Industrial", "corruption starts...", "corruption becomes worse", "full of corrupt") + Safehouse / Portals
+    // 4b. Missions (disabled in Multiplayer; Multiplayer runs Side Missions + live sync) + Safehouse / Portals
     this.updateIndustrialTourMission(dt);
     this.updateCorruptionMission(dt);
     this.updateCorruptionWorseMission(dt);
     this.updateFullCorruptMission(dt);
+    if (this.multiplayerMode) {
+      this.updateMultiplayer(dt);
+      this.updateMultiplayerSideMissions(dt);
+    }
     this.corruptionMarcWeapon?.update(dt);
     this.corruptionZachWeapon?.update(dt);
     this.corruptionMiggyWeapon?.update(dt);
@@ -6566,7 +6637,8 @@ export class SanPalmaEngine {
     }
     const sp = this.world.query.savePoint;
     this.nearSavePoint = Boolean(
-      sp &&
+      !this.multiplayerMode &&
+        sp &&
         !this.playerVehicle &&
         !this.playerAircraft &&
         !this.vehicleTransition &&
@@ -11657,13 +11729,13 @@ export class SanPalmaEngine {
         });
       }
     }
-    if (this.industrialTourPhase === 'available') {
+    if (!this.multiplayerMode && this.industrialTourPhase === 'available') {
       this.blipsCache.push({
         x: INDUSTRIAL_MISSION_POS.x,
         z: INDUSTRIAL_MISSION_POS.z,
         kind: 'mission',
       });
-    } else if (this.industrialTourPhase === 'tour') {
+    } else if (!this.multiplayerMode && this.industrialTourPhase === 'tour') {
       const cp = TOUR_CHECKPOINTS[this.tourCheckpointIdx];
       if (cp) {
         this.blipsCache.push({
@@ -11672,7 +11744,7 @@ export class SanPalmaEngine {
           kind: 'check',
         });
       }
-    } else if (this.industrialTourPhase === 'finish') {
+    } else if (!this.multiplayerMode && this.industrialTourPhase === 'finish') {
       this.blipsCache.push({
         x: INDUSTRIAL_MISSION_POS.x,
         z: INDUSTRIAL_MISSION_POS.z,
@@ -11680,6 +11752,7 @@ export class SanPalmaEngine {
       });
     }
     if (
+      !this.multiplayerMode &&
       this.corruptionPhase === 'available' &&
       this.industrialTourPhase !== 'cutscene' &&
       this.industrialTourPhase !== 'tour' &&
@@ -11691,8 +11764,8 @@ export class SanPalmaEngine {
         kind: 'mission',
       });
     } else if (
-      this.corruptionPhase === 'ambush_fight' ||
-      this.corruptionPhase === 'driveby_hunt'
+      !this.multiplayerMode &&
+      (this.corruptionPhase === 'ambush_fight' || this.corruptionPhase === 'driveby_hunt')
     ) {
       for (let i = 0; i < this.pedestrians.length; i++) {
         const p = this.pedestrians[i];
@@ -11704,7 +11777,7 @@ export class SanPalmaEngine {
           });
         }
       }
-    } else if (this.corruptionPhase === 'done_marker') {
+    } else if (!this.multiplayerMode && this.corruptionPhase === 'done_marker') {
       this.blipsCache.push({
         x: SKYLINE_MISSION_POS.x,
         z: SKYLINE_MISSION_POS.z,
@@ -11712,6 +11785,7 @@ export class SanPalmaEngine {
       });
     }
     if (
+      !this.multiplayerMode &&
       this.corruptionWorsePhase === 'available' &&
       this.industrialTourPhase !== 'cutscene' &&
       this.industrialTourPhase !== 'tour' &&
@@ -11727,8 +11801,9 @@ export class SanPalmaEngine {
         kind: 'mission',
       });
     } else if (
-      this.corruptionWorsePhase === 'building_fight' ||
-      this.corruptionWorsePhase === 'heli_fight'
+      !this.multiplayerMode &&
+      (this.corruptionWorsePhase === 'building_fight' ||
+        this.corruptionWorsePhase === 'heli_fight')
     ) {
       for (let i = 0; i < this.pedestrians.length; i++) {
         const p = this.pedestrians[i];
@@ -11744,7 +11819,7 @@ export class SanPalmaEngine {
           });
         }
       }
-    } else if (this.corruptionWorsePhase === 'go_to_roof') {
+    } else if (!this.multiplayerMode && this.corruptionWorsePhase === 'go_to_roof') {
       if (this.playerPos.y < 15) {
         this.blipsCache.push({ x: 92.7, z: 30.0, kind: 'check' });
       } else {
@@ -11760,16 +11835,17 @@ export class SanPalmaEngine {
       this.corruptionPhase === 'driveby_hunt' ||
       this.corruptionPhase === 'done_marker' ||
       this.isCorruptionWorseActive();
-    if (this.fullCorruptPhase === 'available' && !otherMissionBusy) {
+    if (!this.multiplayerMode && this.fullCorruptPhase === 'available' && !otherMissionBusy) {
       this.blipsCache.push({
         x: FULL_CORRUPT_MISSION_POS.x,
         z: FULL_CORRUPT_MISSION_POS.z,
         kind: 'mission',
       });
     } else if (
-      this.fullCorruptPhase === 'building_fight' ||
-      this.fullCorruptPhase === 'heli_fight' ||
-      this.fullCorruptPhase === 'helipad_clear'
+      !this.multiplayerMode &&
+      (this.fullCorruptPhase === 'building_fight' ||
+        this.fullCorruptPhase === 'heli_fight' ||
+        this.fullCorruptPhase === 'helipad_clear')
     ) {
       for (let i = 0; i < this.pedestrians.length; i++) {
         const p = this.pedestrians[i];
@@ -11787,20 +11863,50 @@ export class SanPalmaEngine {
           });
         }
       }
-    } else if (this.fullCorruptPhase === 'heli_boss' && this.fcEnemyHeli) {
+    } else if (!this.multiplayerMode && this.fullCorruptPhase === 'heli_boss' && this.fcEnemyHeli) {
       this.blipsCache.push({
         x: this.fcEnemyHeli.pos.x,
         z: this.fcEnemyHeli.pos.z,
         kind: 'enemy',
       });
-    } else if (this.fullCorruptPhase === 'go_to_roof') {
+    } else if (!this.multiplayerMode && this.fullCorruptPhase === 'go_to_roof') {
       if (this.playerPos.y < 15) {
         this.blipsCache.push({ x: 92.7, z: 30.0, kind: 'check' });
       } else {
         this.blipsCache.push({ x: 87.2, z: 30.0, kind: 'check' });
       }
-    } else if (this.fullCorruptPhase === 'elevator_prompt') {
+    } else if (!this.multiplayerMode && this.fullCorruptPhase === 'elevator_prompt') {
       this.blipsCache.push({ x: 84.3, z: -20.5, kind: 'check' });
+    }
+    if (this.multiplayerMode) {
+      if (!this.mpSideMissionId) {
+        for (const m of this.mpSideMarkers) {
+          this.blipsCache.push({ x: m.x, z: m.z, kind: 'side_mission' });
+        }
+      } else if (this.mpSideMissionId === 'vip_taxi') {
+        if (this.mpSideMissionStep === 0) {
+          this.blipsCache.push({ x: this.mpSideVipPos.x, z: this.mpSideVipPos.z, kind: 'check' });
+        } else {
+          this.blipsCache.push({ x: 235, z: 92, kind: 'check' });
+        }
+      } else if (this.mpSideMissionId === 'harbor_bounty') {
+        for (let i = 0; i < this.pedestrians.length; i++) {
+          const p = this.pedestrians[i];
+          if (p.isCorruptedAttacker && p.alive && p.corruptionStage === 'mp_bounty') {
+            this.blipsCache.push({ x: p.pos.x, z: p.pos.z, kind: 'enemy' });
+          }
+        }
+      } else if (this.mpSideMissionId === 'stash_run') {
+        this.blipsCache.push({ x: 86, z: -182, kind: 'check' });
+      }
+      for (const rp of this.remotePlayers.values()) {
+        this.blipsCache.push({
+          x: rp.smoothPos.x,
+          z: rp.smoothPos.z,
+          kind: 'crew',
+          color: '#22d3ee',
+        });
+      }
     }
     if (!this.introActive) {
       for (const id of CHARACTER_ORDER) {
@@ -12048,6 +12154,58 @@ export class SanPalmaEngine {
       missionObjective = 'Go to the M marker in Eastside Industrial';
     }
 
+    if (this.multiplayerMode) {
+      missionTitle = null;
+      missionObjective = null;
+      if (this.mpSideMissionId === 'vip_taxi') {
+        missionTitle = 'Side Mission · VIP Taxi Run';
+        missionObjective =
+          this.mpSideMissionStep === 0
+            ? 'Pick up the VIP at Ocean Avenue (-18, 22) in a vehicle (+$2,500)'
+            : 'Drive the VIP safely to San Palma Airport drop-off (+$2,500)';
+      } else if (this.mpSideMissionId === 'harbor_bounty') {
+        missionTitle = 'Side Mission · Harbor Gang Bounty';
+        missionObjective = `Eliminate the Harbor gang targets (${this.mpSideBountyKills}/10) · +$4,500`;
+      } else if (this.mpSideMissionId === 'stash_run') {
+        missionTitle = 'Side Mission · Armored Stash Run';
+        missionObjective = 'Deliver the armored stash to Uptown Skyline drop-off (+$6,500)';
+      } else if (this.kirsScooterMissionPhase === 'active') {
+        missionTitle = "Side Mission · Kirsney's Lemonade";
+        missionObjective =
+          this.kirsLemonadesSold > 0
+            ? `Sold ${this.kirsLemonadesSold} lemonade(s) · Return to Kirsney for $100`
+            : 'Ride Kirsney\'s yellow scooter to sell lemonades';
+      } else {
+        missionTitle = 'Multiplayer · Free Roam & Side Missions';
+        missionObjective = 'Visit any S Side Mission marker or L Lemonade Stand to earn big money';
+      }
+    }
+
+    // Project remote player floating nametags
+    this.remotePlayerTagsCache.length = 0;
+    if (this.multiplayerMode) {
+      for (const [id, rp] of this.remotePlayers.entries()) {
+        const dist = rp.smoothPos.distanceTo(this.playerPos);
+        if (dist > 75) continue;
+        this._projVec.set(rp.smoothPos.x, rp.smoothPos.y + 2.15, rp.smoothPos.z).project(this.camera);
+        if (this._projVec.z > -1 && this._projVec.z < 1) {
+          const sx = (this._projVec.x * 0.5 + 0.5) * 100;
+          const sy = (-this._projVec.y * 0.5 + 0.5) * 100;
+          if (sx >= 2 && sx <= 98 && sy >= 4 && sy <= 90) {
+            this.remotePlayerTagsCache.push({
+              id,
+              name: rp.snapshot.name,
+              character: rp.snapshot.character,
+              screenX: sx,
+              screenY: sy,
+              visible: true,
+              inVehicle: rp.snapshot.inVehicle,
+            });
+          }
+        }
+      }
+    }
+
     const activeCraft = car ?? plane;
     this.onHudUpdate({
       health: Math.round(this.health),
@@ -12134,6 +12292,14 @@ export class SanPalmaEngine {
       kirsMissionStatus: this.kirsScooterMissionPhase,
       kirsLemonadesSold: this.kirsLemonadesSold,
       canInteractKirsMission: this.canInteractKirsMission,
+      multiplayerActive: this.multiplayerMode,
+      multiplayerServerCode: this.mpServerCode,
+      multiplayerServerName: this.mpServerName,
+      multiplayerOnlineCount: this.multiplayerMode ? 1 + this.remotePlayers.size : 0,
+      multiplayerConnected: this.mpConnected,
+      multiplayerLastAutosaveAt: this.mpLastAutosaveAt,
+      remotePlayerTags: this.remotePlayerTagsCache,
+      multiplayerChat: this.mpChatMessages,
     });
   }
 
@@ -12287,6 +12453,74 @@ export class SanPalmaEngine {
     this.rooftopBeaconRing.position.y = 0.08;
     this.rooftopBeaconGroup.add(rbColMesh, this.rooftopBeaconRing);
     this.scene.add(this.rooftopBeaconGroup);
+
+    // 7. Multiplayer Repeatable Side Mission Markers (Cyan/Emerald 'S' Beacons)
+    const sideSpecs: {
+      id: 'vip_taxi' | 'harbor_bounty' | 'stash_run';
+      title: string;
+      x: number;
+      z: number;
+      reward: number;
+    }[] = [
+      { id: 'vip_taxi', title: 'VIP Taxi Run', x: -18, z: 22, reward: 2500 },
+      { id: 'harbor_bounty', title: 'Harbor Gang Bounty', x: 152, z: 95, reward: 4500 },
+      { id: 'stash_run', title: 'Armored Stash Run', x: 64, z: -14, reward: 6500 },
+    ];
+    const sideColGeo = new THREE.CylinderGeometry(1.15, 1.35, 6.8, 20, 1, true);
+    const sideColMat = new THREE.MeshBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const sideRingGeo = new THREE.RingGeometry(1.5, 2.05, 28);
+    sideRingGeo.rotateX(-Math.PI / 2);
+    const sideRingMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    });
+    this.mpSideDisposables.push(sideColGeo, sideColMat, sideRingGeo, sideRingMat);
+    for (const s of sideSpecs) {
+      const g = new THREE.Group();
+      g.visible = false;
+      g.position.set(s.x, this.world.query.getGroundHeight(s.x, s.z), s.z);
+      const cm = new THREE.Mesh(sideColGeo, sideColMat);
+      cm.position.y = 3.4;
+      const rm = new THREE.Mesh(sideRingGeo, sideRingMat);
+      rm.position.y = 0.08;
+      g.add(cm, rm);
+      this.scene.add(g);
+      this.mpSideMarkers.push({ ...s, group: g, ring: rm });
+    }
+
+    this.mpSideObjectiveGroup = new THREE.Group();
+    this.mpSideObjectiveGroup.visible = false;
+    const objColGeo = new THREE.CylinderGeometry(2.2, 2.5, 9.0, 20, 1, true);
+    const objColMat = new THREE.MeshBasicMaterial({
+      color: 0x06b6d4,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const objRingGeo = new THREE.RingGeometry(2.7, 3.4, 28);
+    objRingGeo.rotateX(-Math.PI / 2);
+    const objRingMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+    });
+    this.mpSideDisposables.push(objColGeo, objColMat, objRingGeo, objRingMat);
+    const ocm = new THREE.Mesh(objColGeo, objColMat);
+    ocm.position.y = 4.5;
+    this.mpSideObjectiveRing = new THREE.Mesh(objRingGeo, objRingMat);
+    this.mpSideObjectiveRing.position.y = 0.09;
+    this.mpSideObjectiveGroup.add(ocm, this.mpSideObjectiveRing);
+    this.scene.add(this.mpSideObjectiveGroup);
 
     this.missionMarkerDisposables.push(
       missionColGeo,
@@ -12912,6 +13146,10 @@ export class SanPalmaEngine {
   }
 
   private updateIndustrialTourMission(dt: number): void {
+    if (this.multiplayerMode) {
+      this.missionMarkerGroup.visible = false;
+      return;
+    }
     // Animate golden mission marker when available
     this.missionMarkerGroup.visible = this.industrialTourPhase === 'available';
     if (this.missionMarkerGroup.visible) {
@@ -13948,6 +14186,10 @@ export class SanPalmaEngine {
   }
 
   private updateCorruptionMission(dt: number): void {
+    if (this.multiplayerMode) {
+      this.skylineMarkerGroup.visible = false;
+      return;
+    }
     const reunionBlocking =
       this.industrialTourPhase === 'cutscene' ||
       this.industrialTourPhase === 'tour' ||
@@ -15414,6 +15656,10 @@ export class SanPalmaEngine {
   }
 
   private updateCorruptionWorseMission(dt: number): void {
+    if (this.multiplayerMode) {
+      if (this.downtownMarkerGroup) this.downtownMarkerGroup.visible = false;
+      return;
+    }
     const blockingMission =
       this.industrialTourPhase === 'cutscene' ||
       this.industrialTourPhase === 'tour' ||
@@ -17756,6 +18002,10 @@ export class SanPalmaEngine {
   }
 
   private updateFullCorruptMission(dt: number): void {
+    if (this.multiplayerMode) {
+      if (this.fullCorruptMarkerGroup) this.fullCorruptMarkerGroup.visible = false;
+      return;
+    }
     const blockingMission =
       this.industrialTourPhase === 'cutscene' ||
       this.industrialTourPhase === 'tour' ||
@@ -18366,8 +18616,674 @@ export class SanPalmaEngine {
     }
   }
 
+  public beginMultiplayer(config: {
+    serverCode: string;
+    serverName: string;
+    playerName: string;
+  }): void {
+    if (this.disposed) return;
+    this.cleanupMultiplayer();
+    this.menuHolding = false;
+    this.multiplayerMode = true;
+    this.mpServerCode = config.serverCode;
+    this.mpServerName = config.serverName;
+    this.mpPlayerName = config.playerName.trim() || 'Player';
+    this.mpConnected = false;
+    this.mpLastAutosaveAt = null;
+    this.mpAutosaveTimer = 0;
+    this.mpBigMoneyAnnounced = false;
+    this.mpChatMessages = [
+      {
+        id: `sys-${Date.now()}`,
+        senderName: 'Server',
+        text: `Connecting to ${config.serverName} (Code: ${config.serverCode})...`,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        isSystem: true,
+      },
+    ];
+
+    // Multiplayer has no main story missions — only Free Roam & Side Missions
+    this.finishIntroCutscene();
+    this.clearCorruptedAttackers();
+    this.cleanupCorruptionWorseEntities();
+    this.cleanupFullCorruptEntities();
+    this.industrialTourPhase = 'completed';
+    this.corruptionPhase = 'completed';
+    this.corruptionWorsePhase = 'completed';
+    this.fullCorruptPhase = 'completed';
+    this.skylineCrewStaged = false;
+    this.kirsScooterMissionPhase = 'available';
+    this.kirsLemonadesSold = 0;
+
+    // Reset starting wallet for the target server until that server sends any server-scoped autosave
+    this.cash = 500;
+    this.respect = 0;
+    this.mpLastSavedCash = 500;
+    this.mpLastSavedRespect = 0;
+    this.equippedWeapon = 'fists';
+    this.weaponAttachment.setEquipped('fists');
+    this.weaponAttachment.root.visible = false;
+    for (const wId of WEAPON_ORDER) {
+      const s = WEAPON_SPECS[wId];
+      this.weaponAmmo[wId] = { clip: s.clipSize, reserve: s.startReserve };
+    }
+    this.switchActiveCharacterSilent('marc');
+    this.health = this.maxHealth;
+    this.stamina = 100;
+
+    this.mpClient = new MultiplayerSocketClient(
+      config.serverCode,
+      this.mpPlayerName,
+      this.activeCharacter,
+      {
+        onWelcome: ({ playerId, server, restoredSave, players }) => {
+          this.mpPlayerId = playerId;
+          this.mpServerCode = server.code;
+          this.mpServerName = server.name;
+          this.mpConnected = true;
+
+          if (restoredSave) {
+            this.applyMultiplayerServerSave(restoredSave);
+            this.showToast(
+              `Connected to ${server.code} · Restored $${this.cash.toLocaleString()} server autosave`,
+            );
+            this.pushMultiplayerChat({
+              id: `sys-restore-${Date.now()}`,
+              senderName: 'Server',
+              text: `Restored your server autosave ($${this.cash.toLocaleString()}) on ${server.code}.`,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              isSystem: true,
+            });
+          } else {
+            this.showToast(`Joined server ${server.code} · No story missions, play Side Missions!`);
+            this.pushMultiplayerChat({
+              id: `sys-join-${Date.now()}`,
+              senderName: 'Server',
+              text: `Joined ${server.name} (${server.code}). Earn big money in Side Missions to autosave on this server!`,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              isSystem: true,
+            });
+          }
+
+          for (const p of players) {
+            if (p.id !== playerId) {
+              this.upsertRemotePlayer(p);
+            }
+          }
+          this.emitHud();
+        },
+        onPlayerJoin: (player) => {
+          if (player.id === this.mpPlayerId) return;
+          this.upsertRemotePlayer(player);
+          this.pushMultiplayerChat({
+            id: `sys-pjoin-${Date.now()}-${player.id}`,
+            senderName: 'Server',
+            text: `${player.name} joined the server.`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            isSystem: true,
+          });
+          this.emitHud();
+        },
+        onPlayerState: (player) => {
+          if (player.id === this.mpPlayerId) return;
+          this.upsertRemotePlayer(player);
+        },
+        onPlayerLeave: (id) => {
+          const existing = this.remotePlayers.get(id);
+          if (existing) {
+            this.pushMultiplayerChat({
+              id: `sys-pleave-${Date.now()}-${id}`,
+              senderName: 'Server',
+              text: `${existing.snapshot.name} left the server.`,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              isSystem: true,
+            });
+          }
+          this.removeRemotePlayer(id);
+          this.emitHud();
+        },
+        onPlayerShoot: ({ id, origin, dir, weapon }) => {
+          if (id === this.mpPlayerId) return;
+          const rp = this.remotePlayers.get(id);
+          const start = new THREE.Vector3(origin[0], origin[1], origin[2]);
+          const end = start
+            .clone()
+            .add(new THREE.Vector3(dir[0], dir[1], dir[2]).multiplyScalar(42));
+          this.tracers.spawn(start, end, 0x38bdf8);
+          if (rp) {
+            rp.rig.triggerRecoil(0.2);
+            const dist = start.distanceTo(this.playerPos);
+            if (dist < 65 && weapon !== 'fists' && weapon !== 'bat') {
+              const g = weapon === 'minigun' ? 'rifle' : (weapon as 'pistol' | 'smg' | 'shotgun' | 'rifle');
+              this.audio.playGunshot(g, Math.max(0.15, 1 - dist / 65), false);
+            }
+          }
+        },
+        onChat: (msg) => {
+          this.pushMultiplayerChat(msg);
+          this.emitHud();
+        },
+        onAutosaveAck: ({ code, cash, updatedAt }) => {
+          this.mpLastAutosaveAt = updatedAt;
+          if (cash >= 2000 && !this.mpBigMoneyAnnounced) {
+            this.mpBigMoneyAnnounced = true;
+            this.showToast(
+              `Big money ($${cash.toLocaleString()}) autosaved to server ${code} only!`,
+            );
+          }
+          this.emitHud();
+        },
+        onStatusChange: (connected, errorMessage) => {
+          this.mpConnected = connected;
+          if (errorMessage) {
+            this.showToast(errorMessage);
+          }
+          this.emitHud();
+        },
+      },
+    );
+    this.mpClient.connect();
+
+    this.audio.unlock();
+    this.timer.update();
+    this.emitHud();
+    this.startLoop();
+  }
+
+  private applyMultiplayerServerSave(save: MultiplayerServerSave): void {
+    this.cash = typeof save.cash === 'number' ? save.cash : 500;
+    this.respect = typeof save.respect === 'number' ? save.respect : 0;
+    this.mpLastSavedCash = this.cash;
+    this.mpLastSavedRespect = this.respect;
+    this.mpLastAutosaveAt = save.updatedAt;
+    if (this.cash >= 2000) {
+      this.mpBigMoneyAnnounced = true;
+    }
+
+    if (save.fitness) {
+      for (const id of CHARACTER_ORDER) {
+        if (typeof save.fitness[id] === 'number') {
+          this.characterFitness[id] = THREE.MathUtils.clamp(save.fitness[id], 0, 100);
+          this.characterRigs[id].setFitnessLevel(this.characterFitness[id]);
+        }
+      }
+    }
+    if (save.weaponAmmo) {
+      for (const wId of WEAPON_ORDER) {
+        const entry = save.weaponAmmo[wId];
+        if (entry && typeof entry.clip === 'number' && typeof entry.reserve === 'number') {
+          this.weaponAmmo[wId] = { clip: entry.clip, reserve: entry.reserve };
+        }
+      }
+    }
+
+    const targetChar: CharacterId = CHARACTER_ORDER.includes(save.character)
+      ? save.character
+      : 'marc';
+    this.switchActiveCharacterSilent(targetChar);
+    const w = this.world.query;
+    const sx = THREE.MathUtils.clamp(save.x ?? -42, w.worldMinX + 6, w.worldMaxX - 6);
+    const sz = THREE.MathUtils.clamp(save.z ?? 26, w.worldMinZ + 6, w.worldMaxZ - 6);
+    const sy = Math.max(save.y ?? 0, w.getGroundHeight(sx, sz));
+    this.playerPos.set(sx, sy, sz);
+    this.playerYaw = save.yaw ?? Math.PI * 0.5;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+
+    const weaponId = WEAPON_ORDER.includes(save.equippedWeapon) ? save.equippedWeapon : 'fists';
+    this.equippedWeapon = weaponId;
+    this.weaponAttachment.setEquipped(weaponId);
+    this.weaponAttachment.root.visible = weaponId !== 'fists';
+    this.snapCameraToPlayer();
+  }
+
+  public sendMultiplayerChat(text: string): void {
+    if (!this.multiplayerMode || !this.mpClient) return;
+    this.mpClient.sendChat(text);
+  }
+
+  public leaveMultiplayerToMenu(): void {
+    if (this.multiplayerMode) {
+      this.sendMultiplayerAutosave();
+    }
+    this.cleanupMultiplayer();
+    this.multiplayerMode = false;
+    this.menuHolding = true;
+    this.emitHud();
+  }
+
+  private pushMultiplayerChat(msg: MultiplayerChatMessage): void {
+    this.mpChatMessages = [...this.mpChatMessages.slice(-24), msg];
+  }
+
+  private upsertRemotePlayer(snap: RemotePlayerSnapshot): void {
+    let entry = this.remotePlayers.get(snap.id);
+    if (!entry) {
+      const appearance = { ...CHARACTER_SPECS[snap.character].appearance };
+      const rig = new HumanoidRig(appearance, this.textures.contactShadow, this.shouldCastShadows());
+      const weaponRig = new WeaponRigAttachment();
+      rig.weaponMount.add(weaponRig.root);
+      weaponRig.setEquipped(snap.weapon);
+      weaponRig.root.visible = snap.weapon !== 'fists';
+      rig.root.position.set(snap.x, snap.y, snap.z);
+      rig.root.rotation.set(0, snap.yaw, 0);
+      this.scene.add(rig.root);
+      entry = {
+        snapshot: snap,
+        rig,
+        weaponRig,
+        car: null,
+        smoothPos: new THREE.Vector3(snap.x, snap.y, snap.z),
+        smoothYaw: snap.yaw,
+      };
+      this.remotePlayers.set(snap.id, entry);
+    } else {
+      entry.snapshot = snap;
+      entry.weaponRig.setEquipped(snap.weapon);
+      entry.weaponRig.root.visible = !snap.inVehicle && snap.weapon !== 'fists';
+    }
+  }
+
+  private removeRemotePlayer(id: string): void {
+    const entry = this.remotePlayers.get(id);
+    if (!entry) return;
+    if (entry.car) {
+      this.scene.remove(entry.car.root);
+      entry.car.dispose();
+      entry.car = null;
+    }
+    entry.rig.root.parent?.remove(entry.rig.root);
+    entry.weaponRig.dispose();
+    entry.rig.dispose();
+    this.remotePlayers.delete(id);
+  }
+
+  private sendMultiplayerAutosave(): void {
+    if (!this.multiplayerMode || !this.mpClient || !this.mpConnected) return;
+    // Autosaves automatically to the current server only when you earn/hold big money ($2,000+)
+    // or have progress already saved on this server — never leaks to other servers!
+    if (this.cash < 2000 && !this.mpLastAutosaveAt) {
+      return;
+    }
+    this.mpLastSavedCash = this.cash;
+    this.mpLastSavedRespect = this.respect;
+    this.mpClient.sendAutosave({
+      cash: this.cash,
+      respect: this.respect,
+      equippedWeapon: this.equippedWeapon,
+      weaponAmmo: { ...this.weaponAmmo },
+      character: this.activeCharacter,
+      fitness: { ...this.characterFitness },
+      x: this.playerPos.x,
+      y: this.playerPos.y,
+      z: this.playerPos.z,
+      yaw: this.playerYaw,
+    });
+  }
+
+  private updateMultiplayer(dt: number): void {
+    if (!this.mpClient) return;
+    this.mpClient.sendState({
+      character: this.activeCharacter,
+      x: Number(this.playerPos.x.toFixed(2)),
+      y: Number(this.playerPos.y.toFixed(2)),
+      z: Number(this.playerPos.z.toFixed(2)),
+      yaw: Number((this.playerVehicle ? this.playerVehicle.yaw : this.playerYaw).toFixed(3)),
+      locomotion: this.playerLocomotion,
+      speed: Number(
+        (this.playerVehicle ? this.playerVehicle.vel.length() : this.playerVel.length()).toFixed(
+          2,
+        ),
+      ),
+      weapon: this.equippedWeapon,
+      crouched: this.crouched,
+      inVehicle: Boolean(this.playerVehicle),
+      vehicleType: this.playerVehicle ? this.playerVehicle.spec.type : 'sedan',
+      vehicleColor: this.playerVehicle ? this.playerVehicle.paintColor : 0x38bdf8,
+      vehicleYaw: Number((this.playerVehicle ? this.playerVehicle.yaw : this.playerYaw).toFixed(3)),
+      health: Math.round(this.health),
+      talking: this.elapsed < (this.protagonistTalkUntil[this.activeCharacter] ?? 0),
+    });
+
+    this.mpAutosaveTimer += dt;
+    const cashGrownToBigMoney = this.cash >= 2000 && this.cash !== this.mpLastSavedCash;
+    if (cashGrownToBigMoney || this.mpAutosaveTimer >= 6.0) {
+      this.mpAutosaveTimer = 0;
+      this.sendMultiplayerAutosave();
+    }
+
+    // Interpolate and animate all remote players in the room
+    const lerpAlpha = 1 - Math.exp(-12 * dt);
+    for (const rp of this.remotePlayers.values()) {
+      const s = rp.snapshot;
+      rp.smoothPos.x = THREE.MathUtils.lerp(rp.smoothPos.x, s.x, lerpAlpha);
+      rp.smoothPos.y = THREE.MathUtils.lerp(rp.smoothPos.y, s.y, lerpAlpha);
+      rp.smoothPos.z = THREE.MathUtils.lerp(rp.smoothPos.z, s.z, lerpAlpha);
+      rp.smoothYaw = dampAngle(rp.smoothYaw, s.yaw, 12, dt);
+
+      if (s.inVehicle) {
+        if (!rp.car) {
+          rp.car = new Vehicle(
+            this.nextVehicleId++,
+            s.vehicleType || 'sedan',
+            s.vehicleColor || 0x38bdf8,
+            this.textures.contactShadow,
+            this.isSoftwareGl,
+            this.isLowShaderMode(),
+            this.shouldCastShadows(),
+          );
+          this.scene.add(rp.car.root);
+          rp.rig.root.parent?.remove(rp.rig.root);
+          rp.car.driverSeat.add(rp.rig.root);
+          rp.rig.root.position.set(0, -0.32, 0);
+          rp.rig.root.rotation.set(0, 0, 0);
+        }
+        rp.car.pos.copy(rp.smoothPos);
+        rp.car.yaw = dampAngle(rp.car.yaw, s.vehicleYaw, 12, dt);
+        rp.car.syncCutsceneDrive(s.speed * dt, dt);
+        rp.rig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, s.talking);
+      } else {
+        if (rp.car) {
+          rp.rig.root.parent?.remove(rp.rig.root);
+          this.scene.add(rp.rig.root);
+          this.scene.remove(rp.car.root);
+          rp.car.dispose();
+          rp.car = null;
+        }
+        rp.rig.root.position.copy(rp.smoothPos);
+        rp.rig.root.rotation.set(0, rp.smoothYaw, 0);
+        const loco = (s.locomotion || 'idle') as LocomotionState;
+        rp.rig.updateAnimation(loco, dt, s.speed, this.elapsed, 0, rp.smoothPos.y, s.talking);
+      }
+      rp.weaponRig.update(dt);
+    }
+  }
+
+  private updateMultiplayerSideMissions(dt: number): void {
+    const w = this.world.query;
+    const hideAllMarkers = Boolean(this.mpSideMissionId);
+    for (const m of this.mpSideMarkers) {
+      m.group.visible = !hideAllMarkers;
+      if (m.group.visible) {
+        m.ring.rotation.z = this.elapsed * 1.6;
+        const pulse = 1 + Math.sin(this.elapsed * 4.0) * 0.1;
+        m.ring.scale.set(pulse, pulse, 1);
+
+        if (!this.wasted && !this.playerAircraft && Math.hypot(this.playerPos.x - m.x, this.playerPos.z - m.z) < 4.5) {
+          this.startMultiplayerSideMission(m.id);
+          return;
+        }
+      }
+    }
+
+    if (!this.mpSideMissionId) {
+      if (this.mpSideObjectiveGroup) this.mpSideObjectiveGroup.visible = false;
+      return;
+    }
+
+    if (this.mpSideMissionId === 'vip_taxi') {
+      if (this.mpSideObjectiveGroup && this.mpSideObjectiveRing) {
+        this.mpSideObjectiveGroup.visible = true;
+        const tx = this.mpSideMissionStep === 0 ? this.mpSideVipPos.x : 235;
+        const tz = this.mpSideMissionStep === 0 ? this.mpSideVipPos.z : 92;
+        this.mpSideObjectiveGroup.position.set(tx, w.getGroundHeight(tx, tz), tz);
+        const p = 1 + Math.sin(this.elapsed * 4.4) * 0.1;
+        this.mpSideObjectiveRing.scale.set(p, p, 1);
+      }
+      if (this.mpSideMissionStep === 0) {
+        if (this.mpSideVipRig) {
+          this.mpSideVipRig.updateAnimation('idle', dt, 0, this.elapsed, 0, this.mpSideVipPos.y, false);
+        }
+        const dist = Math.hypot(
+          this.playerPos.x - this.mpSideVipPos.x,
+          this.playerPos.z - this.mpSideVipPos.z,
+        );
+        if (dist < 6.5 && this.playerVehicle) {
+          this.mpSideMissionStep = 1;
+          this.mpSideVipInCar = true;
+          if (this.mpSideVipRig) {
+            this.mpSideVipRig.root.parent?.remove(this.mpSideVipRig.root);
+            this.playerVehicle.passengerSeat.add(this.mpSideVipRig.root);
+            this.mpSideVipRig.root.position.set(0, -0.32, 0);
+            this.mpSideVipRig.root.rotation.set(0, 0, 0);
+          }
+          this.audio.playCheckpointChime(true);
+          this.showToast('VIP boarded! Drive to San Palma Airport drop-off (+$2,500)!');
+          this.emitHud();
+        }
+      } else {
+        if (this.mpSideVipRig && this.playerVehicle && this.mpSideVipInCar) {
+          this.mpSideVipRig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, false);
+        }
+        if (Math.hypot(this.playerPos.x - 235, this.playerPos.z - 92) < 9.5) {
+          this.completeMultiplayerSideMission('VIP Taxi Run', 2500, 40);
+        }
+      }
+    } else if (this.mpSideMissionId === 'harbor_bounty') {
+      if (this.mpSideObjectiveGroup) this.mpSideObjectiveGroup.visible = false;
+      let aliveCount = 0;
+      for (const p of this.pedestrians) {
+        if (!p.isCorruptedAttacker || p.corruptionStage !== 'mp_bounty') continue;
+        if (p.alive) aliveCount++;
+        else if (!p.cwCountedDead) {
+          p.cwCountedDead = true;
+          this.mpSideBountyKills++;
+        }
+      }
+      if (this.mpSideBountyKills >= 10 || aliveCount === 0) {
+        this.completeMultiplayerSideMission('Harbor Gang Bounty', 4500, 60);
+      }
+    } else if (this.mpSideMissionId === 'stash_run') {
+      if (this.mpSideObjectiveGroup && this.mpSideObjectiveRing) {
+        this.mpSideObjectiveGroup.visible = true;
+        this.mpSideObjectiveGroup.position.set(86, w.getGroundHeight(86, -182), -182);
+        const p = 1 + Math.sin(this.elapsed * 4.5) * 0.1;
+        this.mpSideObjectiveRing.scale.set(p, p, 1);
+      }
+      if (Math.hypot(this.playerPos.x - 86, this.playerPos.z + 182) < 7.5) {
+        this.completeMultiplayerSideMission('Armored Stash Run', 6500, 80);
+      }
+    }
+  }
+
+  private startMultiplayerSideMission(id: 'vip_taxi' | 'harbor_bounty' | 'stash_run'): void {
+    this.clearCorruptedAttackers();
+    if (this.mpSideVipRig) {
+      this.mpSideVipRig.root.parent?.remove(this.mpSideVipRig.root);
+      this.mpSideVipRig.dispose();
+      this.mpSideVipRig = null;
+    }
+    this.mpSideMissionId = id;
+    this.mpSideMissionStep = 0;
+    this.mpSideBountyKills = 0;
+    this.mpSideVipInCar = false;
+    this.audio.playCheckpointChime(true);
+
+    if (id === 'vip_taxi') {
+      this.mpSideVipPos.set(-18, this.world.query.getGroundHeight(-18, 22), 22);
+      this.mpSideVipRig = new HumanoidRig(
+        {
+          skinColor: 0xe0ac69,
+          shirtColor: 0x0f766e,
+          pantsColor: 0x0f172a,
+          shoeColor: 0x111827,
+          hairColor: 0x1e293b,
+          gender: 'male',
+          hairStyle: 'short',
+        },
+        this.textures.contactShadow,
+        this.shouldCastShadows(),
+      );
+      this.mpSideVipRig.root.position.copy(this.mpSideVipPos);
+      this.scene.add(this.mpSideVipRig.root);
+      this.showToast('Side Mission: VIP Taxi Run — Pick up the VIP in any vehicle!');
+    } else if (id === 'harbor_bounty') {
+      for (let i = 0; i < 10; i++) {
+        const ang = (i / 10) * Math.PI * 2;
+        const rad = 8 + (i % 3) * 4.5;
+        const gx = 152 + Math.cos(ang) * rad;
+        const gz = 95 + Math.sin(ang) * rad;
+        this.spawnMultiplayerBountyEnemy(gx, gz, i, 'dealer');
+      }
+      this.showToast('Side Mission: Harbor Gang Bounty — Take down all 10 targets (+$4,500)!');
+    } else if (id === 'stash_run') {
+      for (let i = 0; i < 4; i++) {
+        const gx = 74 + (i % 2) * 14;
+        const gz = -168 - Math.floor(i / 2) * 14;
+        this.spawnMultiplayerBountyEnemy(gx, gz, i, 'corrupted');
+      }
+      this.showToast('Side Mission: Armored Stash Run — Race the stash to Uptown Skyline (+$6,500)!');
+    }
+    this.emitHud();
+  }
+
+  private spawnMultiplayerBountyEnemy(
+    x: number,
+    z: number,
+    index: number,
+    enemyKind: 'dealer' | 'corrupted',
+  ): Pedestrian {
+    const yaw = Math.atan2(this.playerPos.x - x, this.playerPos.z - z);
+    const id = this.nextCorruptedId++;
+    const isDealer = enemyKind === 'dealer';
+    const appearance: HumanoidAppearance = isDealer
+      ? {
+          skinColor: index % 3 === 0 ? 0x8d5524 : index % 2 === 0 ? 0xc68642 : 0xe0ac69,
+          shirtColor: index % 4 === 1 ? 0x581c87 : 0x064e3b,
+          pantsColor: 0x111827,
+          shoeColor: 0x090d16,
+          hairColor: 0x171717,
+          gender: 'male',
+          hairStyle: 'short',
+          hasSunglasses: true,
+          hasCap: index % 3 !== 0,
+          capColor: 0x1e1b4b,
+        }
+      : {
+          skinColor: index % 3 === 0 ? 0xe0ac69 : index % 2 === 0 ? 0xc68642 : 0xf1c27d,
+          shirtColor: index % 2 === 0 ? 0x18181b : 0x7f1d1d,
+          pantsColor: 0x090d16,
+          shoeColor: 0x0f172a,
+          hairColor: 0x171717,
+          gender: index % 5 === 4 ? 'female' : 'male',
+          hairStyle: index % 5 === 4 ? 'ponytail' : 'short',
+          hasSunglasses: true,
+        };
+
+    const rig = new HumanoidRig(
+      appearance,
+      this.textures.contactShadow,
+      this.shouldCastShadows(),
+    );
+    const py = this.world.query.getGroundHeight(x, z);
+    rig.root.position.set(x, py, z);
+    rig.root.rotation.y = yaw;
+
+    const gunId: WeaponId = isDealer ? 'smg' : 'pistol';
+    const gunAttach = new WeaponRigAttachment();
+    gunAttach.setEquipped(gunId);
+    gunAttach.root.visible = true;
+    rig.weaponMount.add(gunAttach.root);
+    rig.setWeaponPose(WEAPON_SPECS[gunId].holdMode, true, 0, false, 0);
+
+    this.scene.add(rig.root);
+    this.scene.add(rig.ragdollGroup);
+
+    const ped: Pedestrian = {
+      id,
+      rig,
+      gender: rig.gender,
+      pos: new THREE.Vector3(x, py, z),
+      vel: new THREE.Vector3(),
+      yaw,
+      targetYaw: yaw,
+      speed: 2.8,
+      state: 'walk',
+      panicTimer: 0,
+      wanderTimer: 2 + (index % 3),
+      getUpTimer: 0,
+      alive: true,
+      hitCooldown: 0,
+      talkCooldown: 99,
+      talkPauseTimer: 0,
+      convoPartnerId: null,
+      isActivelySpeakingUntil: 0,
+      stationary: false,
+      hp: 60,
+      maxHp: 60,
+      weaponAttachment: gunAttach,
+      equippedGun: gunId,
+      fireCooldown: 0.75 + (index % 4) * 0.25,
+      isCorruptedAttacker: true,
+      corruptionStage: 'mp_bounty',
+      enemyKind,
+      cwCountedDead: false,
+    };
+    this.pedestrians.push(ped);
+    return ped;
+  }
+
+  private completeMultiplayerSideMission(title: string, cashReward: number, respectGain: number): void {
+    this.clearCorruptedAttackers();
+    if (this.mpSideVipRig) {
+      this.mpSideVipRig.root.parent?.remove(this.mpSideVipRig.root);
+      this.mpSideVipRig.dispose();
+      this.mpSideVipRig = null;
+    }
+    if (this.mpSideObjectiveGroup) {
+      this.mpSideObjectiveGroup.visible = false;
+    }
+    this.mpSideMissionId = null;
+    this.mpSideMissionStep = 0;
+    this.mpSideBountyKills = 0;
+    this.mpSideVipInCar = false;
+
+    this.cash += cashReward;
+    this.respect += respectGain;
+    this.audio.playMissionPassed();
+    this.missionRewardBanner = {
+      title: title.toUpperCase(),
+      respectText: 'SIDE MISSION COMPLETE',
+      cashBonus: cashReward,
+    };
+    this.missionRewardTimer = 5.5;
+    this.sendMultiplayerAutosave();
+    this.showToast(`${title} Complete! +$${cashReward.toLocaleString()} (Autosaved on server ${this.mpServerCode ?? ''})`);
+    this.emitHud();
+  }
+
+  private cleanupMultiplayer(): void {
+    if (this.mpClient) {
+      this.mpClient.disconnect();
+      this.mpClient = null;
+    }
+    for (const id of Array.from(this.remotePlayers.keys())) {
+      this.removeRemotePlayer(id);
+    }
+    if (this.mpSideVipRig) {
+      this.mpSideVipRig.root.parent?.remove(this.mpSideVipRig.root);
+      this.mpSideVipRig.dispose();
+      this.mpSideVipRig = null;
+    }
+    if (this.mpSideObjectiveGroup) {
+      this.mpSideObjectiveGroup.visible = false;
+    }
+    for (const m of this.mpSideMarkers) {
+      m.group.visible = false;
+    }
+    this.mpSideMissionId = null;
+    this.mpConnected = false;
+    this.mpServerCode = null;
+    this.mpServerName = null;
+    this.mpPlayerId = null;
+    this.mpLastAutosaveAt = null;
+    this.mpChatMessages = [];
+    this.remotePlayerTagsCache.length = 0;
+  }
+
   public dispose(): void {
     this.disposed = true;
+    this.cleanupMultiplayer();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.timer.disconnect();
@@ -18413,6 +19329,8 @@ export class SanPalmaEngine {
     this.videoRecordCtx = null;
     for (const d of this.robberDisposables) d.dispose();
     this.robberDisposables = [];
+    for (const d of this.mpSideDisposables) d.dispose();
+    this.mpSideDisposables = [];
     for (const d of this.missionMarkerDisposables) d.dispose();
     this.missionMarkerDisposables = [];
     for (const v of this.vehicles) v.dispose();
