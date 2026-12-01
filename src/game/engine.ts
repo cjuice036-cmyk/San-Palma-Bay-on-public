@@ -42,6 +42,7 @@ import {
   LocomotionState,
   MinimapBlip,
   MultiplayerChatMessage,
+  MultiplayerLeaderboardEntry,
   MultiplayerServerSave,
   QualityPreset,
   RemotePlayerSnapshot,
@@ -53,8 +54,19 @@ import {
   WeaponHudSlot,
   WeaponId,
 } from './types';
-import { MultiplayerSocketClient } from './multiplayerClient';
-import { VoiceChatManager } from './voiceChat';
+import {
+  CLOTHES_BRANDS,
+  CLOTHES_OUTFITS,
+  ClothingLoadout,
+  getDefaultClothingForCharacter,
+  PANTS_COLOR_SWATCHES,
+  SHIRT_COLOR_SWATCHES,
+  ShirtBrandId,
+} from './clothes';
+import {
+  type MultiplayerConnectResult,
+  PeerMultiplayerClient,
+} from './multiplayerClient';
 import { Vehicle, VehicleControlInput } from './vehicles';
 import {
   TracerPool,
@@ -415,6 +427,25 @@ export class SanPalmaEngine {
   private missionRewardTimer = 0;
   private nearSavePoint = false;
   private nearHospitalAid = false;
+  private nearClothesShop = false;
+  private clothesShopOpen = false;
+  private ownedOutfits = new Set<string>(['default']);
+  private ownedBrands = new Set<ShirtBrandId>(['none']);
+  private ownedShirtColors = new Set<number>([
+    CHARACTER_SPECS.marc.appearance.shirtColor,
+    CHARACTER_SPECS.miggy.appearance.shirtColor,
+    CHARACTER_SPECS.zach.appearance.shirtColor,
+  ]);
+  private ownedPantsColors = new Set<number>([
+    CHARACTER_SPECS.marc.appearance.pantsColor,
+    CHARACTER_SPECS.miggy.appearance.pantsColor,
+    CHARACTER_SPECS.zach.appearance.pantsColor,
+  ]);
+  private characterClothes: Record<CharacterId, ClothingLoadout> = {
+    marc: getDefaultClothingForCharacter('marc'),
+    miggy: getDefaultClothingForCharacter('miggy'),
+    zach: getDefaultClothingForCharacter('zach'),
+  };
   private missionMarkerGroup!: THREE.Group;
   private missionMarkerRing!: THREE.Mesh;
   private tourCheckpointGroup!: THREE.Group;
@@ -570,7 +601,7 @@ export class SanPalmaEngine {
 
   // Multiplayer Mode, Remote Players, Server-Scoped Autosave & Side Missions
   private multiplayerMode = false;
-  private mpClient: MultiplayerSocketClient | null = null;
+  private mpClient: PeerMultiplayerClient | null = null;
   private mpPlayerId: string | null = null;
   private mpServerCode: string | null = null;
   private mpServerName: string | null = null;
@@ -582,7 +613,6 @@ export class SanPalmaEngine {
   private mpLastSavedRespect = 0;
   private mpBigMoneyAnnounced = false;
   private mpChatMessages: MultiplayerChatMessage[] = [];
-  private mpVoice: VoiceChatManager | null = null;
   private remotePlayers = new Map<
     string,
     {
@@ -595,6 +625,7 @@ export class SanPalmaEngine {
     }
   >();
   private remotePlayerTagsCache: RemotePlayerTag[] = [];
+  private multiplayerLeaderboardCache: MultiplayerLeaderboardEntry[] = [];
   private mpSideMissionId: 'vip_taxi' | 'harbor_bounty' | 'stash_run' | null = null;
   private mpSideMissionStep = 0;
   private mpSideBountyKills = 0;
@@ -877,6 +908,7 @@ export class SanPalmaEngine {
     };
     for (const id of CHARACTER_ORDER) {
       this.characterRigs[id].setFitnessLevel(this.characterFitness[id]);
+      this.characterRigs[id].setClothingStyle(this.characterClothes[id]);
       this.scene.add(this.characterRigs[id].ragdollGroup);
     }
     this.protagonistStates = this.createInitialProtagonistStates();
@@ -1679,6 +1711,12 @@ export class SanPalmaEngine {
           }
           return;
         }
+        if (this.clothesShopOpen) {
+          if (e.code === 'Escape') {
+            this.closeClothesShop();
+          }
+          return;
+        }
         if (e.code === 'KeyP') {
           this.setPhoneOpen(!this.phoneOpen);
         } else if (e.code === 'KeyQ' || e.code === 'Tab') {
@@ -1758,6 +1796,8 @@ export class SanPalmaEngine {
             this.saveGameAtSafehouse();
           } else if (!this.playerVehicle && this.nearHospitalAid) {
             this.healAtHospital();
+          } else if (!this.playerVehicle && this.nearClothesShop) {
+            this.openClothesShop();
           } else if (!this.playerVehicle && this.nearLemonadeStand) {
             this.interactLemonadeStand();
           } else if (!this.playerVehicle && this.nearElevatorPortal) {
@@ -1825,12 +1865,6 @@ export class SanPalmaEngine {
           this.toggleRadioPower();
         } else if (e.code === 'KeyJ' && !this.phoneOpen) {
           this.fireEquippedWeapon();
-        } else if (e.code === 'KeyM' && this.multiplayerMode && !this.phoneOpen) {
-          if (this.mpVoice?.isJoined()) {
-            this.toggleMultiplayerVoiceMute();
-          } else {
-            this.toggleMultiplayerVoice();
-          }
         } else if (
           e.code === 'Escape' &&
           (this.weaponWheelOpen ||
@@ -1879,7 +1913,7 @@ export class SanPalmaEngine {
     let downPy = 0;
 
     const onPointerDown = (e: PointerEvent) => {
-      if (this.menuHolding) return;
+      if (this.menuHolding || this.clothesShopOpen) return;
       this.audio.unlock();
       if (this.introActive) return;
       if (e.button === 2) {
@@ -1948,7 +1982,7 @@ export class SanPalmaEngine {
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (this.menuHolding || this.introActive) return;
+      if (this.menuHolding || this.introActive || this.clothesShopOpen) return;
       if (
         document.pointerLockElement === canvas ||
         (this.mouseDragActive && this.activeCamPointerId === e.pointerId)
@@ -2254,6 +2288,7 @@ export class SanPalmaEngine {
     }
     this.playerRig.setDoorReach(0);
     this.playerRig.setCarjackGrab(0);
+    this.playerRig.setStealAnimation('none', 0);
     this.vehicleTransition = null;
   }
 
@@ -2495,15 +2530,15 @@ export class SanPalmaEngine {
         : 'entering';
     const transitionDuration = hasNpcDriver
       ? target.isMotorcycle
-        ? 0.96
-        : 1.38
+        ? 1.04
+        : 1.48
       : needsBreakIn
         ? target.isMotorcycle
-          ? 0.78
-          : 1.18
+          ? 0.84
+          : 1.34
         : target.isMotorcycle
-          ? 0.62
-          : 0.95;
+          ? 0.64
+          : 0.96;
 
     // Start animated steal (carjack / window break-in) or normal entry sequence
     this.vehicleTransition = {
@@ -3437,6 +3472,24 @@ export class SanPalmaEngine {
         }
       }
     }
+    if (Array.isArray(save.ownedOutfits)) {
+      this.ownedOutfits = new Set(['default', ...save.ownedOutfits]);
+    } else {
+      this.ownedOutfits = new Set(['default']);
+    }
+    if (Array.isArray(save.ownedBrands)) {
+      this.ownedBrands = new Set(['none', ...save.ownedBrands]);
+    } else {
+      this.ownedBrands = new Set(['none']);
+    }
+    if (save.characterClothes) {
+      for (const id of CHARACTER_ORDER) {
+        const savedCloth = save.characterClothes[id];
+        if (savedCloth) {
+          this.characterClothes[id] = { ...getDefaultClothingForCharacter(id), ...savedCloth };
+        }
+      }
+    }
     if (save.weaponAmmo) {
       for (const wId of WEAPON_ORDER) {
         const entry = save.weaponAmmo[wId];
@@ -3457,6 +3510,7 @@ export class SanPalmaEngine {
       const rig = this.characterRigs[id];
       rig.stopRagdoll();
       rig.setFitnessLevel(this.characterFitness[id]);
+      rig.setClothingStyle(this.characterClothes[id]);
       if (savedP) {
         const sx = THREE.MathUtils.clamp(savedP.x, w.worldMinX + 6, w.worldMaxX - 6);
         const sz = THREE.MathUtils.clamp(savedP.z, w.worldMinZ + 6, w.worldMaxZ - 6);
@@ -3568,6 +3622,13 @@ export class SanPalmaEngine {
       equippedWeapon: this.equippedWeapon,
       weaponAmmo: { ...this.weaponAmmo },
       characterFitness: { ...this.characterFitness },
+      characterClothes: {
+        marc: { ...this.characterClothes.marc },
+        miggy: { ...this.characterClothes.miggy },
+        zach: { ...this.characterClothes.zach },
+      },
+      ownedOutfits: Array.from(this.ownedOutfits),
+      ownedBrands: Array.from(this.ownedBrands),
       protagonists: {
         marc: buildProtagonistEntry('marc'),
         miggy: buildProtagonistEntry('miggy'),
@@ -3616,6 +3677,151 @@ export class SanPalmaEngine {
     this.showToast('San Palma General Hospital: Health fully restored!');
     this.emitHud();
     return true;
+  }
+
+  public openClothesShop(): void {
+    if (
+      this.introActive ||
+      this.wasted ||
+      this.playerVehicle ||
+      this.playerAircraft ||
+      this.playerLocomotion === 'ragdoll'
+    ) {
+      return;
+    }
+    this.audio.unlock();
+    this.phoneOpen = false;
+    this.weaponWheelOpen = false;
+    this.characterWheelOpen = false;
+    this.rightMouseAim = false;
+    this.virtualAim = false;
+    this.leftMouseDown = false;
+    this.virtualFire = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualSprint = false;
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    this.clothesShopOpen = true;
+    this.audio.playPhoneBeep(true);
+    this.emitHud();
+  }
+
+  public closeClothesShop(): void {
+    if (!this.clothesShopOpen) return;
+    this.clothesShopOpen = false;
+    this.audio.playPhoneBeep(false);
+    this.emitHud();
+  }
+
+  public buyOrEquipOutfit(outfitId: string): void {
+    const item = CLOTHES_OUTFITS.find((o) => o.id === outfitId);
+    if (!item) return;
+    const loadout = this.characterClothes[this.activeCharacter];
+    if (item.id === 'default') {
+      const def = getDefaultClothingForCharacter(this.activeCharacter);
+      loadout.outfitId = 'default';
+      loadout.shirtColor = def.shirtColor;
+      loadout.pantsColor = def.pantsColor;
+      loadout.shoeColor = def.shoeColor;
+      this.playerRig.setClothingStyle(loadout);
+      this.audio.playSaveConfirm();
+      this.showToast(`Equipped ${item.name}`);
+      this.emitHud();
+      return;
+    }
+    if (!this.ownedOutfits.has(item.id)) {
+      if (this.cash < item.price) {
+        this.showToast(`Need $${item.price} for ${item.name}`);
+        return;
+      }
+      this.cash -= item.price;
+      this.ownedOutfits.add(item.id);
+      this.ownedShirtColors.add(item.shirtColor);
+      this.ownedPantsColors.add(item.pantsColor);
+      this.showToast(`Purchased ${item.name} (-$${item.price})`);
+    } else {
+      this.showToast(`Equipped ${item.name}`);
+    }
+    loadout.outfitId = item.id;
+    loadout.shirtColor = item.shirtColor;
+    loadout.pantsColor = item.pantsColor;
+    loadout.shoeColor = item.shoeColor;
+    this.playerRig.setClothingStyle(loadout);
+    this.audio.playSaveConfirm();
+    this.emitHud();
+  }
+
+  public buyOrEquipBrand(brandId: ShirtBrandId): void {
+    const brand = CLOTHES_BRANDS.find((b) => b.id === brandId);
+    if (!brand) return;
+    const loadout = this.characterClothes[this.activeCharacter];
+    if (brand.price > 0 && !this.ownedBrands.has(brand.id)) {
+      if (this.cash < brand.price) {
+        this.showToast(`Need $${brand.price} for ${brand.name} back print`);
+        return;
+      }
+      this.cash -= brand.price;
+      this.ownedBrands.add(brand.id);
+      this.showToast(`Purchased ${brand.name} back sticker (-$${brand.price})`);
+    } else {
+      this.showToast(
+        brand.id === 'none'
+          ? 'Removed shirt back sticker (Plain back)'
+          : `Equipped ${brand.name} on shirt back`,
+      );
+    }
+    loadout.shirtBrand = brand.id;
+    this.playerRig.setClothingStyle(loadout);
+    this.audio.playSaveConfirm();
+    this.emitHud();
+  }
+
+  public buyOrEquipShirtColor(color: number): void {
+    const swatch = SHIRT_COLOR_SWATCHES.find((s) => s.color === color);
+    const loadout = this.characterClothes[this.activeCharacter];
+    const charDef = getDefaultClothingForCharacter(this.activeCharacter).shirtColor;
+    const price = color === charDef ? 0 : (swatch?.price ?? 80);
+    if (price > 0 && !this.ownedShirtColors.has(color)) {
+      if (this.cash < price) {
+        this.showToast(`Need $${price} for ${swatch?.name ?? 'Shirt Color'}`);
+        return;
+      }
+      this.cash -= price;
+      this.ownedShirtColors.add(color);
+      this.showToast(`Purchased ${swatch?.name ?? 'Shirt'} (-$${price})`);
+    } else {
+      this.showToast(`Equipped ${swatch?.name ?? 'Shirt Color'}`);
+    }
+    loadout.outfitId = 'custom';
+    loadout.shirtColor = color;
+    this.playerRig.setClothingStyle(loadout);
+    this.audio.playSaveConfirm();
+    this.emitHud();
+  }
+
+  public buyOrEquipPantsColor(color: number): void {
+    const swatch = PANTS_COLOR_SWATCHES.find((s) => s.color === color);
+    const loadout = this.characterClothes[this.activeCharacter];
+    const charDef = getDefaultClothingForCharacter(this.activeCharacter).pantsColor;
+    const price = color === charDef ? 0 : (swatch?.price ?? 70);
+    if (price > 0 && !this.ownedPantsColors.has(color)) {
+      if (this.cash < price) {
+        this.showToast(`Need $${price} for ${swatch?.name ?? 'Pants Color'}`);
+        return;
+      }
+      this.cash -= price;
+      this.ownedPantsColors.add(color);
+      this.showToast(`Purchased ${swatch?.name ?? 'Pants'} (-$${price})`);
+    } else {
+      this.showToast(`Equipped ${swatch?.name ?? 'Pants Color'}`);
+    }
+    loadout.outfitId = 'custom';
+    loadout.pantsColor = color;
+    this.playerRig.setClothingStyle(loadout);
+    this.audio.playSaveConfirm();
+    this.emitHud();
   }
 
   public skipReunionCutscene(): void {
@@ -3672,7 +3878,6 @@ export class SanPalmaEngine {
 
   public setVolume(volume: number): void {
     this.audio.setMasterVolume(volume);
-    this.mpVoice?.setOutputAudio(volume, this.audio.isMuted());
   }
 
   public getVolume(): number {
@@ -4533,6 +4738,7 @@ export class SanPalmaEngine {
       this.playerRig = newRig;
       newRig.stopRagdoll();
       newRig.setFitnessLevel(this.characterFitness[id]);
+      newRig.setClothingStyle(this.characterClothes[id]);
 
       if (next.vehicle && !next.vehicle.waterlogged) {
         this.playerVehicle = next.vehicle;
@@ -6663,6 +6869,18 @@ export class SanPalmaEngine {
         this.playerLocomotion !== 'ragdoll' &&
         Math.hypot(this.playerPos.x - hpPt.x, this.playerPos.z - hpPt.z) < 2.9,
     );
+    const clPt = this.world.query.clothesPoint;
+    this.nearClothesShop = Boolean(
+      clPt &&
+        !this.playerVehicle &&
+        !this.playerAircraft &&
+        !this.vehicleTransition &&
+        this.playerLocomotion !== 'ragdoll' &&
+        Math.hypot(this.playerPos.x - clPt.x, this.playerPos.z - clPt.z) < 3.1,
+    );
+    if (!this.nearClothesShop && this.clothesShopOpen) {
+      this.clothesShopOpen = false;
+    }
     this.updateKirsLemonadeStand(dt);
 
     // 5. Wanted Level Cooling & Police Spawning
@@ -6834,68 +7052,77 @@ export class SanPalmaEngine {
       if (tr.phase === 'carjack') {
         car.vel.multiplyScalar(Math.max(0, 1 - 6.5 * dt));
 
-        if (t < 0.24) {
-          const p = THREE.MathUtils.smoothstep(t, 0, 0.24);
+        if (t < 0.22) {
+          const p = THREE.MathUtils.smoothstep(t, 0, 0.22);
           this.playerPos.lerpVectors(tr.startPos, standPos, p);
           const faceDoorYaw = car.yaw - Math.PI * 0.5;
           this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 20, dt);
           if (t >= 0.08 && !tr.doorOpenedPlayed) {
             tr.doorOpenedPlayed = true;
             if (!car.isMotorcycle) {
-              car.setDriverDoorAngle(1.18);
+              car.setDriverDoorAngle(1.24);
               this.audio.playCarDoorLatch();
             }
           }
+          this.playerRig.setStealAnimation('none', 0);
           this.playerRig.setCarjackGrab(0);
           this.playerRig.setDoorReach(
-            car.isMotorcycle ? 0 : Math.sin(Math.min(1, t / 0.24) * Math.PI) * 0.95,
+            car.isMotorcycle ? 0 : Math.sin(Math.min(1, t / 0.22) * Math.PI) * 0.98,
           );
           this.playerRig.root.position.copy(this.playerPos);
           this.playerRig.root.rotation.set(0, this.playerYaw, 0);
           const moveDist = tr.startPos.distanceTo(standPos);
-          const loco: LocomotionState = moveDist > 0.25 && p < 0.88 ? 'run' : 'idle';
+          const loco: LocomotionState = moveDist > 0.22 && p < 0.88 ? 'run' : 'idle';
           this.playerLocomotion = loco;
           this.playerRig.updateAnimation(
             loco,
             dt,
-            loco === 'run' ? 4.4 : 0,
+            loco === 'run' ? 4.6 : 0,
             this.elapsed,
             0,
             this.playerPos.y,
           );
           return;
         } else if (t < 0.56) {
-          if (t >= 0.28 && !tr.hijackPulledDriver) {
+          const yankP = (t - 0.22) / 0.34;
+          if (t >= 0.35 && !tr.hijackPulledDriver) {
             tr.hijackPulledDriver = true;
             this.executeCarjackEjection(car);
+            car.joltCabin(-1.1, 0.08);
           }
-          this.playerPos.copy(standPos).lerp(seatWorld, 0.16);
-          const yankYaw = car.yaw - Math.PI * 0.36;
+          this.playerPos.copy(standPos).lerp(seatWorld, 0.18 * Math.sin(yankP * Math.PI));
+          const yankYaw = dampAngle(
+            car.yaw - Math.PI * 0.48,
+            car.yaw - Math.PI * 0.25,
+            8,
+            dt,
+          );
           this.playerYaw = dampAngle(this.playerYaw, yankYaw, 18, dt);
           this.playerRig.setDoorReach(0);
-          this.playerRig.setCarjackGrab(Math.sin(((t - 0.24) / 0.32) * Math.PI));
+          this.playerRig.setCarjackGrab(0);
+          this.playerRig.setStealAnimation('yank_driver', yankP);
           this.playerRig.root.position.copy(this.playerPos);
           this.playerRig.root.rotation.set(0, this.playerYaw, 0);
           this.playerLocomotion = 'idle';
           this.playerRig.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y);
           return;
-        } else if (t < 0.84) {
+        } else if (t < 0.86) {
           this.playerRig.setCarjackGrab(0);
-          const p = THREE.MathUtils.smoothstep(t, 0.56, 0.84);
-          this.playerPos.lerpVectors(standPos, seatWorld, p);
+          const climbP = THREE.MathUtils.smoothstep(t, 0.56, 0.86);
+          this.playerPos.lerpVectors(standPos, seatWorld, climbP);
           if (car.isMotorcycle) {
-            this.playerPos.y += Math.sin(p * Math.PI) * 0.26;
+            this.playerPos.y += Math.sin(climbP * Math.PI) * 0.28;
           }
           this.playerYaw = dampAngle(this.playerYaw, car.yaw, 16, dt);
-          this.playerRig.setDoorReach(car.isMotorcycle ? 0 : Math.max(0, 0.8 * (1 - p * 1.4)));
+          this.playerRig.setDoorReach(0);
+          this.playerRig.setStealAnimation(car.isMotorcycle ? 'climb_bike' : 'climb_car', climbP);
           this.playerRig.root.position.copy(this.playerPos);
           this.playerRig.root.rotation.set(0, this.playerYaw, 0);
-          const loco: LocomotionState = p < 0.36 ? 'crouch' : 'drive';
-          this.playerLocomotion = loco;
+          this.playerLocomotion = 'drive';
           this.playerRig.updateAnimation(
-            loco,
+            'idle',
             dt,
-            p < 0.36 ? 2.1 : 0,
+            0,
             this.elapsed,
             car.currentSteer,
             this.playerPos.y,
@@ -6908,75 +7135,87 @@ export class SanPalmaEngine {
           return;
         }
       } else if (tr.phase === 'parked_steal') {
-        if (t < 0.30) {
-          const p = THREE.MathUtils.smoothstep(t, 0, 0.30);
+        if (t < 0.22) {
+          const p = THREE.MathUtils.smoothstep(t, 0, 0.22);
           this.playerPos.lerpVectors(tr.startPos, standPos, p);
           const faceDoorYaw = car.yaw - Math.PI * 0.5;
-          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 18, dt);
-          if (t >= 0.14 && !tr.breakInPlayed) {
-            tr.breakInPlayed = true;
-            this.playerRig.triggerPunch();
-            if (!car.isMotorcycle) {
-              this.audio.playCarBreakIn();
-              const glassPos = this._v2.copy(standPos).lerp(seatWorld, 0.45);
-              glassPos.y = car.pos.y + 1.12;
-              const outVel = new THREE.Vector3(Math.cos(car.yaw) * 1.8, 2.2, -Math.sin(car.yaw) * 1.8);
-              this.particles.spawnSpark(glassPos, outVel);
-              this.particles.spawnSpark(glassPos, outVel.clone().multiplyScalar(0.65));
-            }
-          }
+          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 20, dt);
           this.playerRig.setDoorReach(0);
+          this.playerRig.setStealAnimation('none', 0);
           this.playerRig.root.position.copy(this.playerPos);
           this.playerRig.root.rotation.set(0, this.playerYaw, 0);
           const moveDist = tr.startPos.distanceTo(standPos);
-          const loco: LocomotionState = moveDist > 0.25 && p < 0.88 ? 'walk' : 'idle';
+          const loco: LocomotionState = moveDist > 0.22 && p < 0.88 ? 'run' : 'idle';
           this.playerLocomotion = loco;
           this.playerRig.updateAnimation(
             loco,
             dt,
-            loco === 'walk' ? 2.6 : 0,
+            loco === 'run' ? 4.2 : 0,
             this.elapsed,
             0,
             this.playerPos.y,
           );
           return;
-        } else if (t < 0.48) {
+        } else if (t < 0.46) {
+          const smashP = (t - 0.22) / 0.24;
           this.playerPos.copy(standPos);
           const faceDoorYaw = car.yaw - Math.PI * 0.5;
-          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 18, dt);
-          if (!tr.doorOpenedPlayed) {
-            tr.doorOpenedPlayed = true;
+          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 20, dt);
+          if (t >= 0.31 && !tr.breakInPlayed) {
+            tr.breakInPlayed = true;
             if (!car.isMotorcycle) {
-              car.setDriverDoorAngle(1.08);
-              this.audio.playCarDoorLatch();
+              this.audio.playCarBreakIn();
+              car.joltCabin(-0.85, 0.06);
+              const glassPos = this._v2.copy(standPos).lerp(seatWorld, 0.45);
+              glassPos.y = car.pos.y + 1.12;
+              const outVel = new THREE.Vector3(Math.cos(car.yaw) * 1.9, 2.3, -Math.sin(car.yaw) * 1.9);
+              this.particles.spawnSpark(glassPos, outVel);
+              this.particles.spawnSpark(glassPos, outVel.clone().multiplyScalar(0.65));
+              this.particles.spawnSpark(glassPos, outVel.clone().multiplyScalar(-0.45));
             }
           }
-          this.playerRig.setDoorReach(
-            car.isMotorcycle ? 0 : Math.sin(((t - 0.30) / 0.18) * Math.PI) * 0.95,
-          );
+          this.playerRig.setDoorReach(0);
+          this.playerRig.setStealAnimation(car.isMotorcycle ? 'none' : 'elbow_smash', smashP);
           this.playerRig.root.position.copy(this.playerPos);
           this.playerRig.root.rotation.set(0, this.playerYaw, 0);
           this.playerLocomotion = 'idle';
           this.playerRig.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y);
           return;
-        } else if (t < 0.82) {
-          const p = THREE.MathUtils.smoothstep(t, 0.48, 0.82);
-          this.playerPos.lerpVectors(standPos, seatWorld, p);
-          if (car.isMotorcycle) {
-            this.playerPos.y += Math.sin(p * Math.PI) * 0.24;
+        } else if (t < 0.62) {
+          const unlockP = (t - 0.46) / 0.16;
+          this.playerPos.copy(standPos);
+          const faceDoorYaw = car.yaw - Math.PI * 0.5;
+          this.playerYaw = dampAngle(this.playerYaw, faceDoorYaw, 18, dt);
+          if (unlockP >= 0.35 && !tr.doorOpenedPlayed) {
+            tr.doorOpenedPlayed = true;
+            if (!car.isMotorcycle) {
+              car.setDriverDoorAngle(1.22);
+              this.audio.playCarDoorLatch();
+            }
           }
-          this.playerYaw = dampAngle(this.playerYaw, car.yaw, 14, dt);
-          this.playerRig.setDoorReach(
-            car.isMotorcycle ? 0 : Math.max(0, 0.85 * (1 - p * 1.45)),
-          );
+          this.playerRig.setDoorReach(0);
+          this.playerRig.setStealAnimation(car.isMotorcycle ? 'none' : 'reach_unlock', unlockP);
           this.playerRig.root.position.copy(this.playerPos);
           this.playerRig.root.rotation.set(0, this.playerYaw, 0);
-          const loco: LocomotionState = p < 0.38 ? 'crouch' : 'drive';
-          this.playerLocomotion = loco;
+          this.playerLocomotion = 'idle';
+          this.playerRig.updateAnimation('idle', dt, 0, this.elapsed, 0, this.playerPos.y);
+          return;
+        } else if (t < 0.88) {
+          const climbP = THREE.MathUtils.smoothstep(t, 0.62, 0.88);
+          this.playerPos.lerpVectors(standPos, seatWorld, climbP);
+          if (car.isMotorcycle) {
+            this.playerPos.y += Math.sin(climbP * Math.PI) * 0.26;
+          }
+          this.playerYaw = dampAngle(this.playerYaw, car.yaw, 16, dt);
+          this.playerRig.setDoorReach(0);
+          this.playerRig.setStealAnimation(car.isMotorcycle ? 'climb_bike' : 'climb_car', climbP);
+          this.playerRig.root.position.copy(this.playerPos);
+          this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+          this.playerLocomotion = 'drive';
           this.playerRig.updateAnimation(
-            loco,
+            'idle',
             dt,
-            p < 0.38 ? 1.8 : 0,
+            0,
             this.elapsed,
             car.currentSteer,
             this.playerPos.y,
@@ -6997,13 +7236,14 @@ export class SanPalmaEngine {
           if (tr.timer >= 0.06 && !tr.doorOpenedPlayed) {
             tr.doorOpenedPlayed = true;
             if (!car.isMotorcycle) {
-              car.setDriverDoorAngle(1.06);
+              car.setDriverDoorAngle(1.12);
               this.audio.playCarDoorLatch();
             }
           }
           const reach = car.isMotorcycle
             ? 0
             : Math.sin(Math.min(1, t / 0.32) * Math.PI) * 0.95;
+          this.playerRig.setStealAnimation('none', 0);
           this.playerRig.setDoorReach(reach);
           this.playerRig.root.position.copy(this.playerPos);
           this.playerRig.root.rotation.set(0, this.playerYaw, 0);
@@ -7013,30 +7253,28 @@ export class SanPalmaEngine {
           this.playerRig.updateAnimation(
             loco,
             dt,
-            loco === 'walk' ? 2.4 : 0,
+            loco === 'walk' ? 2.6 : 0,
             this.elapsed,
             0,
             this.playerPos.y,
           );
           return;
-        } else if (t < 0.72) {
-          const p = THREE.MathUtils.smoothstep(t, 0.32, 0.72);
-          this.playerPos.lerpVectors(standPos, seatWorld, p);
+        } else if (t < 0.78) {
+          const climbP = THREE.MathUtils.smoothstep(t, 0.32, 0.78);
+          this.playerPos.lerpVectors(standPos, seatWorld, climbP);
           if (car.isMotorcycle) {
-            this.playerPos.y += Math.sin(p * Math.PI) * 0.24;
+            this.playerPos.y += Math.sin(climbP * Math.PI) * 0.26;
           }
-          this.playerYaw = dampAngle(this.playerYaw, car.yaw, 14, dt);
-          this.playerRig.setDoorReach(
-            car.isMotorcycle ? 0 : Math.max(0, 0.85 * (1 - p * 1.45)),
-          );
+          this.playerYaw = dampAngle(this.playerYaw, car.yaw, 16, dt);
+          this.playerRig.setDoorReach(0);
+          this.playerRig.setStealAnimation(car.isMotorcycle ? 'climb_bike' : 'climb_car', climbP);
           this.playerRig.root.position.copy(this.playerPos);
           this.playerRig.root.rotation.set(0, this.playerYaw, 0);
-          const loco: LocomotionState = p < 0.38 ? 'crouch' : 'drive';
-          this.playerLocomotion = loco;
+          this.playerLocomotion = 'drive';
           this.playerRig.updateAnimation(
-            loco,
+            'idle',
             dt,
-            p < 0.38 ? 1.8 : 0,
+            0,
             this.elapsed,
             car.currentSteer,
             this.playerPos.y,
@@ -7054,14 +7292,17 @@ export class SanPalmaEngine {
       if (!tr.seatedInCabin) {
         tr.seatedInCabin = true;
         this.playerRig.setCarjackGrab(0);
+        this.playerRig.setStealAnimation('none', 0);
         this.scene.remove(this.playerRig.root);
         car.driverSeat.add(this.playerRig.root);
         this.playerRig.root.position.set(0, -0.32, 0);
         this.playerRig.root.rotation.set(0, 0, 0);
         if (!car.isMotorcycle) {
           car.setDriverDoorAngle(0);
+          car.joltCabin(-0.55, -0.04);
         } else {
           this.audio.playBikeKickstand();
+          car.joltCabin(-0.45, 0.05);
         }
         if (car.radioStation !== 'off') {
           this.lastActiveRadioStation = car.radioStation;
@@ -7072,7 +7313,8 @@ export class SanPalmaEngine {
       this.playerPos.copy(car.pos);
       this.playerYaw = car.yaw;
       this.playerLocomotion = 'drive';
-      this.playerRig.setDoorReach(!car.isMotorcycle && t < 0.9 ? 0.68 : 0);
+      this.playerRig.setDoorReach(!car.isMotorcycle && t < 0.93 ? 0.65 : 0);
+      this.playerRig.setStealAnimation('none', 0);
       this.playerRig.updateAnimation(
         'drive',
         dt,
@@ -7086,7 +7328,7 @@ export class SanPalmaEngine {
         null,
         driveStyle,
       );
-      if (t >= 0.88 && !tr.doorClosedPlayed) {
+      if (t >= 0.89 && !tr.doorClosedPlayed) {
         tr.doorClosedPlayed = true;
         if (!car.isMotorcycle) {
           this.audio.playCarDoor();
@@ -7095,6 +7337,7 @@ export class SanPalmaEngine {
       if (t >= 1) {
         this.playerRig.setDoorReach(0);
         this.playerRig.setCarjackGrab(0);
+        this.playerRig.setStealAnimation('none', 0);
         this.ownedVehicleIds.add(car.id);
         if (tr.phase === 'parked_steal') {
           this.showToast(`Stole ${car.spec.label}!`);
@@ -7239,9 +7482,10 @@ export class SanPalmaEngine {
 
     const eqSpecTick = WEAPON_SPECS[this.equippedWeapon];
     const autoFireHeld =
-      this.keys['KeyJ'] ||
-      this.virtualFire ||
-      (this.rightMouseAim && this.leftMouseDown);
+      !this.clothesShopOpen &&
+      (this.keys['KeyJ'] ||
+        this.virtualFire ||
+        (this.rightMouseAim && this.leftMouseDown));
     if (
       eqSpecTick.automatic &&
       autoFireHeld &&
@@ -7444,14 +7688,20 @@ export class SanPalmaEngine {
     }
 
     // D. On-Foot & Swimming Locomotion (Keyboard + Mobile Joystick)
-    const kbFwd = (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
-      (this.keys['KeyS'] || this.keys['ArrowDown'] ? 1 : 0);
-    const kbRight = (this.keys['KeyD'] || this.keys['ArrowRight'] ? 1 : 0) -
-      (this.keys['KeyA'] || this.keys['ArrowLeft'] ? 1 : 0);
-    const fwd = THREE.MathUtils.clamp(kbFwd + this.virtualMoveY, -1, 1);
-    const right = THREE.MathUtils.clamp(kbRight + this.virtualMoveX, -1, 1);
+    const inputBlocked = this.clothesShopOpen;
+    const kbFwd = inputBlocked
+      ? 0
+      : (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
+        (this.keys['KeyS'] || this.keys['ArrowDown'] ? 1 : 0);
+    const kbRight = inputBlocked
+      ? 0
+      : (this.keys['KeyD'] || this.keys['ArrowRight'] ? 1 : 0) -
+        (this.keys['KeyA'] || this.keys['ArrowLeft'] ? 1 : 0);
+    const fwd = inputBlocked ? 0 : THREE.MathUtils.clamp(kbFwd + this.virtualMoveY, -1, 1);
+    const right = inputBlocked ? 0 : THREE.MathUtils.clamp(kbRight + this.virtualMoveX, -1, 1);
     const sprintHeld = Boolean(
-      this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.virtualSprint,
+      !inputBlocked &&
+        (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.virtualSprint),
     );
 
     // Camera-relative movement direction
@@ -11600,6 +11850,8 @@ export class SanPalmaEngine {
         actionPrompt = '[E] Save Game Progress';
       } else if (this.nearHospitalAid) {
         actionPrompt = '[E] Hospital Triage · Restore Health';
+      } else if (this.nearClothesShop) {
+        actionPrompt = '[E] Browse Clothes & Brands';
       } else if (this.nearElevatorPortal) {
         actionPrompt = `[E] ${this.nearElevatorPortal.label}`;
       } else if (this.nearLemonadeStand) {
@@ -11721,7 +11973,9 @@ export class SanPalmaEngine {
                 ? 'police_station'
                 : z.id === 'hospital'
                   ? 'hospital'
-                  : 'interior',
+                  : z.id === 'clothes'
+                    ? 'clothes'
+                    : 'interior',
       });
     }
     if (this.world.query.lemonadeStand) {
@@ -12209,13 +12463,37 @@ export class SanPalmaEngine {
               screenY: sy,
               visible: true,
               inVehicle: rp.snapshot.inVehicle,
-              voiceEnabled: rp.snapshot.voiceEnabled,
-              voiceMuted: rp.snapshot.voiceMuted,
-              voiceSpeaking: rp.snapshot.voiceSpeaking,
             });
           }
         }
       }
+    }
+
+    this.multiplayerLeaderboardCache.length = 0;
+    if (this.multiplayerMode) {
+      this.multiplayerLeaderboardCache.push({
+        id: this.mpPlayerId ?? 'self',
+        name: this.mpPlayerName,
+        character: this.activeCharacter,
+        cash: this.cash,
+        respect: this.respect,
+        isSelf: true,
+      });
+      for (const [id, rp] of this.remotePlayers.entries()) {
+        this.multiplayerLeaderboardCache.push({
+          id,
+          name: rp.snapshot.name,
+          character: rp.snapshot.character,
+          cash: typeof rp.snapshot.cash === 'number' ? rp.snapshot.cash : 500,
+          respect: typeof rp.snapshot.respect === 'number' ? rp.snapshot.respect : 0,
+          isSelf: false,
+        });
+      }
+      this.multiplayerLeaderboardCache.sort((a, b) => {
+        if (b.cash !== a.cash) return b.cash - a.cash;
+        if (b.respect !== a.respect) return b.respect - a.respect;
+        return a.name.localeCompare(b.name);
+      });
     }
 
     const activeCraft = car ?? plane;
@@ -12300,6 +12578,11 @@ export class SanPalmaEngine {
       nearSavePoint: this.nearSavePoint,
       nearLemonadeStand: this.nearLemonadeStand,
       nearHospitalAid: this.nearHospitalAid,
+      nearClothesShop: this.nearClothesShop,
+      clothesShopOpen: this.clothesShopOpen,
+      activeClothing: { ...this.characterClothes[this.activeCharacter] },
+      ownedOutfits: Array.from(this.ownedOutfits),
+      ownedBrands: Array.from(this.ownedBrands),
       nearElevatorLabel: this.nearElevatorPortal ? this.nearElevatorPortal.label : null,
       kirsMissionStatus: this.kirsScooterMissionPhase,
       kirsLemonadesSold: this.kirsLemonadesSold,
@@ -12310,13 +12593,9 @@ export class SanPalmaEngine {
       multiplayerOnlineCount: this.multiplayerMode ? 1 + this.remotePlayers.size : 0,
       multiplayerConnected: this.mpConnected,
       multiplayerLastAutosaveAt: this.mpLastAutosaveAt,
-      multiplayerVoiceJoined: this.mpVoice?.isJoined() ?? false,
-      multiplayerVoiceMuted: this.mpVoice?.isMuted() ?? false,
-      multiplayerVoiceSpeaking: this.mpVoice?.isSpeaking() ?? false,
-      multiplayerVoicePeersCount: this.mpVoice?.getConnectedPeersCount() ?? 0,
-      multiplayerVoiceError: this.mpVoice?.getError() ?? null,
       remotePlayerTags: this.remotePlayerTagsCache,
       multiplayerChat: this.mpChatMessages,
+      multiplayerLeaderboard: this.multiplayerLeaderboardCache,
     });
   }
 
@@ -13534,6 +13813,7 @@ export class SanPalmaEngine {
     this.playerRig = newRig;
     newRig.stopRagdoll();
     newRig.setFitnessLevel(this.characterFitness[id]);
+    newRig.setClothingStyle(this.characterClothes[id]);
     newRig.setFirstPersonHidden(this.firstPerson);
     newRig.weaponMount.add(this.weaponAttachment.root);
 
@@ -18633,27 +18913,34 @@ export class SanPalmaEngine {
     }
   }
 
-  public beginMultiplayer(config: {
-    serverCode: string;
-    serverName: string;
-    playerName: string;
-  }): void {
-    if (this.disposed) return;
+  public beginMultiplayer(
+    config: MultiplayerConnectResult & {
+      playerName: string;
+    },
+  ): void {
+    if (this.disposed) {
+      config.client.disconnect();
+      return;
+    }
     this.cleanupMultiplayer();
     this.menuHolding = false;
     this.multiplayerMode = true;
-    this.mpServerCode = config.serverCode;
-    this.mpServerName = config.serverName;
+    this.mpClient = config.client;
+    this.mpPlayerId = config.playerId;
+    this.mpServerCode = config.server.code;
+    this.mpServerName = config.server.name;
     this.mpPlayerName = config.playerName.trim() || 'Player';
-    this.mpConnected = false;
+    this.mpConnected = config.client.isConnected();
     this.mpLastAutosaveAt = null;
     this.mpAutosaveTimer = 0;
     this.mpBigMoneyAnnounced = false;
     this.mpChatMessages = [
       {
         id: `sys-${Date.now()}`,
-        senderName: 'Server',
-        text: `Connecting to ${config.serverName} (Code: ${config.serverCode})...`,
+        senderName: 'Room',
+        text: config.isHost
+          ? `Hosting ${config.server.name} · Share 4-letter Room Code: ${config.server.code}`
+          : `Joined ${config.server.name} (Room Code: ${config.server.code}) via WebRTC`,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         isSystem: true,
       },
@@ -18672,7 +18959,7 @@ export class SanPalmaEngine {
     this.kirsScooterMissionPhase = 'available';
     this.kirsLemonadesSold = 0;
 
-    // Reset starting wallet for the target server until that server sends any server-scoped autosave
+    // Reset starting wallet for the target room until that room provides a room-scoped autosave
     this.cash = 500;
     this.respect = 0;
     this.mpLastSavedCash = 500;
@@ -18688,163 +18975,105 @@ export class SanPalmaEngine {
     this.health = this.maxHealth;
     this.stamina = 100;
 
-    this.mpVoice = new VoiceChatManager({
-      sendSignal: (to, signal) => {
-        this.mpClient?.sendVoiceSignal(to, signal);
-      },
-      sendState: (enabled, muted) => {
-        this.mpClient?.sendVoiceState(enabled, muted);
-      },
-      sendSpeaking: (speaking) => {
-        this.mpClient?.sendVoiceSpeaking(speaking);
-      },
-      onStatusChange: () => {
-        this.emitHud();
-      },
-    });
-    this.mpVoice.setOutputAudio(this.audio.getMasterVolume(), this.audio.isMuted());
+    if (config.restoredSave) {
+      this.applyMultiplayerServerSave(config.restoredSave);
+      this.showToast(
+        `Room ${config.server.code} · Restored $${this.cash.toLocaleString()} room autosave`,
+      );
+      this.pushMultiplayerChat({
+        id: `sys-restore-${Date.now()}`,
+        senderName: 'Room',
+        text: `Restored your room autosave ($${this.cash.toLocaleString()}) in ${config.server.code}.`,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        isSystem: true,
+      });
+    } else {
+      this.showToast(
+        config.isHost
+          ? `Hosting Room ${config.server.code} · Share code with friends!`
+          : `Joined Room ${config.server.code} · Play Side Missions to earn big money!`,
+      );
+    }
 
-    this.mpClient = new MultiplayerSocketClient(
-      config.serverCode,
-      this.mpPlayerName,
-      this.activeCharacter,
-      {
-        onWelcome: ({ playerId, server, restoredSave, players }) => {
-          this.mpPlayerId = playerId;
-          this.mpServerCode = server.code;
-          this.mpServerName = server.name;
-          this.mpConnected = true;
+    for (const p of config.players) {
+      if (p.id !== this.mpPlayerId) {
+        this.upsertRemotePlayer(p);
+      }
+    }
 
-          if (restoredSave) {
-            this.applyMultiplayerServerSave(restoredSave);
-            this.showToast(
-              `Connected to ${server.code} · Restored $${this.cash.toLocaleString()} server autosave`,
-            );
-            this.pushMultiplayerChat({
-              id: `sys-restore-${Date.now()}`,
-              senderName: 'Server',
-              text: `Restored your server autosave ($${this.cash.toLocaleString()}) on ${server.code}.`,
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              isSystem: true,
-            });
-          } else {
-            this.showToast(`Joined server ${server.code} · No story missions, play Side Missions!`);
-            this.pushMultiplayerChat({
-              id: `sys-join-${Date.now()}`,
-              senderName: 'Server',
-              text: `Joined ${server.name} (${server.code}). Earn big money in Side Missions to autosave on this server!`,
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              isSystem: true,
-            });
-          }
-
-          for (const p of players) {
-            if (p.id !== playerId) {
-              this.upsertRemotePlayer(p);
-              if (p.voiceEnabled) {
-                this.mpVoice?.syncPeer(p.id, true);
-              }
-            }
-          }
-          this.emitHud();
-        },
-        onPlayerJoin: (player) => {
-          if (player.id === this.mpPlayerId) return;
-          this.upsertRemotePlayer(player);
-          if (player.voiceEnabled) {
-            this.mpVoice?.syncPeer(player.id, true);
-          }
+    this.mpClient.attachCallbacks({
+      onPlayerJoin: (player) => {
+        if (player.id === this.mpPlayerId) return;
+        const isNew = !this.remotePlayers.has(player.id);
+        this.upsertRemotePlayer(player);
+        if (isNew) {
           this.pushMultiplayerChat({
             id: `sys-pjoin-${Date.now()}-${player.id}`,
-            senderName: 'Server',
-            text: `${player.name} joined the server.`,
+            senderName: 'Room',
+            text: `${player.name} joined the room.`,
             time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             isSystem: true,
           });
-          this.emitHud();
-        },
-        onPlayerState: (player) => {
-          if (player.id === this.mpPlayerId) return;
-          this.upsertRemotePlayer(player);
-        },
-        onPlayerLeave: (id) => {
-          const existing = this.remotePlayers.get(id);
-          if (existing) {
-            this.pushMultiplayerChat({
-              id: `sys-pleave-${Date.now()}-${id}`,
-              senderName: 'Server',
-              text: `${existing.snapshot.name} left the server.`,
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              isSystem: true,
-            });
-          }
-          this.mpVoice?.removePeer(id);
-          this.removeRemotePlayer(id);
-          this.emitHud();
-        },
-        onPlayerShoot: ({ id, origin, dir, weapon }) => {
-          if (id === this.mpPlayerId) return;
-          const rp = this.remotePlayers.get(id);
-          const start = new THREE.Vector3(origin[0], origin[1], origin[2]);
-          const end = start
-            .clone()
-            .add(new THREE.Vector3(dir[0], dir[1], dir[2]).multiplyScalar(42));
-          this.tracers.spawn(start, end, 0x38bdf8);
-          if (rp) {
-            rp.rig.triggerRecoil(0.2);
-            const dist = start.distanceTo(this.playerPos);
-            if (dist < 65 && weapon !== 'fists' && weapon !== 'bat') {
-              const g = weapon === 'minigun' ? 'rifle' : (weapon as 'pistol' | 'smg' | 'shotgun' | 'rifle');
-              this.audio.playGunshot(g, Math.max(0.15, 1 - dist / 65), false);
-            }
-          }
-        },
-        onChat: (msg) => {
-          this.pushMultiplayerChat(msg);
-          this.emitHud();
-        },
-        onAutosaveAck: ({ code, cash, updatedAt }) => {
-          this.mpLastAutosaveAt = updatedAt;
-          if (cash >= 2000 && !this.mpBigMoneyAnnounced) {
-            this.mpBigMoneyAnnounced = true;
-            this.showToast(
-              `Big money ($${cash.toLocaleString()}) autosaved to server ${code} only!`,
-            );
-          }
-          this.emitHud();
-        },
-        onVoiceState: ({ id, enabled, muted }) => {
-          const rp = this.remotePlayers.get(id);
-          if (rp) {
-            rp.snapshot.voiceEnabled = enabled;
-            rp.snapshot.voiceMuted = muted;
-            if (!enabled || muted) {
-              rp.snapshot.voiceSpeaking = false;
-            }
-          }
-          this.mpVoice?.syncPeer(id, enabled);
-          this.emitHud();
-        },
-        onVoiceSpeaking: ({ id, speaking }) => {
-          const rp = this.remotePlayers.get(id);
-          if (rp) {
-            rp.snapshot.voiceSpeaking = speaking;
-          }
-          this.emitHud();
-        },
-        onVoiceSignal: ({ from, signal }) => {
-          void this.mpVoice?.handleSignal(from, signal);
-        },
-        onStatusChange: (connected, errorMessage) => {
-          this.mpConnected = connected;
-          if (errorMessage) {
-            this.showToast(errorMessage);
-          }
-          this.emitHud();
-        },
+        }
+        this.emitHud();
       },
-    );
-    this.mpClient.connect();
+      onPlayerState: (player) => {
+        if (player.id === this.mpPlayerId) return;
+        this.upsertRemotePlayer(player);
+      },
+      onPlayerLeave: (id) => {
+        const existing = this.remotePlayers.get(id);
+        if (existing) {
+          this.pushMultiplayerChat({
+            id: `sys-pleave-${Date.now()}-${id}`,
+            senderName: 'Room',
+            text: `${existing.snapshot.name} left the room.`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            isSystem: true,
+          });
+        }
+        this.removeRemotePlayer(id);
+        this.emitHud();
+      },
+      onPlayerShoot: ({ id, origin, dir, weapon }) => {
+        if (id === this.mpPlayerId) return;
+        const rp = this.remotePlayers.get(id);
+        const start = new THREE.Vector3(origin[0], origin[1], origin[2]);
+        const end = start
+          .clone()
+          .add(new THREE.Vector3(dir[0], dir[1], dir[2]).multiplyScalar(42));
+        this.tracers.spawn(start, end, 0x38bdf8);
+        if (rp) {
+          rp.rig.triggerRecoil(0.2);
+          const dist = start.distanceTo(this.playerPos);
+          if (dist < 65 && weapon !== 'fists' && weapon !== 'bat') {
+            const g = weapon === 'minigun' ? 'rifle' : (weapon as 'pistol' | 'smg' | 'shotgun' | 'rifle');
+            this.audio.playGunshot(g, Math.max(0.15, 1 - dist / 65), false);
+          }
+        }
+      },
+      onChat: (msg) => {
+        this.pushMultiplayerChat(msg);
+        this.emitHud();
+      },
+      onAutosaveAck: ({ code, cash, updatedAt }) => {
+        this.mpLastAutosaveAt = updatedAt;
+        if (cash >= 2000 && !this.mpBigMoneyAnnounced) {
+          this.mpBigMoneyAnnounced = true;
+          this.showToast(
+            `Big money ($${cash.toLocaleString()}) autosaved for room ${code} only!`,
+          );
+        }
+        this.emitHud();
+      },
+      onStatusChange: (connected, errorMessage) => {
+        this.mpConnected = connected;
+        if (errorMessage) {
+          this.showToast(errorMessage);
+        }
+        this.emitHud();
+      },
+    });
 
     this.audio.unlock();
     this.timer.update();
@@ -18904,48 +19133,6 @@ export class SanPalmaEngine {
     this.mpClient.sendChat(text);
   }
 
-  public toggleMultiplayerVoice(): void {
-    if (!this.multiplayerMode || !this.mpVoice || !this.mpPlayerId) return;
-    if (this.mpVoice.isJoined()) {
-      this.mpVoice.leave();
-      this.showToast('Left voice chat');
-      this.emitHud();
-      return;
-    }
-    const voicePeerIds: string[] = [];
-    for (const [id, rp] of this.remotePlayers.entries()) {
-      if (rp.snapshot.voiceEnabled) {
-        voicePeerIds.push(id);
-      }
-    }
-    void this.mpVoice.join(this.mpPlayerId, voicePeerIds).then(() => {
-      const err = this.mpVoice?.getError();
-      if (err) {
-        this.showToast(err);
-      } else {
-        this.showToast('Voice chat joined · Press [M] to mute/unmute mic');
-      }
-      this.emitHud();
-    });
-  }
-
-  public toggleMultiplayerVoiceMute(): void {
-    if (!this.multiplayerMode || !this.mpVoice) return;
-    if (!this.mpVoice.isJoined()) {
-      this.toggleMultiplayerVoice();
-      return;
-    }
-    void this.mpVoice.toggleMute().then(() => {
-      const err = this.mpVoice?.getError();
-      if (err) {
-        this.showToast(err);
-      } else {
-        this.showToast(this.mpVoice?.isMuted() ? 'Mic muted [M]' : 'Mic unmuted [M]');
-      }
-      this.emitHud();
-    });
-  }
-
   public leaveMultiplayerToMenu(): void {
     if (this.multiplayerMode) {
       this.sendMultiplayerAutosave();
@@ -18963,7 +19150,13 @@ export class SanPalmaEngine {
   private upsertRemotePlayer(snap: RemotePlayerSnapshot): void {
     let entry = this.remotePlayers.get(snap.id);
     if (!entry) {
-      const appearance = { ...CHARACTER_SPECS[snap.character].appearance };
+      const appearance = {
+        ...CHARACTER_SPECS[snap.character].appearance,
+        ...(snap.shirtColor !== undefined ? { shirtColor: snap.shirtColor } : {}),
+        ...(snap.pantsColor !== undefined ? { pantsColor: snap.pantsColor } : {}),
+        ...(snap.shoeColor !== undefined ? { shoeColor: snap.shoeColor } : {}),
+        ...(snap.shirtBrand !== undefined ? { shirtBrand: snap.shirtBrand } : {}),
+      };
       const rig = new HumanoidRig(appearance, this.textures.contactShadow, this.shouldCastShadows());
       const weaponRig = new WeaponRigAttachment();
       rig.weaponMount.add(weaponRig.root);
@@ -18982,9 +19175,24 @@ export class SanPalmaEngine {
       };
       this.remotePlayers.set(snap.id, entry);
     } else {
+      const prev = entry.snapshot;
       entry.snapshot = snap;
       entry.weaponRig.setEquipped(snap.weapon);
       entry.weaponRig.root.visible = !snap.inVehicle && snap.weapon !== 'fists';
+      if (
+        prev.shirtBrand !== snap.shirtBrand ||
+        prev.shirtColor !== snap.shirtColor ||
+        prev.pantsColor !== snap.pantsColor ||
+        prev.shoeColor !== snap.shoeColor
+      ) {
+        const def = CHARACTER_SPECS[snap.character].appearance;
+        entry.rig.setClothingStyle({
+          shirtColor: snap.shirtColor ?? def.shirtColor,
+          pantsColor: snap.pantsColor ?? def.pantsColor,
+          shoeColor: snap.shoeColor ?? def.shoeColor,
+          shirtBrand: snap.shirtBrand ?? 'none',
+        });
+      }
     }
   }
 
@@ -19027,7 +19235,7 @@ export class SanPalmaEngine {
 
   private updateMultiplayer(dt: number): void {
     if (!this.mpClient) return;
-    this.mpVoice?.setOutputAudio(this.audio.getMasterVolume(), this.audio.isMuted());
+    const activeCloth = this.characterClothes[this.activeCharacter];
     this.mpClient.sendState({
       character: this.activeCharacter,
       x: Number(this.playerPos.x.toFixed(2)),
@@ -19047,9 +19255,13 @@ export class SanPalmaEngine {
       vehicleColor: this.playerVehicle ? this.playerVehicle.paintColor : 0x38bdf8,
       vehicleYaw: Number((this.playerVehicle ? this.playerVehicle.yaw : this.playerYaw).toFixed(3)),
       health: Math.round(this.health),
-      talking:
-        this.elapsed < (this.protagonistTalkUntil[this.activeCharacter] ?? 0) ||
-        Boolean(this.mpVoice?.isSpeaking()),
+      talking: this.elapsed < (this.protagonistTalkUntil[this.activeCharacter] ?? 0),
+      cash: this.cash,
+      respect: this.respect,
+      shirtBrand: activeCloth.shirtBrand,
+      shirtColor: activeCloth.shirtColor,
+      pantsColor: activeCloth.pantsColor,
+      shoeColor: activeCloth.shoeColor,
     });
 
     this.mpAutosaveTimer += dt;
@@ -19067,7 +19279,6 @@ export class SanPalmaEngine {
       rp.smoothPos.y = THREE.MathUtils.lerp(rp.smoothPos.y, s.y, lerpAlpha);
       rp.smoothPos.z = THREE.MathUtils.lerp(rp.smoothPos.z, s.z, lerpAlpha);
       rp.smoothYaw = dampAngle(rp.smoothYaw, s.yaw, 12, dt);
-      const isTalking = Boolean(s.talking || s.voiceSpeaking);
 
       if (s.inVehicle) {
         if (!rp.car) {
@@ -19089,7 +19300,7 @@ export class SanPalmaEngine {
         rp.car.pos.copy(rp.smoothPos);
         rp.car.yaw = dampAngle(rp.car.yaw, s.vehicleYaw, 12, dt);
         rp.car.syncCutsceneDrive(s.speed * dt, dt);
-        rp.rig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, isTalking);
+        rp.rig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, s.talking);
       } else {
         if (rp.car) {
           rp.rig.root.parent?.remove(rp.rig.root);
@@ -19101,7 +19312,7 @@ export class SanPalmaEngine {
         rp.rig.root.position.copy(rp.smoothPos);
         rp.rig.root.rotation.set(0, rp.smoothYaw, 0);
         const loco = (s.locomotion || 'idle') as LocomotionState;
-        rp.rig.updateAnimation(loco, dt, s.speed, this.elapsed, 0, rp.smoothPos.y, isTalking);
+        rp.rig.updateAnimation(loco, dt, s.speed, this.elapsed, 0, rp.smoothPos.y, s.talking);
       }
       rp.weaponRig.update(dt);
     }
@@ -19361,10 +19572,6 @@ export class SanPalmaEngine {
   }
 
   private cleanupMultiplayer(): void {
-    if (this.mpVoice) {
-      this.mpVoice.dispose();
-      this.mpVoice = null;
-    }
     if (this.mpClient) {
       this.mpClient.disconnect();
       this.mpClient = null;
@@ -19391,6 +19598,7 @@ export class SanPalmaEngine {
     this.mpLastAutosaveAt = null;
     this.mpChatMessages = [];
     this.remotePlayerTagsCache.length = 0;
+    this.multiplayerLeaderboardCache.length = 0;
   }
 
   public dispose(): void {

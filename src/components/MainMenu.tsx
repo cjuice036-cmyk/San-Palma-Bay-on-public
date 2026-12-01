@@ -2,10 +2,11 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  Dices,
   FolderOpen,
   Globe,
   Play,
-  Plus,
+  Radio,
   RefreshCw,
   SlidersHorizontal,
   Users,
@@ -13,17 +14,17 @@ import {
   VolumeX,
   WifiOff,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  createMultiplayerServer,
-  fetchMultiplayerServers,
+  generateRoomCode,
+  hostMultiplayerGame,
+  joinMultiplayerGame,
   loadMultiplayerPlayerName,
-  lookupMultiplayerServer,
   normalizeServerCode,
   saveMultiplayerPlayerName,
+  type MultiplayerConnectResult,
 } from '../game/multiplayerClient';
 import type {
-  MultiplayerServerInfo,
   QualityPreset,
   ResolvedQualityTier,
   SanPalmaSaveData,
@@ -55,11 +56,11 @@ interface MainMenuProps {
   savedGame: SanPalmaSaveData | null;
   onPlay: () => void;
   onLoadSave: () => void;
-  onStartMultiplayer: (cfg: {
-    serverCode: string;
-    serverName: string;
-    playerName: string;
-  }) => void;
+  onStartMultiplayer: (
+    session: MultiplayerConnectResult & {
+      playerName: string;
+    },
+  ) => void;
   onRefreshOnline: () => void;
   onChangeVolume: (volume: number) => void;
   onToggleMute: () => void;
@@ -90,102 +91,103 @@ export function MainMenu({
   const [view, setView] = useState<'home' | 'settings' | 'multiplayer'>('home');
   const [heroLoaded, setHeroLoaded] = useState(true);
   const [playerName, setPlayerName] = useState<string>(loadMultiplayerPlayerName);
+  const [nameMissingWarn, setNameMissingWarn] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [serverNameInput, setServerNameInput] = useState('San Palma Free Roam');
-  const [customCodeInput, setCustomCodeInput] = useState('');
+  const [hostCodeInput, setHostCodeInput] = useState<string>(generateRoomCode);
   const [joinCodeInput, setJoinCodeInput] = useState('');
-  const [servers, setServers] = useState<MultiplayerServerInfo[]>([]);
-  const [serversLoading, setServersLoading] = useState(false);
-  const [mpBusy, setMpBusy] = useState(false);
+  const [mpBusy, setMpBusy] = useState<'host' | 'join' | null>(null);
   const [mpError, setMpError] = useState<string | null>(null);
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
   const volumePct = Math.round(volume * 100);
 
-  const loadServers = useCallback(async () => {
-    if (!isOnline) {
-      setServers([]);
-      return;
+  const requirePlayerName = (): string | null => {
+    const clean = playerName.trim().slice(0, 20);
+    if (clean.length < 2) {
+      setNameMissingWarn(true);
+      setMpError('Please enter your Multiplayer Name (at least 2 characters) so everyone can see you on the leaderboard.');
+      nameInputRef.current?.focus();
+      return null;
     }
-    setServersLoading(true);
-    setMpError(null);
-    try {
-      const list = await fetchMultiplayerServers();
-      setServers(list);
-    } catch (err) {
-      setMpError(err instanceof Error ? err.message : 'Unable to reach multiplayer servers.');
-    } finally {
-      setServersLoading(false);
-    }
-  }, [isOnline]);
+    setNameMissingWarn(false);
+    saveMultiplayerPlayerName(clean);
+    return clean;
+  };
 
   useEffect(() => {
     if (view === 'multiplayer') {
       onRefreshOnline();
-      void loadServers();
     }
-  }, [view, onRefreshOnline, loadServers]);
+  }, [view, onRefreshOnline]);
 
   const handleOpenMultiplayer = () => {
     onRefreshOnline();
     if (!isOnline) {
-      setMpError('You are offline. Reconnect to the internet to create or join a Multiplayer server.');
+      setMpError('You are offline. Reconnect to the internet to Host or Join a Multiplayer room.');
     } else {
       setMpError(null);
     }
     setView('multiplayer');
   };
 
-  const handleCreateAndJoin = async () => {
+  const handleHostGame = async () => {
     if (!isOnline) {
       setMpError('You are offline. Only offline single-player is available right now.');
       return;
     }
-    const cleanPlayer = playerName.trim().slice(0, 20) || 'Player';
-    saveMultiplayerPlayerName(cleanPlayer);
-    setMpBusy(true);
+    const cleanPlayer = requirePlayerName();
+    if (!cleanPlayer) return;
+    const roomCode = normalizeServerCode(hostCodeInput);
+    if (roomCode.length > 0 && roomCode.length !== 4) {
+      setMpError('Room Code must be 4 letters (e.g. PALM), or clear it for a random code.');
+      return;
+    }
+    setMpBusy('host');
     setMpError(null);
     try {
-      const created = await createMultiplayerServer({
-        serverName: serverNameInput.trim() || `${cleanPlayer}'s Server`,
-        customCode: normalizeServerCode(customCodeInput) || undefined,
-        hostName: cleanPlayer,
+      const session = await hostMultiplayerGame({
+        roomCode: roomCode || undefined,
+        serverName: serverNameInput.trim() || `${cleanPlayer}'s Room`,
+        playerName: cleanPlayer,
       });
       onStartMultiplayer({
-        serverCode: created.code,
-        serverName: created.name,
+        ...session,
         playerName: cleanPlayer,
       });
     } catch (err) {
-      setMpError(err instanceof Error ? err.message : 'Failed to create server.');
+      setMpError(err instanceof Error ? err.message : 'Failed to host multiplayer room.');
     } finally {
-      setMpBusy(false);
+      setMpBusy(null);
     }
   };
 
-  const handleJoinByCode = async (overrideCode?: string) => {
+  const handleJoinGame = async () => {
     if (!isOnline) {
       setMpError('You are offline. Only offline single-player is available right now.');
       return;
     }
-    const code = normalizeServerCode(overrideCode ?? joinCodeInput);
-    if (!code) {
-      setMpError('Enter a server code to join.');
+    const cleanPlayer = requirePlayerName();
+    if (!cleanPlayer) return;
+    const code = normalizeServerCode(joinCodeInput);
+    if (code.length !== 4) {
+      setMpError('Enter a 4-letter Room Code from the host to join.');
       return;
     }
-    const cleanPlayer = playerName.trim().slice(0, 20) || 'Player';
-    saveMultiplayerPlayerName(cleanPlayer);
-    setMpBusy(true);
+    setMpBusy('join');
     setMpError(null);
     try {
-      const found = await lookupMultiplayerServer(code);
+      const session = await joinMultiplayerGame({
+        roomCode: code,
+        playerName: cleanPlayer,
+      });
       onStartMultiplayer({
-        serverCode: found.code,
-        serverName: found.name,
+        ...session,
         playerName: cleanPlayer,
       });
     } catch (err) {
-      setMpError(err instanceof Error ? err.message : `Server "${code}" not found.`);
+      setMpError(err instanceof Error ? err.message : `Could not join room "${code}".`);
     } finally {
-      setMpBusy(false);
+      setMpBusy(null);
     }
   };
 
@@ -193,9 +195,9 @@ export function MainMenu({
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       void navigator.clipboard.writeText(code).catch(() => {});
     }
-    setCopiedCode(code);
+    setCopiedCode(true);
     window.setTimeout(() => {
-      setCopiedCode((prev) => (prev === code ? null : prev));
+      setCopiedCode(false);
     }, 1500);
   };
 
@@ -391,10 +393,10 @@ export function MainMenu({
                   }`}
                 >
                   <Users className="h-5 w-5 text-cyan-300" />
-                  <span>Multiplayer Servers</span>
+                  <span>Peer-to-Peer Multiplayer</span>
                 </h2>
                 <p className={`text-slate-400 ${isPhone ? 'text-[10.5px]' : 'text-xs'}`}>
-                  Free Roam &amp; Side Missions · Big money autosaves per server only
+                  Direct browser WebRTC · 4-letter Room Code · Side Missions &amp; Big Money Autosave
                 </p>
               </div>
               <button
@@ -421,7 +423,6 @@ export function MainMenu({
                     type="button"
                     onClick={() => {
                       onRefreshOnline();
-                      void loadServers();
                     }}
                     className="flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/15"
                   >
@@ -445,166 +446,141 @@ export function MainMenu({
                   </div>
                 )}
 
-                {/* Player Name */}
+                {/* Player Name (Required for Leaderboard) */}
                 <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor="mp-player-name"
-                    className="text-xs font-semibold uppercase tracking-wider text-slate-300"
-                  >
-                    Your Name
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="mp-player-name"
+                      className="text-xs font-semibold uppercase tracking-wider text-slate-300"
+                    >
+                      Your Name <span className="text-amber-300">*</span>
+                    </label>
+                    <span className="text-[10.5px] font-medium text-cyan-300">
+                      Visible to everyone on Leaderboard
+                    </span>
+                  </div>
                   <input
+                    ref={nameInputRef}
                     id="mp-player-name"
                     type="text"
                     maxLength={20}
                     value={playerName}
-                    onChange={(e) => setPlayerName(e.target.value)}
-                    placeholder="Player"
-                    className="rounded-lg border border-white/15 bg-slate-900/90 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                    onChange={(e) => {
+                      setPlayerName(e.target.value);
+                      if (e.target.value.trim().length >= 2) {
+                        setNameMissingWarn(false);
+                      }
+                    }}
+                    placeholder="Enter your player name..."
+                    className={`rounded-lg border bg-slate-900/90 px-3 py-2 text-sm text-white outline-none transition-colors ${
+                      nameMissingWarn
+                        ? 'border-rose-400 ring-2 ring-rose-400/35'
+                        : 'border-white/15 focus:border-cyan-400'
+                    }`}
                   />
                 </div>
 
-                {/* Create vs Join by Code */}
+                {/* Host Game vs Join Game by 4-letter Room Code */}
                 <div className={`grid grid-cols-1 sm:grid-cols-2 ${isPhone ? 'gap-2.5' : 'gap-4'}`}>
-                  <div className="flex flex-col justify-between rounded-xl border border-cyan-400/30 bg-slate-900/60 p-3.5">
+                  <div className="flex flex-col justify-between rounded-xl border border-cyan-400/30 bg-slate-900/60 p-4">
                     <div>
-                      <div className="text-sm font-bold text-cyan-300">Create Your Server</div>
+                      <div className="flex items-center gap-1.5 text-sm font-bold text-cyan-300">
+                        <Radio className="h-4 w-4" />
+                        <span>Host Game</span>
+                      </div>
                       <p className="mt-0.5 text-[11px] text-slate-400">
-                        Share the code so anyone can join your room.
+                        Start a room and share the 4-letter Room Code so friends can join directly.
                       </p>
-                      <div className="mt-2.5 flex flex-col gap-2">
+                      <div className="mt-3 flex flex-col gap-2">
                         <input
                           type="text"
                           maxLength={36}
                           value={serverNameInput}
                           onChange={(e) => setServerNameInput(e.target.value)}
-                          placeholder="Server Name"
+                          placeholder="Room Name"
                           className="rounded-lg border border-white/15 bg-slate-950/90 px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
                         />
-                        <input
-                          type="text"
-                          maxLength={10}
-                          value={customCodeInput}
-                          onChange={(e) => setCustomCodeInput(normalizeServerCode(e.target.value))}
-                          placeholder="Custom Code (optional, e.g. BAY99)"
-                          className="rounded-lg border border-white/15 bg-slate-950/90 px-2.5 py-1.5 font-mono text-xs uppercase text-amber-200 outline-none focus:border-cyan-400"
-                        />
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={4}
+                            value={hostCodeInput}
+                            onChange={(e) => setHostCodeInput(normalizeServerCode(e.target.value))}
+                            placeholder="ABCD"
+                            aria-label="Host 4-letter Room Code"
+                            className="min-w-0 flex-1 rounded-lg border border-white/15 bg-slate-950/90 px-3 py-1.5 font-mono text-sm font-bold tracking-[0.25em] uppercase text-amber-200 outline-none focus:border-cyan-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setHostCodeInput(generateRoomCode())}
+                            title="Roll new 4-letter Room Code"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15"
+                          >
+                            <Dices className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyCode(hostCodeInput)}
+                            disabled={hostCodeInput.length !== 4}
+                            title="Copy Room Code"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15 disabled:opacity-40"
+                          >
+                            {copiedCode ? (
+                              <Check className="h-4 w-4 text-emerald-400" />
+                            ) : (
+                              <Copy className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
                       </div>
                     </div>
                     <button
                       type="button"
-                      disabled={mpBusy}
-                      onClick={() => void handleCreateAndJoin()}
-                      className="mt-3 flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-cyan-400 px-3 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300 disabled:opacity-50"
+                      disabled={mpBusy !== null}
+                      onClick={() => void handleHostGame()}
+                      className="mt-3.5 flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-cyan-400 px-3 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300 disabled:opacity-50"
                     >
-                      <Plus className="h-4 w-4" />
-                      <span>{mpBusy ? 'Creating...' : 'Create & Join Server'}</span>
+                      <Radio className="h-4 w-4" />
+                      <span>{mpBusy === 'host' ? 'Opening Room...' : 'Host Game'}</span>
                     </button>
                   </div>
 
-                  <div className="flex flex-col justify-between rounded-xl border border-amber-400/30 bg-slate-900/60 p-3.5">
+                  <div className="flex flex-col justify-between rounded-xl border border-amber-400/30 bg-slate-900/60 p-4">
                     <div>
-                      <div className="text-sm font-bold text-amber-300">Join with Server Code</div>
+                      <div className="flex items-center gap-1.5 text-sm font-bold text-amber-300">
+                        <Play className="h-3.5 w-3.5 fill-amber-300" />
+                        <span>Join Game</span>
+                      </div>
                       <p className="mt-0.5 text-[11px] text-slate-400">
-                        Enter a room code to join and auto-load your money saved on that server.
+                        Enter your friend&apos;s 4-letter Room Code to connect directly via WebRTC.
                       </p>
-                      <div className="mt-2.5">
+                      <div className="mt-3">
                         <input
                           type="text"
-                          maxLength={10}
+                          maxLength={4}
                           value={joinCodeInput}
                           onChange={(e) => setJoinCodeInput(normalizeServerCode(e.target.value))}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
-                              void handleJoinByCode();
+                              void handleJoinGame();
                             }
                           }}
-                          placeholder="Enter Code (e.g. SPAB12)"
-                          className="w-full rounded-lg border border-white/15 bg-slate-950/90 px-3 py-2 font-mono text-sm font-bold tracking-widest uppercase text-white outline-none focus:border-amber-400"
+                          placeholder="4-LETTER CODE"
+                          aria-label="Join 4-letter Room Code"
+                          className="w-full rounded-lg border border-white/15 bg-slate-950/90 px-3 py-2.5 text-center font-mono text-base font-bold tracking-[0.35em] uppercase text-white outline-none focus:border-amber-400"
                         />
                       </div>
                     </div>
                     <button
                       type="button"
-                      disabled={mpBusy}
-                      onClick={() => void handleJoinByCode()}
-                      className="mt-3 flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
+                      disabled={mpBusy !== null}
+                      onClick={() => void handleJoinGame()}
+                      className="mt-3.5 flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
                     >
                       <Play className="h-3.5 w-3.5 fill-slate-950" />
-                      <span>{mpBusy ? 'Joining...' : 'Join Server'}</span>
+                      <span>{mpBusy === 'join' ? 'Connecting...' : 'Join Game'}</span>
                     </button>
                   </div>
-                </div>
-
-                {/* Active Open Servers */}
-                <div className="rounded-xl border border-white/10 bg-slate-900/50 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                      Open Servers ({servers.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void loadServers()}
-                      disabled={serversLoading}
-                      className="flex items-center gap-1 rounded border border-white/15 bg-white/5 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${serversLoading ? 'animate-spin' : ''}`} />
-                      <span>Refresh</span>
-                    </button>
-                  </div>
-
-                  {servers.length === 0 ? (
-                    <p className="mt-2.5 text-xs text-slate-400">
-                      {serversLoading
-                        ? 'Checking active servers...'
-                        : 'No servers created yet — create one above and share the code!'}
-                    </p>
-                  ) : (
-                    <div className="mt-2.5 flex max-h-40 flex-col gap-2 overflow-y-auto pr-1">
-                      {servers.map((srv) => (
-                        <div
-                          key={srv.code}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-950/75 px-3 py-2"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate text-xs font-bold text-white">
-                                {srv.name}
-                              </span>
-                              <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-300">
-                                {srv.code}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 text-[10.5px] text-slate-400">
-                              Host: {srv.hostName} · {srv.onlineCount} online
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleCopyCode(srv.code)}
-                              title="Copy Server Code"
-                              className="flex h-7 w-7 items-center justify-center rounded border border-white/15 bg-white/5 text-slate-300 hover:text-white"
-                            >
-                              {copiedCode === srv.code ? (
-                                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={mpBusy}
-                              onClick={() => void handleJoinByCode(srv.code)}
-                              className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-                            >
-                              Join
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               </div>
             )}

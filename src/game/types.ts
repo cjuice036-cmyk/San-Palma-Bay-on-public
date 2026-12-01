@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ClothingLoadout, ShirtBrandId } from './clothes';
 import { ProjectedSpeechBubble } from './dialogue';
 import type { RadioStationId } from './radio';
 
@@ -118,7 +119,8 @@ export interface MinimapBlip {
     | 'enemy'
     | 'lemonade'
     | 'police_station'
-    | 'hospital';
+    | 'hospital'
+    | 'clothes';
   heading?: number;
   color?: string;
 }
@@ -382,6 +384,11 @@ export interface HudSnapshot {
   nearSavePoint: boolean;
   nearLemonadeStand: boolean;
   nearHospitalAid: boolean;
+  nearClothesShop: boolean;
+  clothesShopOpen: boolean;
+  activeClothing: ClothingLoadout;
+  ownedOutfits: string[];
+  ownedBrands: ShirtBrandId[];
   nearElevatorLabel: string | null;
   kirsMissionStatus: 'available' | 'active' | 'completed';
   kirsLemonadesSold: number;
@@ -395,13 +402,18 @@ export interface HudSnapshot {
   multiplayerOnlineCount: number;
   multiplayerConnected: boolean;
   multiplayerLastAutosaveAt: string | null;
-  multiplayerVoiceJoined: boolean;
-  multiplayerVoiceMuted: boolean;
-  multiplayerVoiceSpeaking: boolean;
-  multiplayerVoicePeersCount: number;
-  multiplayerVoiceError: string | null;
   remotePlayerTags: RemotePlayerTag[];
   multiplayerChat: MultiplayerChatMessage[];
+  multiplayerLeaderboard: MultiplayerLeaderboardEntry[];
+}
+
+export interface MultiplayerLeaderboardEntry {
+  id: string;
+  name: string;
+  character: CharacterId;
+  cash: number;
+  respect: number;
+  isSelf: boolean;
 }
 
 export interface MultiplayerServerInfo {
@@ -429,9 +441,6 @@ export interface RemotePlayerTag {
   screenY: number;
   visible: boolean;
   inVehicle: boolean;
-  voiceEnabled?: boolean;
-  voiceMuted?: boolean;
-  voiceSpeaking?: boolean;
 }
 
 export interface MultiplayerServerSave {
@@ -469,9 +478,12 @@ export interface RemotePlayerSnapshot {
   vehicleYaw: number;
   health: number;
   talking: boolean;
-  voiceEnabled?: boolean;
-  voiceMuted?: boolean;
-  voiceSpeaking?: boolean;
+  cash: number;
+  respect: number;
+  shirtBrand?: ShirtBrandId;
+  shirtColor?: number;
+  pantsColor?: number;
+  shoeColor?: number;
 }
 
 export interface SanPalmaSaveData {
@@ -504,6 +516,9 @@ export interface SanPalmaSaveData {
   fullCorruptCompleted?: boolean;
   kirsMet?: boolean;
   kirsScooterMissionCompleted?: boolean;
+  characterClothes?: Record<CharacterId, ClothingLoadout>;
+  ownedOutfits?: string[];
+  ownedBrands?: ShirtBrandId[];
 }
 
 export type GroundSurface =
@@ -530,6 +545,7 @@ export interface WorldQuery {
   gymStations: GymStation[];
   savePoint: { x: number; y: number; z: number } | null;
   hospitalPoint: { x: number; y: number; z: number } | null;
+  clothesPoint: { x: number; y: number; z: number } | null;
   lemonadeStand: LemonadeStandInfo | null;
   roadCoordsX: number[];
   roadCoordsZ: number[];

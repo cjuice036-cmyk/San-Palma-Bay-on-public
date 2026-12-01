@@ -60,6 +60,7 @@ export interface InteriorBuildContext {
   castShadows?: boolean;
   onSavePoint?: (point: { x: number; y: number; z: number }, pivot: THREE.Group) => void;
   onHospitalPoint?: (point: { x: number; y: number; z: number }, pivot: THREE.Group) => void;
+  onClothesPoint?: (point: { x: number; y: number; z: number }, pivot: THREE.Group) => void;
 }
 
 export interface EnterableSpec {
@@ -74,7 +75,8 @@ export interface EnterableSpec {
     | 'hospital'
     | 'financial_tower'
     | 'other_tower'
-    | 'zach_miggy_house';
+    | 'zach_miggy_house'
+    | 'clothes';
   name: string;
   bx: number;
   bz: number;
@@ -193,7 +195,7 @@ export function buildEnterableBuilding(
   // 1. Interior Floor & Ground Ceiling Slab
   const floorMat = new THREE.MeshStandardMaterial({
     map:
-      id === 'cafe' || id === 'safehouse' || id === 'zach_miggy_house'
+      id === 'cafe' || id === 'safehouse' || id === 'zach_miggy_house' || id === 'clothes'
         ? textures.floorWood
         : textures.floorTile,
     color:
@@ -207,7 +209,9 @@ export function buildEnterableBuilding(
               ? 0xe2e8f0
               : id === 'gym'
                 ? 0x334155
-                : 0xffffff,
+                : id === 'clothes'
+                  ? 0xd6c7b2
+                  : 0xffffff,
     roughness: id === 'bank' || id === 'showroom' || id === 'hospital' ? 0.24 : id === 'gym' ? 0.72 : 0.52,
     metalness: id === 'bank' || id === 'hospital' ? 0.1 : 0.04,
   });
@@ -358,11 +362,13 @@ export function buildEnterableBuilding(
         ? 0x38bdf8
         : id === 'zach_miggy_house'
           ? 0xa855f7
-          : id === 'showroom'
-            ? 0x38bdf8
-            : id === 'gym'
-              ? 0xf97316
-              : 0x4ade80;
+          : id === 'clothes'
+            ? 0xf59e0b
+            : id === 'showroom'
+              ? 0x38bdf8
+              : id === 'gym'
+                ? 0xf97316
+                : 0x4ade80;
   const signMat = new THREE.MeshStandardMaterial({
     color: signColor,
     emissive: signColor,
@@ -1644,6 +1650,148 @@ export function buildEnterableBuilding(
       addBox(0.85, 0.18, 0.5, bedX, baseY + 0.72, bedZ - 1.15, bedSheetMat);
       addWallCollider(bedX - 1.4, bedX + 1.4, bedZ - 1.7, bedZ + 1.7, baseY + 1.1);
     }
+  } else if (id === 'clothes') {
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.42,
+      metalness: 0.22,
+    });
+    const amberGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+    });
+    const mirrorMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.08,
+      metalness: 0.92,
+    });
+    const garmentColors = [0x141418, 0xf1f5f9, 0x991b1b, 0x1d4ed8, 0x065f46, 0xb45309];
+    const garmentMats = garmentColors.map(
+      (col) =>
+        new THREE.MeshStandardMaterial({
+          color: col,
+          roughness: 0.8,
+          metalness: 0.04,
+        }),
+    );
+
+    const shopCanvas = document.createElement('canvas');
+    shopCanvas.width = 512;
+    shopCanvas.height = 128;
+    const cCtx = shopCanvas.getContext('2d');
+    if (cCtx) {
+      cCtx.fillStyle = '#090d16';
+      cCtx.fillRect(0, 0, 512, 128);
+      cCtx.strokeStyle = '#f59e0b';
+      cCtx.lineWidth = 7;
+      cCtx.strokeRect(7, 7, 498, 114);
+      cCtx.fillStyle = '#f8fafc';
+      cCtx.font = '900 40px system-ui, sans-serif';
+      cCtx.textAlign = 'center';
+      cCtx.fillText('MARCIEROS', 256, 56);
+      cCtx.fillStyle = '#fbbf24';
+      cCtx.font = '700 22px system-ui, sans-serif';
+      cCtx.fillText('CLOTHES & APPAREL SHOP', 256, 98);
+    }
+    const shopSignTex = new THREE.CanvasTexture(shopCanvas);
+    shopSignTex.colorSpace = THREE.SRGBColorSpace;
+    const shopSignGeo = new THREE.PlaneGeometry(8.2, 2.05);
+    const shopSignMat = new THREE.MeshStandardMaterial({
+      map: shopSignTex,
+      emissive: 0xffffff,
+      emissiveMap: shopSignTex,
+      emissiveIntensity: 0.34,
+      roughness: 0.32,
+    });
+
+    disposables.push(
+      obsidianMat,
+      amberGlowMat,
+      mirrorMat,
+      shopSignTex,
+      shopSignGeo,
+      shopSignMat,
+      ...garmentMats,
+    );
+
+    // Exterior Sign Banner facing West (-X) above boutique storefront
+    const facadeBanner = new THREE.Mesh(shopSignGeo, shopSignMat);
+    facadeBanner.rotation.y = -Math.PI * 0.5;
+    facadeBanner.position.set(bx - bw * 0.5 - 0.16, baseY + groundH + 0.9, bz);
+    group.add(facadeBanner);
+
+    // Interior Wall Branding Crest on East Wall
+    const wallCrest = new THREE.Mesh(shopSignGeo, shopSignMat);
+    wallCrest.rotation.y = -Math.PI * 0.5;
+    wallCrest.scale.set(0.7, 0.7, 1);
+    wallCrest.position.set(bx + bw * 0.5 - 0.68, baseY + 2.85, bz);
+    group.add(wallCrest);
+
+    // Checkout & Tailoring Counter near East Wall
+    const counterX = bx + bw * 0.5 - 2.35;
+    addBox(1.1, 1.05, 5.4, counterX, baseY + 0.53, bz, obsidianMat);
+    addBox(1.22, 0.08, 5.5, counterX, baseY + 1.08, bz, woodCounterMat);
+    addWallCollider(counterX - 0.65, counterX + 0.65, bz - 2.8, bz + 2.8, baseY + 1.4);
+
+    // Central Display Island (folded shirt stacks)
+    addBox(2.2, 0.85, 3.6, bx - 0.6, baseY + 0.43, bz, obsidianMat);
+    addBox(2.35, 0.08, 3.75, bx - 0.6, baseY + 0.88, bz, woodCounterMat);
+    for (let s = 0; s < 4; s++) {
+      const sz = bz - 1.15 + s * 0.76;
+      addBox(0.68, 0.14, 0.56, bx - 0.95, baseY + 0.99, sz, garmentMats[s % garmentMats.length]);
+      addBox(0.68, 0.22, 0.56, bx - 0.2, baseY + 1.03, sz, garmentMats[(s + 2) % garmentMats.length]);
+    }
+    addWallCollider(bx - 1.8, bx + 0.6, bz - 1.9, bz + 1.9, baseY + 1.2);
+
+    // Hanging Garment Racks along North & South interior walls
+    for (const side of [-1, 1]) {
+      const rackZ = bz + side * (bd * 0.5 - 1.8);
+      for (const rx of [bx - 2.4, bx + 2.2]) {
+        // Steel frame + rail
+        addBox(3.4, 0.08, 0.08, rx, baseY + 1.85, rackZ, steelMat);
+        addBox(0.08, 1.85, 0.55, rx - 1.65, baseY + 0.93, rackZ, trimDarkMat);
+        addBox(0.08, 1.85, 0.55, rx + 1.65, baseY + 0.93, rackZ, trimDarkMat);
+        for (let g = 0; g < 6; g++) {
+          const gx = rx - 1.25 + g * 0.5;
+          addBox(0.14, 0.88, 0.46, gx, baseY + 1.32, rackZ, garmentMats[(g + (side > 0 ? 1 : 3)) % garmentMats.length]);
+        }
+        addWallCollider(rx - 1.75, rx + 1.75, rackZ - 0.42, rackZ + 0.42, baseY + 1.9);
+      }
+    }
+
+    // Fitting Mirror on South-East corner wall
+    addBox(1.5, 2.35, 0.12, bx + 2.4, baseY + 1.35, bz + bd * 0.5 - 0.65, trimDarkMat);
+    addBox(1.3, 2.15, 0.14, bx + 2.4, baseY + 1.35, bz + bd * 0.5 - 0.62, mirrorMat, false, false);
+
+    // Floating Rotating 3D Wardrobe / Hanger Emblem + Glowing Floor Ring in Center-East Aisle
+    const shopX = bx + 2.6;
+    const shopZ = bz;
+    const ringGeo = new THREE.RingGeometry(0.75, 0.98, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMesh = new THREE.Mesh(ringGeo, amberGlowMat);
+    ringMesh.position.set(shopX, baseY + 0.06, shopZ);
+    group.add(ringMesh);
+    disposables.push(ringGeo);
+
+    const clothesPivot = new THREE.Group();
+    clothesPivot.position.set(shopX, baseY + 1.34, shopZ);
+    group.add(clothesPivot);
+
+    const torsoPropGeo = new THREE.BoxGeometry(0.56, 0.62, 0.18);
+    const sleevePropGeo = new THREE.BoxGeometry(0.92, 0.2, 0.16);
+    const hangerHookGeo = new THREE.BoxGeometry(0.08, 0.22, 0.08);
+    disposables.push(torsoPropGeo, sleevePropGeo, hangerHookGeo);
+
+    const torsoProp = new THREE.Mesh(torsoPropGeo, amberGlowMat);
+    const sleeveProp = new THREE.Mesh(sleevePropGeo, amberGlowMat);
+    sleeveProp.position.set(0, 0.2, 0);
+    const hangerHook = new THREE.Mesh(hangerHookGeo, steelMat);
+    hangerHook.position.set(0, 0.42, 0);
+    clothesPivot.add(torsoProp, sleeveProp, hangerHook);
+
+    ctx.onClothesPoint?.({ x: shopX, y: baseY + 1.34, z: shopZ }, clothesPivot);
   }
 
   const zone: InteriorZone = {

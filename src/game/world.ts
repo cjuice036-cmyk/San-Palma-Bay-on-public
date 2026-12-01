@@ -75,6 +75,8 @@ export function buildSanPalmaWorld(
   let saveIconPivot: THREE.Group | null = null;
   let hospitalPoint: { x: number; y: number; z: number } | null = null;
   let hospitalIconPivot: THREE.Group | null = null;
+  let clothesPoint: { x: number; y: number; z: number } | null = null;
+  let clothesIconPivot: THREE.Group | null = null;
   let lemonadeStand: LemonadeStandInfo | null = null;
   const ramps: RampCollider[] = [
     // 1. Harbor Pier Stunt Ramp launching west into the bay
@@ -678,6 +680,7 @@ export function buildSanPalmaWorld(
         const isFinancialTower = isFinancialTowerBlock && bi === 0;
         const isLandingTower = cx === 90 && cz === -30 && bi === 0;
         const isZachMiggyHouse = cx === 150 && cz === -90 && bi === 0;
+        const isClothesShop = cx === 30 && cz === -90 && bi === 0;
 
         if (isZachMiggyHouse) {
           let houseStucco = stuccoMatCache.get(0xfef3c7);
@@ -704,7 +707,8 @@ export function buildSanPalmaWorld(
           isHospital ||
           isFinancialTower ||
           isLandingTower ||
-          isZachMiggyHouse
+          isZachMiggyHouse ||
+          isClothesShop
         ) {
           const interiorSpec = isCafe
             ? {
@@ -826,17 +830,29 @@ export function buildSanPalmaWorld(
                                   doorWidth: 3.6,
                                   doorHeight: 3.1,
                                 }
-                              : {
-                                  id: 'mart' as const,
-                                  name: 'Palma 24/7 Mart',
-                                  bw: 17,
-                                  bd: 24,
-                                  groundH: 4.4,
-                                  totalH: 14,
-                                  doorSide: 'S' as const,
-                                  doorWidth: 3.8,
-                                  doorHeight: 3.4,
-                                };
+                              : isClothesShop
+                                ? {
+                                    id: 'clothes' as const,
+                                    name: 'Marcieros Clothes Shop',
+                                    bw: 16,
+                                    bd: 24,
+                                    groundH: 4.8,
+                                    totalH: 18,
+                                    doorSide: 'W' as const,
+                                    doorWidth: 4.4,
+                                    doorHeight: 3.6,
+                                  }
+                                : {
+                                    id: 'mart' as const,
+                                    name: 'Palma 24/7 Mart',
+                                    bw: 17,
+                                    bd: 24,
+                                    groundH: 4.4,
+                                    totalH: 14,
+                                    doorSide: 'S' as const,
+                                    doorWidth: 3.8,
+                                    doorHeight: 3.4,
+                                  };
 
           buildEnterableBuilding(
             {
@@ -860,6 +876,10 @@ export function buildSanPalmaWorld(
               onHospitalPoint: (pt, pivot) => {
                 hospitalPoint = pt;
                 hospitalIconPivot = pivot;
+              },
+              onClothesPoint: (pt, pivot) => {
+                clothesPoint = pt;
+                clothesIconPivot = pivot;
               },
             },
             {
@@ -1753,6 +1773,7 @@ export function buildSanPalmaWorld(
       gymStations,
       savePoint,
       hospitalPoint,
+      clothesPoint,
       lemonadeStand,
       roadCoordsX,
       roadCoordsZ,
@@ -1779,6 +1800,10 @@ export function buildSanPalmaWorld(
       if (hospitalIconPivot && hospitalPoint) {
         hospitalIconPivot.rotation.y = -elapsed * 1.7;
         hospitalIconPivot.position.y = hospitalPoint.y + Math.sin(elapsed * 2.6 + 1.0) * 0.14;
+      }
+      if (clothesIconPivot && clothesPoint) {
+        clothesIconPivot.rotation.y = elapsed * 1.6;
+        clothesIconPivot.position.y = clothesPoint.y + Math.sin(elapsed * 2.5 + 0.5) * 0.14;
       }
     },
     updateAtmosphere: (

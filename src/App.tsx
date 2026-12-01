@@ -4,12 +4,16 @@ import { LoadingScreen } from './components/LoadingScreen';
 import { MainMenu } from './components/MainMenu';
 import { PhoneOverlay } from './components/PhoneOverlay';
 import { CHARACTER_SPECS, toCharacterHudProfiles } from './game/characters';
+import { getDefaultClothingForCharacter, type ShirtBrandId } from './game/clothes';
 import {
   resolveQualityPreset,
   SanPalmaEngine,
   SAVE_STORAGE_KEY,
 } from './game/engine';
-import { checkMultiplayerOnline } from './game/multiplayerClient';
+import {
+  checkMultiplayerOnline,
+  type MultiplayerConnectResult,
+} from './game/multiplayerClient';
 import type { RadioStationId } from './game/radio';
 import {
   CameraFilter,
@@ -112,6 +116,11 @@ const INITIAL_HUD: HudSnapshot = {
   nearSavePoint: false,
   nearLemonadeStand: false,
   nearHospitalAid: false,
+  nearClothesShop: false,
+  clothesShopOpen: false,
+  activeClothing: getDefaultClothingForCharacter('marc'),
+  ownedOutfits: ['default'],
+  ownedBrands: ['none'],
   nearElevatorLabel: null,
   kirsMissionStatus: 'available',
   kirsLemonadesSold: 0,
@@ -122,13 +131,9 @@ const INITIAL_HUD: HudSnapshot = {
   multiplayerOnlineCount: 0,
   multiplayerConnected: false,
   multiplayerLastAutosaveAt: null,
-  multiplayerVoiceJoined: false,
-  multiplayerVoiceMuted: false,
-  multiplayerVoiceSpeaking: false,
-  multiplayerVoicePeersCount: 0,
-  multiplayerVoiceError: null,
   remotePlayerTags: [],
   multiplayerChat: [],
+  multiplayerLeaderboard: [],
 };
 
 const INITIAL_SOCIAL_POSTS: SocialPost[] = [
@@ -352,11 +357,11 @@ export default function App() {
   );
   const [savedGame, setSavedGame] = useState<SanPalmaSaveData | null>(readSavedGame);
   const pendingLoadSaveRef = useRef<SanPalmaSaveData | null>(null);
-  const pendingMultiplayerRef = useRef<{
-    serverCode: string;
-    serverName: string;
-    playerName: string;
-  } | null>(null);
+  const pendingMultiplayerRef = useRef<
+    (MultiplayerConnectResult & {
+      playerName: string;
+    }) | null
+  >(null);
   const initialVolumeRef = useRef(volume);
   const initialQualityRef = useRef(qualityPreset);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
@@ -419,6 +424,10 @@ export default function App() {
             characters: [...snapshot.characters],
             remotePlayerTags: [...snapshot.remotePlayerTags],
             multiplayerChat: [...snapshot.multiplayerChat],
+            multiplayerLeaderboard: [...snapshot.multiplayerLeaderboard],
+            ownedOutfits: [...snapshot.ownedOutfits],
+            ownedBrands: [...snapshot.ownedBrands],
+            activeClothing: { ...snapshot.activeClothing },
           });
         },
         {
@@ -866,11 +875,12 @@ export default function App() {
   }, []);
 
   const handleStartMultiplayer = useCallback(
-    (cfg: { serverCode: string; serverName: string; playerName: string }) => {
+    (session: MultiplayerConnectResult & { playerName: string }) => {
       engineRef.current?.audio.unlock();
       engineRef.current?.audio.startLoadingMusic();
       pendingLoadSaveRef.current = null;
-      pendingMultiplayerRef.current = cfg;
+      pendingMultiplayerRef.current?.client.disconnect();
+      pendingMultiplayerRef.current = session;
       setScreen('loading');
     },
     [],
@@ -914,20 +924,36 @@ export default function App() {
     engineRef.current?.healAtHospital();
   }, []);
 
+  const handleOpenClothesShop = useCallback(() => {
+    engineRef.current?.openClothesShop();
+  }, []);
+
+  const handleCloseClothesShop = useCallback(() => {
+    engineRef.current?.closeClothesShop();
+  }, []);
+
+  const handleBuyOutfit = useCallback((outfitId: string) => {
+    engineRef.current?.buyOrEquipOutfit(outfitId);
+  }, []);
+
+  const handleBuyBrand = useCallback((brandId: ShirtBrandId) => {
+    engineRef.current?.buyOrEquipBrand(brandId);
+  }, []);
+
+  const handleBuyShirtColor = useCallback((color: number) => {
+    engineRef.current?.buyOrEquipShirtColor(color);
+  }, []);
+
+  const handleBuyPantsColor = useCallback((color: number) => {
+    engineRef.current?.buyOrEquipPantsColor(color);
+  }, []);
+
   const handleUseElevator = useCallback(() => {
     engineRef.current?.useNearestElevator();
   }, []);
 
   const handleSendMultiplayerChat = useCallback((text: string) => {
     engineRef.current?.sendMultiplayerChat(text);
-  }, []);
-
-  const handleToggleVoice = useCallback(() => {
-    engineRef.current?.toggleMultiplayerVoice();
-  }, []);
-
-  const handleToggleVoiceMute = useCallback(() => {
-    engineRef.current?.toggleMultiplayerVoiceMute();
   }, []);
 
   const handleLeaveMultiplayer = useCallback(() => {
@@ -1026,10 +1052,14 @@ export default function App() {
                 onSaveGame={handleSaveGame}
                 onBuyLemonade={handleBuyLemonade}
                 onHospitalHeal={handleHospitalHeal}
+                onOpenClothesShop={handleOpenClothesShop}
+                onCloseClothesShop={handleCloseClothesShop}
+                onBuyOutfit={handleBuyOutfit}
+                onBuyBrand={handleBuyBrand}
+                onBuyShirtColor={handleBuyShirtColor}
+                onBuyPantsColor={handleBuyPantsColor}
                 onUseElevator={handleUseElevator}
                 onSendMultiplayerChat={handleSendMultiplayerChat}
-                onToggleVoice={handleToggleVoice}
-                onToggleVoiceMute={handleToggleVoiceMute}
                 onLeaveMultiplayer={handleLeaveMultiplayer}
               />
 

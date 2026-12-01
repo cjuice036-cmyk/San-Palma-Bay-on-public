@@ -13,8 +13,6 @@ import {
   Gamepad2,
   LogOut,
   MessageSquare,
-  Mic,
-  MicOff,
   Moon,
   RotateCcw,
   Send,
@@ -22,6 +20,7 @@ import {
   Smartphone,
   Star,
   Sun,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -35,7 +34,9 @@ import {
   WeatherType,
 } from '../game/types';
 import type { RadioStationId } from '../game/radio';
+import type { ShirtBrandId } from '../game/clothes';
 import { CharacterPortrait, CharacterWheel } from './CharacterWheel';
+import { ClothesShopModal } from './ClothesShopModal';
 import { Minimap } from './Minimap';
 import { MobileControls } from './MobileControls';
 import { RadioHudWidget, RadioNotificationBanner } from './RadioTuner';
@@ -83,10 +84,14 @@ interface GameHUDProps {
   onSaveGame: () => void;
   onBuyLemonade: () => void;
   onHospitalHeal: () => void;
+  onOpenClothesShop: () => void;
+  onCloseClothesShop: () => void;
+  onBuyOutfit: (outfitId: string) => void;
+  onBuyBrand: (brandId: ShirtBrandId) => void;
+  onBuyShirtColor: (color: number) => void;
+  onBuyPantsColor: (color: number) => void;
   onUseElevator: () => void;
   onSendMultiplayerChat: (text: string) => void;
-  onToggleVoice: () => void;
-  onToggleVoiceMute: () => void;
   onLeaveMultiplayer: () => void;
 }
 
@@ -158,16 +163,25 @@ export function GameHUD({
   onSaveGame,
   onBuyLemonade,
   onHospitalHeal,
+  onOpenClothesShop,
+  onCloseClothesShop,
+  onBuyOutfit,
+  onBuyBrand,
+  onBuyShirtColor,
+  onBuyPantsColor,
   onUseElevator,
   onSendMultiplayerChat,
-  onToggleVoice,
-  onToggleVoiceMute,
   onLeaveMultiplayer,
 }: GameHUDProps) {
   const [controlsOpen, setControlsOpen] = useState(true);
   const [chatOpen, setChatOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState<boolean | null>(null);
   const [chatDraft, setChatDraft] = useState('');
   const [copiedRoomCode, setCopiedRoomCode] = useState(false);
+
+  const isLeaderboardOpen = leaderboardOpen ?? !isPhone;
+  const selfLeaderboardRank =
+    hud.multiplayerLeaderboard.findIndex((entry) => entry.isSelf) + 1;
 
   const handleCopyServerCode = () => {
     if (!hud.multiplayerServerCode) return;
@@ -600,7 +614,7 @@ export function GameHUD({
                 <button
                   type="button"
                   onClick={handleCopyServerCode}
-                  title="Copy Server Code"
+                  title="Copy Room Code"
                   className="flex items-center gap-1 rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-white/15"
                 >
                   {copiedRoomCode ? (
@@ -622,9 +636,28 @@ export function GameHUD({
                         : 'bg-amber-500/15 text-amber-200'
                     }`}
                   >
-                    {hud.multiplayerLastAutosaveAt ? 'Server Autosaved' : 'Save at $2,000+'}
+                    {hud.multiplayerLastAutosaveAt ? 'Room Autosaved' : 'Save at $2,000+'}
                   </span>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setLeaderboardOpen((prev) => !(prev ?? !isPhone))}
+                  title="Toggle Room Leaderboard"
+                  className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                    isLeaderboardOpen
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                      : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/15'
+                  }`}
+                >
+                  <Trophy className="h-3 w-3 text-amber-300" />
+                  <span>
+                    {isPhone
+                      ? selfLeaderboardRank > 0
+                        ? `#${selfLeaderboardRank}`
+                        : 'Top'
+                      : 'Leaderboard'}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setChatOpen((prev) => !prev)}
@@ -637,71 +670,94 @@ export function GameHUD({
                   <MessageSquare className="h-3 w-3" />
                   <span>Chat</span>
                 </button>
-                {!hud.multiplayerVoiceJoined ? (
-                  <button
-                    type="button"
-                    onClick={onToggleVoice}
-                    title="Join Voice Chat (M)"
-                    className="flex items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
-                  >
-                    <Mic className="h-3 w-3" />
-                    <span>Voice</span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={onToggleVoiceMute}
-                      title={hud.multiplayerVoiceMuted ? 'Unmute Mic (M)' : 'Mute Mic (M)'}
-                      className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
-                        hud.multiplayerVoiceMuted
-                          ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
-                          : hud.multiplayerVoiceSpeaking
-                            ? 'border-emerald-300 bg-emerald-500/35 text-emerald-100'
-                            : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
-                      }`}
-                    >
-                      {hud.multiplayerVoiceMuted ? (
-                        <MicOff className="h-3 w-3 text-amber-300" />
-                      ) : (
-                        <Mic
-                          className={`h-3 w-3 ${
-                            hud.multiplayerVoiceSpeaking ? 'text-emerald-200 animate-pulse' : 'text-emerald-300'
-                          }`}
-                        />
-                      )}
-                      <span>
-                        {hud.multiplayerVoiceMuted
-                          ? isPhone
-                            ? 'Muted'
-                            : 'Muted [M]'
-                          : hud.multiplayerVoiceSpeaking
-                            ? 'Talking'
-                            : isPhone
-                              ? 'Mic On'
-                              : 'Mic On [M]'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onToggleVoice}
-                      title="Disconnect Voice Chat"
-                      className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-white/15 hover:text-white"
-                    >
-                      {isPhone ? 'Off' : 'Leave Mic'}
-                    </button>
-                  </div>
-                )}
                 <button
                   type="button"
                   onClick={onLeaveMultiplayer}
-                  title="Leave Multiplayer Server"
+                  title="Leave Multiplayer Room"
                   className="flex items-center gap-1 rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/30"
                 >
                   <LogOut className="h-3 w-3" />
                   {!isPhone && <span>Leave</span>}
                 </button>
               </div>
+
+              {isLeaderboardOpen && hud.multiplayerLeaderboard.length > 0 && (
+                <div
+                  className={`flex flex-col border border-amber-400/35 shadow-2xl ${
+                    isPhone ? 'w-56 rounded-lg p-2' : 'w-72 rounded-xl p-2.5'
+                  }`}
+                  style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                >
+                  <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+                    <div className="flex items-center gap-1.5">
+                      <Trophy className="h-3.5 w-3.5 text-amber-300" />
+                      <span className="text-[10px] font-bold tracking-wider uppercase text-amber-200">
+                        Room Leaderboard
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-semibold text-slate-400 tabular-nums">
+                      {hud.multiplayerLeaderboard.length} Online
+                    </span>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto flex flex-col gap-1 pr-0.5">
+                    {hud.multiplayerLeaderboard.map((entry, idx) => {
+                      const rank = idx + 1;
+                      const dotColor =
+                        entry.character === 'miggy'
+                          ? '#f43f5e'
+                          : entry.character === 'zach'
+                            ? '#10b981'
+                            : '#38bdf8';
+                      return (
+                        <div
+                          key={entry.id}
+                          className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] ${
+                            entry.isSelf
+                              ? 'border border-cyan-400/40 bg-cyan-500/15'
+                              : 'bg-white/5'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`w-4 shrink-0 font-mono text-[10px] font-bold tabular-nums ${
+                                rank === 1
+                                  ? 'text-amber-300'
+                                  : rank === 2
+                                    ? 'text-slate-200'
+                                    : rank === 3
+                                      ? 'text-amber-500'
+                                      : 'text-slate-400'
+                              }`}
+                            >
+                              #{rank}
+                            </span>
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: dotColor }}
+                            />
+                            <span className="truncate font-semibold text-white">
+                              {entry.name}
+                            </span>
+                            {entry.isSelf && (
+                              <span className="shrink-0 rounded bg-cyan-400/20 px-1 py-0.2 text-[8.5px] font-bold uppercase text-cyan-200">
+                                You
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
+                            <span className="font-bold text-emerald-300">
+                              ${entry.cash.toLocaleString()}
+                            </span>
+                            <span className="text-amber-300/90">
+                              {entry.respect} RP
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {chatOpen && (
                 <div
@@ -1210,6 +1266,23 @@ export function GameHUD({
         />
       )}
 
+      {/* Marcieros Clothes Shop Modal */}
+      {hud.clothesShopOpen && !hud.wasted && (
+        <ClothesShopModal
+          characterName={hud.activeCharacterName}
+          cash={hud.cash}
+          activeClothing={hud.activeClothing}
+          ownedOutfits={hud.ownedOutfits}
+          ownedBrands={hud.ownedBrands}
+          isPhone={isPhone}
+          onClose={onCloseClothesShop}
+          onSelectOutfit={onBuyOutfit}
+          onSelectBrand={onBuyBrand}
+          onSelectShirtColor={onBuyShirtColor}
+          onSelectPantsColor={onBuyPantsColor}
+        />
+      )}
+
       {/* 3D-Projected Floating NPC Speech Bubbles */}
       {!hud.wasted &&
         hud.speechBubbles.map((bubble) => {
@@ -1283,26 +1356,11 @@ export function GameHUD({
               }}
             >
               <div
-                className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold shadow-lg whitespace-nowrap ${
-                  tag.voiceSpeaking
-                    ? 'border-emerald-400 text-emerald-100'
-                    : 'border-cyan-400/60 text-cyan-100'
-                }`}
+                className="flex items-center gap-1 rounded-md border border-cyan-400/60 px-2 py-0.5 text-[10px] font-bold text-cyan-100 shadow-lg whitespace-nowrap"
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
               >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    tag.voiceSpeaking ? 'bg-emerald-300 animate-ping' : 'bg-emerald-400'
-                  }`}
-                />
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 <span>{tag.name}</span>
-                {tag.voiceSpeaking ? (
-                  <Mic className="h-2.5 w-2.5 text-emerald-300" />
-                ) : tag.voiceEnabled && tag.voiceMuted ? (
-                  <MicOff className="h-2.5 w-2.5 text-slate-400" />
-                ) : tag.voiceEnabled ? (
-                  <Mic className="h-2.5 w-2.5 text-cyan-300/75" />
-                ) : null}
               </div>
             </div>
           );
@@ -1513,6 +1571,15 @@ export function GameHUD({
                   type="button"
                   onClick={onHospitalHeal}
                   className="pointer-events-auto rounded-lg border border-emerald-400/80 px-4 py-2 text-sm font-semibold text-emerald-200 shadow-lg transition-colors hover:bg-emerald-500/25 focus-visible:outline-2 focus-visible:outline-emerald-400"
+                  style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
+                >
+                  {hud.actionPrompt}
+                </button>
+              ) : hud.nearClothesShop ? (
+                <button
+                  type="button"
+                  onClick={onOpenClothesShop}
+                  className="pointer-events-auto rounded-lg border border-amber-400/80 px-4 py-2 text-sm font-semibold text-amber-200 shadow-lg transition-colors hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-amber-400"
                   style={{ backgroundColor: 'rgba(9, 13, 22, 0.9)' }}
                 >
                   {hud.actionPrompt}
@@ -1816,9 +1883,9 @@ export function GameHUD({
       ) : (
         /* Mobile/Touch Mode: Subtitle + Context prompt centered above thumb controls + GTA SA Touch Overlay */
         <>
-          {(hud.activeSubtitle || hud.actionPrompt || hud.talkChoiceTarget) && !hud.wasted && (
+          {(hud.activeSubtitle || hud.actionPrompt || hud.talkChoiceTarget) && !hud.wasted && !hud.clothesShopOpen && (
             <div
-              className={`pointer-events-none fixed left-1/2 flex -translate-x-1/2 flex-col items-center ${
+              className={`pointer-events-none fixed left-1/2 z-20 flex -translate-x-1/2 flex-col items-center ${
                 isPhone ? 'bottom-28 gap-1' : 'bottom-48 gap-2'
               }`}
             >
@@ -1919,6 +1986,17 @@ export function GameHUD({
                   >
                     {hud.actionPrompt}
                   </button>
+                ) : hud.nearClothesShop ? (
+                  <button
+                    type="button"
+                    onClick={onOpenClothesShop}
+                    className={`pointer-events-auto touch-manipulation rounded-lg border border-amber-400/80 font-semibold text-amber-200 shadow-lg whitespace-nowrap active:scale-95 ${
+                      isPhone ? 'px-3 py-1.5 text-[11px]' : 'px-4 py-2.5 text-sm'
+                    }`}
+                    style={{ backgroundColor: 'rgba(9, 13, 22, 0.92)' }}
+                  >
+                    Tap to Open Clothes Shop
+                  </button>
                 ) : hud.nearElevatorLabel ? (
                   <button
                     type="button"
@@ -1988,7 +2066,7 @@ export function GameHUD({
             </div>
           )}
 
-          {!hud.wasted && (
+          {!hud.wasted && !hud.clothesShopOpen && (
             <MobileControls
               isPhone={isPhone}
               inVehicle={hud.inVehicle}
@@ -2005,6 +2083,7 @@ export function GameHUD({
               nearSavePoint={hud.nearSavePoint}
               nearLemonadeStand={hud.nearLemonadeStand}
               nearHospitalAid={hud.nearHospitalAid}
+              nearClothesShop={hud.nearClothesShop}
               nearElevatorLabel={hud.nearElevatorLabel}
               canInteractKirsMission={hud.canInteractKirsMission}
               kirsMissionStatus={hud.kirsMissionStatus}
@@ -2023,6 +2102,7 @@ export function GameHUD({
               onSaveGame={onSaveGame}
               onBuyLemonade={onBuyLemonade}
               onHospitalHeal={onHospitalHeal}
+              onOpenClothesShop={onOpenClothesShop}
               onUseElevator={onUseElevator}
               onRagdollDive={onRagdollDive}
               onDriveInputChange={onDriveInputChange}

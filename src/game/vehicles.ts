@@ -1281,7 +1281,12 @@ export class Vehicle {
   }
 
   public setDriverDoorAngle(targetAngle: number): void {
-    this.driverDoorTargetAngle = THREE.MathUtils.clamp(targetAngle, 0, 1.12);
+    this.driverDoorTargetAngle = THREE.MathUtils.clamp(targetAngle, 0, 1.26);
+  }
+
+  public joltCabin(vyImpulse = -0.85, rollImpulse = 0): void {
+    this.suspVelY += vyImpulse;
+    this.roll += rollImpulse;
   }
 
   public setRearDoorsAngle(targetAngle: number): void {
@@ -1295,7 +1300,7 @@ export class Vehicle {
       this.driverDoorAngle = THREE.MathUtils.damp(
         this.driverDoorAngle,
         this.driverDoorTargetAngle,
-        14,
+        17,
         dt,
       );
       if (Math.abs(this.driverDoorAngle - this.driverDoorTargetAngle) <= 0.004) {

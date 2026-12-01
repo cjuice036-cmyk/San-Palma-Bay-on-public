@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ShirtBrandId } from './clothes';
 import { LocomotionState, WorldQuery } from './types';
 
 export interface HumanoidAppearance {
@@ -7,6 +8,7 @@ export interface HumanoidAppearance {
   pantsColor: number;
   shoeColor: number;
   hairColor: number;
+  shirtBrand?: ShirtBrandId;
   gender?: 'male' | 'female';
   hairStyle?: 'short' | 'long' | 'ponytail' | 'bob';
   hasSunglasses?: boolean;
@@ -70,6 +72,146 @@ function getSharedMat<T extends THREE.Material>(
   return mat;
 }
 
+function getShirtBrandMaterial(brand: ShirtBrandId): THREE.MeshStandardMaterial | null {
+  if (brand === 'none') return null;
+  return getSharedMat(`shirt-brand-back-${brand}`, () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 256, 256);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      if (brand === 'marcieros') {
+        // Dark high-contrast emblem plate behind bold gold/cream typography
+        ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(14, 38, 228, 176, 16);
+        ctx.fill();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(20, 44, 216, 164);
+
+        // Diamond crown mark
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(128, 60);
+        ctx.lineTo(148, 84);
+        ctx.lineTo(128, 108);
+        ctx.lineTo(108, 84);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(42, 118, 172, 4);
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '900 31px system-ui, sans-serif';
+        ctx.fillText('MARCIEROS', 128, 148);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '700 15px system-ui, sans-serif';
+        ctx.fillText('SAN PALMA · EST. 96', 128, 182);
+      } else if (brand === 'palma_club') {
+        ctx.fillStyle = 'rgba(6, 30, 38, 0.78)';
+        ctx.beginPath();
+        ctx.arc(128, 126, 94, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#2dd4bf';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+
+        ctx.fillStyle = '#2dd4bf';
+        ctx.font = '900 26px system-ui, sans-serif';
+        ctx.fillText('PALMA', 128, 108);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '900 28px system-ui, sans-serif';
+        ctx.fillText('CLUB', 128, 140);
+        ctx.fillStyle = '#99f6e4';
+        ctx.font = '700 13px system-ui, sans-serif';
+        ctx.fillText('OCEAN BEACH', 128, 174);
+      } else if (brand === 'bay_athletics') {
+        ctx.fillStyle = 'rgba(12, 24, 48, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(18, 46, 220, 160, 14);
+        ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(24, 52, 208, 148);
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '900 44px system-ui, sans-serif';
+        ctx.fillText('BAY', 128, 100);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '900 48px system-ui, sans-serif';
+        ctx.fillText('88', 128, 150);
+        ctx.fillStyle = '#bae6fd';
+        ctx.font = '700 13px system-ui, sans-serif';
+        ctx.fillText('ATHLETICS DEPT', 128, 184);
+      } else if (brand === 'crown_co') {
+        ctx.fillStyle = 'rgba(18, 16, 12, 0.8)';
+        ctx.beginPath();
+        ctx.roundRect(18, 44, 220, 168, 16);
+        ctx.fill();
+        ctx.strokeStyle = '#eab308';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(24, 50, 208, 156);
+
+        // Crown silhouette
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.moveTo(82, 112);
+        ctx.lineTo(90, 72);
+        ctx.lineTo(112, 94);
+        ctx.lineTo(128, 66);
+        ctx.lineTo(144, 94);
+        ctx.lineTo(166, 72);
+        ctx.lineTo(174, 112);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#fef9c3';
+        ctx.font = '800 28px Georgia, serif';
+        ctx.fillText('CROWN CO.', 128, 146);
+        ctx.fillStyle = '#eab308';
+        ctx.font = '700 13px system-ui, sans-serif';
+        ctx.fillText('UPTOWN ATELIER', 128, 180);
+      } else if (brand === 'sunset_supply') {
+        ctx.fillStyle = 'rgba(24, 10, 22, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(18, 44, 220, 166, 16);
+        ctx.fill();
+
+        ctx.fillStyle = '#fb7185';
+        ctx.fillRect(36, 66, 184, 14);
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(36, 86, 184, 10);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(36, 102, 184, 7);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 34px system-ui, sans-serif';
+        ctx.fillText('SUNSET', 128, 144);
+        ctx.fillStyle = '#fda4af';
+        ctx.font = '700 14px system-ui, sans-serif';
+        ctx.fillText('WEST COAST SUPPLY', 128, 178);
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({
+      map: tex,
+      transparent: true,
+      alphaTest: 0.08,
+      roughness: 0.72,
+      metalness: 0.06,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+  });
+}
+
 export class HumanoidRig {
   public readonly root = new THREE.Group();
   // Animated hierarchy
@@ -93,7 +235,7 @@ export class HumanoidRig {
   private rdPelvisMesh: THREE.Mesh | null = null;
   private rdTorsoMesh: THREE.Mesh | null = null;
   private rdHeadGroup: THREE.Group | null = null;
-  private rdLimbMeshes: { mesh: THREE.Mesh; a: number; b: number; len: number }[] = [];
+  private rdLimbMeshes: { mesh: THREE.Mesh; a: number; b: number; len: number; slot?: 'shirt' | 'pants' }[] = [];
   private rdVisualsBuilt = false;
 
   // Ragdoll physics state
@@ -124,6 +266,9 @@ export class HumanoidRig {
   public punchSide: 1 | -1 = -1;
   private doorReach = 0;
   private carjackGrab = 0;
+  private stealAction: 'none' | 'elbow_smash' | 'reach_unlock' | 'yank_driver' | 'climb_car' | 'climb_bike' = 'none';
+  private stealActionProgress = 0;
+  private readonly idleSeed = Math.random() * 14;
   private umbrellaGroup: THREE.Group | null = null;
   private umbrellaCanopy: THREE.Mesh | null = null;
   private umbrellaActive = false;
@@ -140,6 +285,10 @@ export class HumanoidRig {
   private shoulderBar!: THREE.Mesh;
   private lUpperArmMesh!: THREE.Mesh;
   private rUpperArmMesh!: THREE.Mesh;
+  private backStickerMesh!: THREE.Mesh;
+  private shirtBrand: ShirtBrandId = 'none';
+  private pantsMeshes: THREE.Mesh[] = [];
+  private shoeMeshes: THREE.Mesh[] = [];
   private torsoSkinGroup = new THREE.Group();
   private torsoSkinBuilt = false;
   private abBlocks: THREE.Mesh[] = [];
@@ -177,6 +326,7 @@ export class HumanoidRig {
     torsoZ: 0,
     headX: 0,
     headY: 0,
+    headZ: 0,
     lShX: 0,
     lShY: 0,
     lShZ: 0.08,
@@ -500,6 +650,7 @@ export class HumanoidRig {
     );
     pelvisMesh.scale.set(isFemale ? 1.2 : 1.18, 0.85, isFemale ? 0.92 : 0.88);
     this.pelvis.add(pelvisMesh);
+    this.pantsMeshes.push(pelvisMesh);
 
     // Torso
     this.torso.position.set(0, 0.08, 0);
@@ -522,6 +673,37 @@ export class HumanoidRig {
     chestMesh.position.y = 0.24;
     this.torso.add(chestMesh);
     this.chestMesh = chestMesh;
+
+    // Back-of-shirt curved brand print/sticker mesh (visible cleanly on shirt back -Z)
+    this.shirtBrand = appearance.shirtBrand ?? 'none';
+    const initialBrandMat = getShirtBrandMaterial(this.shirtBrand);
+    const backStickerGeo = getSharedGeo(
+      isFemale ? 'back-sticker-f' : 'back-sticker-m',
+      () =>
+        new THREE.CylinderGeometry(
+          isFemale ? 0.151 : 0.181,
+          isFemale ? 0.130 : 0.154,
+          0.26,
+          12,
+          1,
+          true,
+          Math.PI - 0.62,
+          1.24,
+        ),
+    );
+    this.backStickerMesh = new THREE.Mesh(
+      backStickerGeo,
+      initialBrandMat ?? shirtMat,
+    );
+    this.backStickerMesh.position.y = 0.27;
+    this.backStickerMesh.scale.set(
+      this.baseChestScaleX * 1.04,
+      1,
+      this.baseChestScaleZ * 1.05,
+    );
+    this.backStickerMesh.visible = Boolean(initialBrandMat);
+    this.backStickerMesh.receiveShadow = true;
+    this.torso.add(this.backStickerMesh);
 
     const shoulderBar = makeShadowed(
       getSharedGeo(isFemale ? 'shbar-f' : 'shbar-m', () =>
@@ -673,6 +855,7 @@ export class HumanoidRig {
       const thigh = makeShadowed(thighGeo, pantsMat);
       thigh.position.y = -0.21;
       hipPivot.add(thigh);
+      this.pantsMeshes.push(thigh);
 
       kneePivot.position.set(0, -0.42, 0);
       hipPivot.add(kneePivot);
@@ -680,6 +863,7 @@ export class HumanoidRig {
       const shin = makeShadowed(shinGeo, pantsMat);
       shin.position.y = -0.2;
       kneePivot.add(shin);
+      this.pantsMeshes.push(shin);
 
       anklePivot.position.set(0, -0.41, 0);
       kneePivot.add(anklePivot);
@@ -687,6 +871,7 @@ export class HumanoidRig {
       const shoe = makeShadowed(shoeGeo, shoeMat);
       shoe.position.set(0, -0.02, 0.045);
       anklePivot.add(shoe);
+      this.shoeMeshes.push(shoe);
     };
 
     buildLeg(1, this.lHip, this.lKnee, this.lAnkle);
@@ -935,6 +1120,7 @@ export class HumanoidRig {
       radius: number,
       len: number,
       mat: THREE.Material,
+      slot?: 'shirt' | 'pants',
     ) => {
       const key = `rd-limb-${radius.toFixed(3)}-${len.toFixed(2)}`;
       const mesh = makeRdMesh(
@@ -945,17 +1131,17 @@ export class HumanoidRig {
         mat,
       );
       this.ragdollGroup.add(mesh);
-      this.rdLimbMeshes.push({ mesh, a, b, len });
+      this.rdLimbMeshes.push({ mesh, a, b, len, slot });
     };
 
-    addRdLimb(N_L_SHOULDER, N_L_ELBOW, 0.05, 0.28, shirtMat);
-    addRdLimb(N_R_SHOULDER, N_R_ELBOW, 0.05, 0.28, shirtMat);
+    addRdLimb(N_L_SHOULDER, N_L_ELBOW, 0.05, 0.28, shirtMat, 'shirt');
+    addRdLimb(N_R_SHOULDER, N_R_ELBOW, 0.05, 0.28, shirtMat, 'shirt');
     addRdLimb(N_L_ELBOW, N_L_HAND, 0.042, 0.26, skinMat);
     addRdLimb(N_R_ELBOW, N_R_HAND, 0.042, 0.26, skinMat);
-    addRdLimb(N_PELVIS, N_L_KNEE, 0.072, 0.42, pantsMat);
-    addRdLimb(N_PELVIS, N_R_KNEE, 0.072, 0.42, pantsMat);
-    addRdLimb(N_L_KNEE, N_L_FOOT, 0.056, 0.41, pantsMat);
-    addRdLimb(N_R_KNEE, N_R_FOOT, 0.056, 0.41, pantsMat);
+    addRdLimb(N_PELVIS, N_L_KNEE, 0.072, 0.42, pantsMat, 'pants');
+    addRdLimb(N_PELVIS, N_R_KNEE, 0.072, 0.42, pantsMat, 'pants');
+    addRdLimb(N_L_KNEE, N_L_FOOT, 0.056, 0.41, pantsMat, 'pants');
+    addRdLimb(N_R_KNEE, N_R_FOOT, 0.056, 0.41, pantsMat, 'pants');
   }
 
   public startRagdoll(
@@ -1194,6 +1380,14 @@ export class HumanoidRig {
     this.carjackGrab = THREE.MathUtils.clamp(amount, 0, 1);
   }
 
+  public setStealAnimation(
+    action: 'none' | 'elbow_smash' | 'reach_unlock' | 'yank_driver' | 'climb_car' | 'climb_bike',
+    progress: number,
+  ): void {
+    this.stealAction = action;
+    this.stealActionProgress = THREE.MathUtils.clamp(progress, 0, 1);
+  }
+
   public setTalkEmotion(emotion: 'calm' | 'angry'): void {
     this.talkEmotion = emotion;
   }
@@ -1309,6 +1503,94 @@ export class HumanoidRig {
     this.meleeSwingTimer = this.meleeSwingDuration;
   }
 
+  public setClothingStyle(style: {
+    shirtColor: number;
+    pantsColor: number;
+    shoeColor: number;
+    shirtBrand: ShirtBrandId;
+  }): void {
+    this.appearance.shirtColor = style.shirtColor;
+    this.appearance.pantsColor = style.pantsColor;
+    this.appearance.shoeColor = style.shoeColor;
+    this.appearance.shirtBrand = style.shirtBrand;
+    this.shirtBrand = style.shirtBrand;
+
+    const shirtMat = getSharedMat(
+      `shirt-${style.shirtColor}`,
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: style.shirtColor,
+          roughness: 0.85,
+          metalness: 0.05,
+        }),
+    );
+    const pantsMat = getSharedMat(
+      `pants-${style.pantsColor}`,
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: style.pantsColor,
+          roughness: 0.88,
+          metalness: 0.04,
+        }),
+    );
+    const shoeMat = getSharedMat(
+      `shoe-${style.shoeColor}`,
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: style.shoeColor,
+          roughness: 0.5,
+          metalness: 0.08,
+        }),
+    );
+
+    this.sharedPalette.shirtMat = shirtMat;
+    this.sharedPalette.pantsMat = pantsMat;
+    this.sharedPalette.shoeMat = shoeMat;
+
+    this.chestMesh.material = shirtMat;
+    this.shoulderBar.material = shirtMat;
+    this.lUpperArmMesh.material = shirtMat;
+    this.rUpperArmMesh.material = shirtMat;
+    for (let i = 0; i < this.abBlocks.length; i++) {
+      this.abBlocks[i].material = shirtMat;
+    }
+    if (this.abContourMat) {
+      const shirtBaseCol = new THREE.Color(style.shirtColor);
+      const abContourColor =
+        shirtBaseCol.r + shirtBaseCol.g + shirtBaseCol.b < 0.22
+          ? shirtBaseCol.clone().lerp(new THREE.Color(0x475569), 0.28)
+          : shirtBaseCol.clone().multiplyScalar(0.72);
+      this.abContourMat.color.copy(abContourColor);
+    }
+
+    for (let i = 0; i < this.pantsMeshes.length; i++) {
+      this.pantsMeshes[i].material = pantsMat;
+    }
+    for (let i = 0; i < this.shoeMeshes.length; i++) {
+      this.shoeMeshes[i].material = shoeMat;
+    }
+
+    if (this.rdTorsoMesh) {
+      this.rdTorsoMesh.material = shirtMat;
+    }
+    if (this.rdPelvisMesh) {
+      this.rdPelvisMesh.material = pantsMat;
+    }
+    for (let i = 0; i < this.rdLimbMeshes.length; i++) {
+      const item = this.rdLimbMeshes[i];
+      if (item.slot === 'shirt') item.mesh.material = shirtMat;
+      else if (item.slot === 'pants') item.mesh.material = pantsMat;
+    }
+
+    const brandMat = getShirtBrandMaterial(style.shirtBrand);
+    if (brandMat) {
+      this.backStickerMesh.material = brandMat;
+      this.backStickerMesh.visible = true;
+    } else {
+      this.backStickerMesh.visible = false;
+    }
+  }
+
   public setFitnessLevel(level: number): void {
     this.fitnessLevel = THREE.MathUtils.clamp(level, 0, 100);
     const t = THREE.MathUtils.clamp((this.fitnessLevel - 10) / 90, 0, 1);
@@ -1318,6 +1600,11 @@ export class HumanoidRig {
       this.baseChestScaleX * (1 + t * 0.12),
       1,
       this.baseChestScaleZ * (1 + t * 0.1),
+    );
+    this.backStickerMesh.scale.set(
+      this.baseChestScaleX * (1 + t * 0.12) * 1.04,
+      1,
+      this.baseChestScaleZ * (1 + t * 0.1) * 1.05,
     );
     this.shoulderBar.scale.set(1 + t * 0.12, 1 + t * 0.14, 1 + t * 0.12);
     this.lUpperArmMesh.scale.set(1 + t * 0.24, 1, 1 + t * 0.24);
@@ -1399,6 +1686,7 @@ export class HumanoidRig {
     let tTorsoZ = 0;
     let tHeadX = 0;
     let tHeadY = 0;
+    let tHeadZ = 0;
 
     let tLShX = 0;
     let tLShY = 0;
@@ -1524,11 +1812,32 @@ export class HumanoidRig {
       }
       blendRate = 18;
     } else if (state === 'idle') {
-      const breath = Math.sin(elapsed * 2.1);
-      const weightShift = Math.sin(elapsed * 0.75);
-      tPelvisY = 0.92 + breath * 0.008;
-      tPelvisRotZ = weightShift * 0.02;
-      tTorsoX = 0.02 + breath * 0.015;
+      const tIdle = elapsed + this.idleSeed;
+      const breath = Math.sin(tIdle * 2.15);
+      const deepBreath = Math.sin(tIdle * 0.92);
+      const weightShift = Math.sin(tIdle * 0.68);
+      const stanceBias = Math.sin(tIdle * 0.34);
+
+      tPelvisY = 0.916 + breath * 0.009 + Math.abs(weightShift) * 0.005;
+      tPelvisRotY = stanceBias * 0.055;
+      tPelvisRotZ = weightShift * 0.028;
+      tTorsoX = 0.024 + breath * 0.018 + deepBreath * 0.01;
+      tTorsoY = -stanceBias * 0.045;
+      tTorsoZ = -weightShift * 0.024;
+
+      // Natural asymmetric idle leg stance (weight shifts gently between feet)
+      const shiftL = Math.max(0, weightShift);
+      const shiftR = Math.max(0, -weightShift);
+      tLHipX = -0.04 - shiftR * 0.055;
+      tLHipZ = 0.032 + shiftR * 0.012;
+      tLKneeX = 0.06 + shiftR * 0.095;
+      tLAnkleX = -0.02 - shiftR * 0.04;
+
+      tRHipX = -0.04 - shiftL * 0.055;
+      tRHipZ = -0.032 - shiftL * 0.012;
+      tRKneeX = 0.06 + shiftL * 0.095;
+      tRAnkleX = -0.02 - shiftL * 0.04;
+
       if (handsUp) {
         const tremble = Math.sin(elapsed * 9.5) * 0.06;
         tTorsoX = -0.06;
@@ -1545,6 +1854,7 @@ export class HumanoidRig {
         const angry = this.talkEmotion === 'angry';
         tHeadX = Math.sin(elapsed * (angry ? 7.6 : 5.2)) * (angry ? 0.12 : 0.08);
         tHeadY = Math.sin(elapsed * (angry ? 3.8 : 2.6)) * (angry ? 0.24 : 0.16);
+        tHeadZ = Math.sin(elapsed * (angry ? 3.0 : 1.9)) * (angry ? 0.07 : 0.04);
         tTorsoY = Math.sin(elapsed * (angry ? 4.2 : 2.2)) * (angry ? 0.15 : 0.06);
         tRShX = (angry ? -0.92 : -0.42) + Math.sin(elapsed * (angry ? 7.2 : 4.3)) * (angry ? 0.34 : 0.16);
         tRShZ = angry ? -0.24 : -0.16;
@@ -1553,97 +1863,123 @@ export class HumanoidRig {
         tLShZ = angry ? 0.22 : 0.14;
         tLElX = (angry ? -0.82 : -0.78) + Math.sin(elapsed * (angry ? 6.0 : 3.4)) * (angry ? 0.32 : 0.18);
       } else {
-        tHeadY = Math.sin(elapsed * 0.5) * 0.08;
-        tLShZ = 0.1 + breath * 0.012;
-        tRShZ = -0.1 - breath * 0.012;
-        tLElX = -0.18;
-        tRElX = -0.18;
+        // Relaxed street idle cycle (~10s): casual head scan & shoulder loosen roll (no wrist/watch glance)
+        const cycle = tIdle % 10.2;
+        const lookWave = Math.sin(tIdle * 0.58) * 0.14 + Math.sin(tIdle * 0.27) * 0.09;
+        tHeadX = breath * 0.015;
+        tHeadY = lookWave;
+        tHeadZ = -weightShift * 0.035;
+
+        // Relaxed arms gently breathing & swinging with torso weight shift
+        tLShX = 0.04 + Math.sin(tIdle * 1.1) * 0.03 - weightShift * 0.025;
+        tLShZ = 0.11 + breath * 0.016;
+        tLElX = -0.22 - Math.max(0, breath) * 0.04;
+
+        tRShX = 0.04 - Math.sin(tIdle * 1.1) * 0.03 + weightShift * 0.025;
+        tRShZ = -0.11 - breath * 0.016;
+        tRElX = -0.22 - Math.max(0, -breath) * 0.04;
+
+        if (this.weaponHoldMode === 'none' && cycle > 6.5 && cycle < 8.6) {
+          // Loosen neck & roll right shoulder back while scanning the street
+          const sRoll = Math.sin(((cycle - 6.5) / 2.1) * Math.PI);
+          tTorsoY += sRoll * 0.09;
+          tHeadY = THREE.MathUtils.lerp(tHeadY, -0.28, sRoll);
+          tHeadZ = THREE.MathUtils.lerp(tHeadZ, 0.09, sRoll);
+          tRShX = THREE.MathUtils.lerp(tRShX, -0.22, sRoll);
+          tRShZ = THREE.MathUtils.lerp(tRShZ, -0.21, sRoll);
+          tRElX = THREE.MathUtils.lerp(tRElX, -0.65, sRoll);
+        }
+        blendRate = 9;
       }
     } else if (state === 'walk' || state === 'wade') {
       const isWade = state === 'wade';
-      const cadence = Math.max(1.8, horizontalSpeed * (isWade ? 2.4 : 2.9));
+      const cadence = Math.max(1.9, horizontalSpeed * (isWade ? 2.45 : 2.95));
       this.phase += dt * cadence;
       const p = this.phase;
       const s = Math.sin(p);
       const c = Math.cos(p);
 
-      // Realistic human gait: vertical bounce at 2x stride frequency
-      tPelvisY = (isWade ? 0.87 : 0.92) + Math.abs(c) * 0.035;
-      tPelvisRotY = s * 0.07;
-      tPelvisRotZ = c * 0.045;
-      tTorsoX = isWade ? 0.14 : 0.06;
-      tTorsoY = -s * 0.09;
-      tHeadX = -tTorsoX * 0.5;
+      // Revamped figure-8 human gait with crisp counter-rotation & hip drop
+      tPelvisY = (isWade ? 0.87 : 0.918) + Math.abs(c) * 0.042;
+      tPelvisRotY = s * 0.085;
+      tPelvisRotZ = c * 0.052;
+      tTorsoX = isWade ? 0.15 : 0.075;
+      tTorsoY = -s * 0.115;
+      tTorsoZ = -c * 0.032;
+      tHeadX = -tTorsoX * 0.55;
+      tHeadZ = c * 0.015;
 
-      const strideAmp = isWade ? 0.58 : 0.5;
+      const strideAmp = isWade ? 0.6 : 0.54;
       tLHipX = -s * strideAmp;
       tRHipX = s * strideAmp;
 
-      // Knee bends during swing phase (when leg sweeps forward) & slight stance cushion
-      tLKneeX = Math.max(0.05, c * (isWade ? 1.05 : 0.72) + 0.12);
-      tRKneeX = Math.max(0.05, -c * (isWade ? 1.05 : 0.72) + 0.12);
+      tLKneeX = Math.max(0.06, c * (isWade ? 1.08 : 0.78) + 0.14);
+      tRKneeX = Math.max(0.06, -c * (isWade ? 1.08 : 0.78) + 0.14);
 
-      // Heel-strike & toe-off ankle articulation
-      tLAnkleX = s * 0.25 - tLKneeX * 0.22;
-      tRAnkleX = -s * 0.25 - tRKneeX * 0.22;
+      tLAnkleX = s * 0.29 - tLKneeX * 0.24;
+      tRAnkleX = -s * 0.29 - tRKneeX * 0.24;
 
-      // Opposite arm swing
-      const armAmp = isWade ? 0.52 : 0.42;
+      const armAmp = isWade ? 0.54 : 0.48;
       tLShX = s * armAmp;
       tRShX = -s * armAmp;
-      tLShZ = isWade ? 0.34 : 0.1;
-      tRShZ = isWade ? -0.34 : -0.1;
-      tLElX = -0.25 - Math.max(0, -s) * 0.32;
-      tRElX = -0.25 - Math.max(0, s) * 0.32;
+      tLShZ = isWade ? 0.34 : 0.11;
+      tRShZ = isWade ? -0.34 : -0.11;
+      tLElX = -0.28 - Math.max(0, -s) * 0.38;
+      tRElX = -0.28 - Math.max(0, s) * 0.38;
 
       if (isTalking) {
         const angry = this.talkEmotion === 'angry';
         tHeadX += Math.sin(elapsed * (angry ? 7.0 : 5.0)) * (angry ? 0.1 : 0.07);
         tHeadY += Math.sin(elapsed * (angry ? 3.4 : 2.5)) * (angry ? 0.2 : 0.14);
       }
+      blendRate = 16;
     } else if (state === 'run') {
-      const cadence = Math.max(6.5, horizontalSpeed * 1.85);
+      const cadence = Math.max(6.8, horizontalSpeed * 1.9);
       this.phase += dt * cadence;
       const p = this.phase;
       const s = Math.sin(p);
       const c = Math.cos(p);
 
-      tPelvisY = 0.89 + Math.abs(c) * 0.075;
-      tPelvisRotY = s * 0.14;
-      tPelvisRotZ = c * 0.05;
-      tTorsoX = 0.28; // Athletic forward lean
-      tTorsoY = -s * 0.18;
-      tHeadX = -0.2;
+      tPelvisY = 0.885 + Math.abs(c) * 0.082;
+      tPelvisRotY = s * 0.16;
+      tPelvisRotZ = c * 0.06;
+      tTorsoX = 0.31; // Athletic forward drive lean
+      tTorsoY = -s * 0.22;
+      tTorsoZ = -c * 0.045;
+      tHeadX = -0.23;
 
-      // High knee drive & powerful push-off
-      tLHipX = -s * 0.88 - 0.1;
-      tRHipX = s * 0.88 - 0.1;
-      tLKneeX = Math.max(0.12, c * 1.15 + 0.32);
-      tRKneeX = Math.max(0.12, -c * 1.15 + 0.32);
-      tLAnkleX = s * 0.32 - 0.12;
-      tRAnkleX = -s * 0.32 - 0.12;
+      // Explosive knee drive & push-off extension
+      tLHipX = -s * 0.94 - 0.12;
+      tRHipX = s * 0.94 - 0.12;
+      tLKneeX = Math.max(0.12, c * 1.24 + 0.34);
+      tRKneeX = Math.max(0.12, -c * 1.24 + 0.34);
+      tLAnkleX = s * 0.36 - 0.14;
+      tRAnkleX = -s * 0.36 - 0.14;
 
-      // Pumping 90-degree bent elbows
-      tLShX = s * 0.92;
-      tRShX = -s * 0.92;
-      tLShZ = 0.14;
-      tRShZ = -0.14;
-      tLElX = -1.35 + s * 0.22;
-      tRElX = -1.35 - s * 0.22;
+      // Pumping 90-degree bent sprint arms
+      tLShX = s * 1.02;
+      tRShX = -s * 1.02;
+      tLShZ = 0.15;
+      tRShZ = -0.15;
+      tLElX = -1.42 + s * 0.26;
+      tRElX = -1.42 - s * 0.26;
+      blendRate = 18;
     } else if (state === 'jump' || state === 'fall') {
       tPelvisY = 0.94;
-      tTorsoX = 0.18;
-      tLHipX = -0.52;
-      tLKneeX = 0.85;
-      tRHipX = -0.18;
-      tRKneeX = 0.45;
-      tLShX = -0.75;
-      tLShZ = 0.48;
-      tLElX = -0.6;
-      tRShX = -0.45;
-      tRShZ = -0.48;
-      tRElX = -0.6;
-      blendRate = 10;
+      tTorsoX = 0.2;
+      tTorsoZ = state === 'fall' ? Math.sin(elapsed * 7.5) * 0.04 : 0;
+      tHeadX = -0.1;
+      tLHipX = -0.58;
+      tLKneeX = 0.94;
+      tRHipX = -0.22;
+      tRKneeX = 0.5;
+      tLShX = -0.82;
+      tLShZ = 0.56;
+      tLElX = -0.65;
+      tRShX = -0.52;
+      tRShZ = -0.56;
+      tRElX = -0.65;
+      blendRate = 11;
     } else if (state === 'treadWater') {
       this.phase += dt * 3.6;
       const p = this.phase;
@@ -1885,38 +2221,39 @@ export class HumanoidRig {
           : Math.cos(((progress - 0.42) / 0.58) * (Math.PI * 0.5));
 
       const isLeft = this.punchSide === 1;
-      tTorsoX += 0.22 * snap;
-      tTorsoY += (isLeft ? -0.58 : 0.58) * snap;
-      tHeadY += (isLeft ? 0.25 : -0.25) * snap;
+      tPelvisRotY += (isLeft ? -0.18 : 0.18) * snap;
+      tTorsoX += 0.26 * snap;
+      tTorsoY += (isLeft ? -0.68 : 0.68) * snap;
+      tHeadY += (isLeft ? 0.28 : -0.28) * snap;
 
       if (isLeft) {
-        tLShX = THREE.MathUtils.lerp(tLShX, -1.58, snap);
-        tLShZ = THREE.MathUtils.lerp(tLShZ, -0.12, snap);
-        tLElX = THREE.MathUtils.lerp(tLElX, -0.06, snap);
+        tLShX = THREE.MathUtils.lerp(tLShX, -1.64, snap);
+        tLShZ = THREE.MathUtils.lerp(tLShZ, -0.14, snap);
+        tLElX = THREE.MathUtils.lerp(tLElX, -0.05, snap);
         // Right hand guards chin
-        tRShX = THREE.MathUtils.lerp(tRShX, -0.82, snap);
+        tRShX = THREE.MathUtils.lerp(tRShX, -0.88, snap);
         tRShZ = THREE.MathUtils.lerp(tRShZ, -0.18, snap);
-        tRElX = THREE.MathUtils.lerp(tRElX, -1.75, snap);
+        tRElX = THREE.MathUtils.lerp(tRElX, -1.82, snap);
       } else {
-        tRShX = THREE.MathUtils.lerp(tRShX, -1.58, snap);
-        tRShZ = THREE.MathUtils.lerp(tRShZ, 0.12, snap);
-        tRElX = THREE.MathUtils.lerp(tRElX, -0.06, snap);
+        tRShX = THREE.MathUtils.lerp(tRShX, -1.64, snap);
+        tRShZ = THREE.MathUtils.lerp(tRShZ, 0.14, snap);
+        tRElX = THREE.MathUtils.lerp(tRElX, -0.05, snap);
         // Left hand guards chin
-        tLShX = THREE.MathUtils.lerp(tLShX, -0.82, snap);
+        tLShX = THREE.MathUtils.lerp(tLShX, -0.88, snap);
         tLShZ = THREE.MathUtils.lerp(tLShZ, 0.18, snap);
-        tLElX = THREE.MathUtils.lerp(tLElX, -1.75, snap);
+        tLElX = THREE.MathUtils.lerp(tLElX, -1.82, snap);
       }
-      blendRate = 26;
+      blendRate = 28;
     }
 
     if (this.doorReach > 0.01) {
       const dr = this.doorReach;
-      tTorsoX += 0.14 * dr;
-      tTorsoY += 0.18 * dr;
-      tLShX = THREE.MathUtils.lerp(tLShX, -1.08, dr);
+      tTorsoX += 0.16 * dr;
+      tTorsoY += 0.22 * dr;
+      tLShX = THREE.MathUtils.lerp(tLShX, -1.14, dr);
       tLShZ = THREE.MathUtils.lerp(tLShZ, 0.24, dr);
-      tLElX = THREE.MathUtils.lerp(tLElX, -0.45, dr);
-      blendRate = Math.max(blendRate, 18);
+      tLElX = THREE.MathUtils.lerp(tLElX, -0.42, dr);
+      blendRate = Math.max(blendRate, 20);
     }
 
     if (this.carjackGrab > 0.01) {
@@ -1932,6 +2269,114 @@ export class HumanoidRig {
       tRShZ = THREE.MathUtils.lerp(tRShZ, -0.08, cg);
       tRElX = THREE.MathUtils.lerp(tRElX, -0.78, cg);
       blendRate = Math.max(blendRate, 24);
+    }
+
+    if (this.stealAction !== 'none') {
+      const p = this.stealActionProgress;
+      if (this.stealAction === 'elbow_smash') {
+        // Cock back shoulder, then smash right elbow straight through the window glass
+        const windup = p < 0.35 ? p / 0.35 : 1;
+        const strike = p < 0.35 ? 0 : Math.sin(Math.min(1, (p - 0.35) / 0.42) * Math.PI);
+        const follow = Math.max(0, (p - 0.6) / 0.4);
+        tPelvisY = 0.88 - strike * 0.04;
+        tPelvisRotY = -0.22 * windup + 0.56 * strike;
+        tLHipX = -0.34;
+        tLKneeX = 0.48;
+        tRHipX = 0.22;
+        tRKneeX = 0.24;
+        tTorsoX = 0.14 + 0.22 * strike;
+        tTorsoY = -0.45 * windup + 0.92 * strike - 0.2 * follow;
+        tHeadX = -0.14 + 0.16 * strike;
+        tHeadY = -0.18 * strike;
+        tRShX = THREE.MathUtils.lerp(-0.92, -1.48, strike);
+        tRShZ = THREE.MathUtils.lerp(-0.46, 0.16, strike);
+        tRElX = THREE.MathUtils.lerp(-1.95, -1.55, strike);
+        tLShX = -0.78;
+        tLShZ = 0.22;
+        tLElX = -1.15;
+        blendRate = 28;
+      } else if (this.stealAction === 'reach_unlock') {
+        // Reach right arm inside shattered window to pop interior door handle & brace left hand on roof
+        const reach = Math.sin(Math.min(1, p) * Math.PI);
+        tPelvisY = 0.87;
+        tTorsoX = 0.24 * reach;
+        tTorsoY = -0.22 * reach;
+        tHeadX = 0.18 * reach;
+        tRShX = THREE.MathUtils.lerp(tRShX, -1.32, reach);
+        tRShZ = THREE.MathUtils.lerp(tRShZ, -0.08, reach);
+        tRElX = THREE.MathUtils.lerp(tRElX, -0.38, reach);
+        tLShX = THREE.MathUtils.lerp(tLShX, -1.08, reach);
+        tLShZ = THREE.MathUtils.lerp(tLShZ, 0.22, reach);
+        tLElX = THREE.MathUtils.lerp(tLElX, -0.62, reach);
+        tLHipX = -0.22;
+        tLKneeX = 0.36;
+        blendRate = 22;
+      } else if (this.stealAction === 'yank_driver') {
+        // Two-handed aggressive driver grab + rotational rip sideways out of cabin
+        const grip = Math.min(1, p / 0.28);
+        const rip = THREE.MathUtils.smoothstep(p, 0.22, 0.78);
+        const brace = Math.sin(p * Math.PI);
+        tPelvisY = 0.85 - brace * 0.04;
+        tPelvisRotY = THREE.MathUtils.lerp(0.18, -0.68, rip) * grip;
+        tPelvisRotZ = -0.09 * rip;
+        tLHipX = -0.42 * brace;
+        tLKneeX = 0.64 * brace;
+        tRHipX = 0.16 * brace;
+        tRKneeX = 0.32 * brace;
+        tTorsoX = 0.32 * brace - 0.16 * rip;
+        tTorsoY = THREE.MathUtils.lerp(0.38, -0.78, rip) * grip;
+        tHeadX = -0.1 * brace;
+        tHeadY = THREE.MathUtils.lerp(-0.2, 0.38, rip);
+        tLShX = THREE.MathUtils.lerp(tLShX, -1.48 + rip * 0.42, grip);
+        tLShZ = THREE.MathUtils.lerp(tLShZ, 0.08, grip);
+        tLElX = THREE.MathUtils.lerp(tLElX, -0.72 - rip * 0.45, grip);
+        tRShX = THREE.MathUtils.lerp(tRShX, -1.46 + rip * 0.36, grip);
+        tRShZ = THREE.MathUtils.lerp(tRShZ, -0.12, grip);
+        tRElX = THREE.MathUtils.lerp(tRElX, -0.68 - rip * 0.45, grip);
+        blendRate = 28;
+      } else if (this.stealAction === 'climb_car') {
+        // Leg-first duck under roofline + smooth pivot into bucket seat
+        const duck = Math.sin(p * Math.PI);
+        const sit = THREE.MathUtils.smoothstep(p, 0.25, 1.0);
+        const stepLeg = Math.sin(Math.min(1, p / 0.62) * Math.PI);
+        tPelvisY = THREE.MathUtils.lerp(0.86, 0.48, sit);
+        tPelvisRotY = THREE.MathUtils.lerp(-0.45, 0, sit);
+        tTorsoX = 0.32 * duck - 0.12 * sit;
+        tTorsoY = 0.24 * duck * (1 - sit);
+        tHeadX = 0.24 * duck + 0.08 * sit;
+        // Right leg leads over doorsill, left leg follows cleanly
+        tRHipX = THREE.MathUtils.lerp(-0.45, -1.4, sit) - stepLeg * 0.32;
+        tRKneeX = THREE.MathUtils.lerp(0.75, 1.38, sit) + stepLeg * 0.35;
+        tLHipX = THREE.MathUtils.lerp(-0.18, -1.4, sit);
+        tLKneeX = THREE.MathUtils.lerp(0.32, 1.38, sit);
+        // Right arm grabs wheel/dash while left arm reaches to pull door shut
+        tRShX = THREE.MathUtils.lerp(-0.55, -0.84, sit);
+        tRShZ = 0.08;
+        tRElX = -0.62;
+        tLShX = THREE.MathUtils.lerp(-0.98, -0.82, sit);
+        tLShZ = THREE.MathUtils.lerp(0.34, -0.12, sit);
+        tLElX = THREE.MathUtils.lerp(-0.48, -0.54, sit);
+        blendRate = 22;
+      } else if (this.stealAction === 'climb_bike') {
+        // High leg-over-saddle mount onto motorcycle/scooter
+        const legArc = Math.sin(p * Math.PI);
+        const seatDrop = THREE.MathUtils.smoothstep(p, 0.35, 1.0);
+        tPelvisY = THREE.MathUtils.lerp(0.88, 0.44, seatDrop) + legArc * 0.08;
+        tTorsoX = 0.24 * legArc;
+        tRHipX = THREE.MathUtils.lerp(-0.35, -1.08, seatDrop) - legArc * 0.45;
+        tRHipZ = -0.34 - legArc * 0.58;
+        tRKneeX = THREE.MathUtils.lerp(0.45, 1.45, seatDrop);
+        tLHipX = THREE.MathUtils.lerp(-0.2, -1.02, seatDrop);
+        tLHipZ = 0.36;
+        tLKneeX = THREE.MathUtils.lerp(0.25, 1.4, seatDrop);
+        tLShX = -1.08;
+        tLShZ = 0.18;
+        tLElX = -0.45;
+        tRShX = -1.08;
+        tRShZ = -0.18;
+        tRElX = -0.45;
+        blendRate = 22;
+      }
     }
 
     // Startle flinch overlay (reacting to loud horns, revving engines, tire screeches, crashes)
@@ -2133,6 +2578,7 @@ export class HumanoidRig {
     this.j.torsoZ = damp(this.j.torsoZ, tTorsoZ, blendRate);
     this.j.headX = damp(this.j.headX, tHeadX, blendRate);
     this.j.headY = damp(this.j.headY, tHeadY, blendRate);
+    this.j.headZ = damp(this.j.headZ, tHeadZ, blendRate);
 
     this.j.lShX = damp(this.j.lShX, tLShX, blendRate);
     this.j.lShY = damp(this.j.lShY, tLShY, blendRate);
@@ -2158,7 +2604,7 @@ export class HumanoidRig {
     this.pelvis.position.y = this.j.pelvisY;
     this.pelvis.rotation.set(this.j.pelvisRotX, this.j.pelvisRotY, this.j.pelvisRotZ);
     this.torso.rotation.set(this.j.torsoX, this.j.torsoY, this.j.torsoZ);
-    this.head.rotation.set(this.j.headX, this.j.headY, 0);
+    this.head.rotation.set(this.j.headX, this.j.headY, this.j.headZ);
 
     this.lShoulder.rotation.set(this.j.lShX, this.j.lShY, this.j.lShZ);
     this.lElbow.rotation.set(this.j.lElX, 0, 0);

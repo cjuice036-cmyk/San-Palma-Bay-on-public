@@ -138,7 +138,8 @@ export function Minimap({
         b.kind === 'enemy' ||
         b.kind === 'lemonade' ||
         b.kind === 'police_station' ||
-        b.kind === 'hospital'
+        b.kind === 'hospital' ||
+        b.kind === 'clothes'
       ) {
         const dx = rawX - half;
         const dy = rawY - half;
@@ -217,6 +218,17 @@ export function Minimap({
           ctx.fillStyle = '#dc2626';
           ctx.fillRect(bx - 3.6, by - 1.2, 7.2, 2.4);
           ctx.fillRect(bx - 1.2, by - 3.6, 2.4, 7.2);
+        } else if (b.kind === 'clothes') {
+          ctx.fillStyle = '#f59e0b';
+          ctx.strokeStyle = '#090d16';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(bx - 5.5, by - 5.5, 11, 11);
+          ctx.strokeRect(bx - 5.5, by - 5.5, 11, 11);
+          ctx.fillStyle = '#090d16';
+          ctx.font = 'bold 8.5px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('C', bx, by + 0.5);
         } else if (b.kind === 'lemonade') {
           ctx.fillStyle = '#fde047';
           ctx.strokeStyle = '#090d16';

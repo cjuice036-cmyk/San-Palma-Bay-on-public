@@ -19,6 +19,7 @@ import {
   Plane,
   RotateCw,
   Save,
+  Shirt,
   Swords,
   Users,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ interface MobileControlsProps {
   nearSavePoint: boolean;
   nearLemonadeStand: boolean;
   nearHospitalAid: boolean;
+  nearClothesShop: boolean;
   nearElevatorLabel: string | null;
   canInteractKirsMission: boolean;
   kirsMissionStatus: 'available' | 'active' | 'completed';
@@ -59,6 +61,7 @@ interface MobileControlsProps {
   onSaveGame: () => void;
   onBuyLemonade: () => void;
   onHospitalHeal: () => void;
+  onOpenClothesShop: () => void;
   onUseElevator: () => void;
   onRagdollDive: () => void;
   onDriveInputChange: (throttle: number, steer: number, handbrake: boolean) => void;
@@ -83,6 +86,7 @@ export function MobileControls({
   nearSavePoint,
   nearLemonadeStand,
   nearHospitalAid,
+  nearClothesShop,
   nearElevatorLabel,
   canInteractKirsMission,
   kirsMissionStatus,
@@ -101,6 +105,7 @@ export function MobileControls({
   onSaveGame,
   onBuyLemonade,
   onHospitalHeal,
+  onOpenClothesShop,
   onUseElevator,
   onRagdollDive,
   onDriveInputChange,
@@ -789,6 +794,23 @@ export function MobileControls({
                 >
                   <HeartPulse className={isPhone ? 'h-3 w-3' : 'h-4 w-4'} />
                   <span>HEAL</span>
+                </button>
+              )}
+              {nearClothesShop && (
+                <button
+                  type="button"
+                  aria-label="Open Clothes Shop"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onOpenClothesShop();
+                  }}
+                  className={`touch-manipulation flex items-center gap-1.5 rounded-full border border-amber-400 bg-amber-500/40 font-extrabold text-amber-100 shadow-lg active:scale-95 ${
+                    isPhone ? 'h-8 px-2.5 text-[10px]' : 'h-12 px-4 text-xs'
+                  }`}
+                >
+                  <Shirt className={isPhone ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+                  <span>CLOTHES</span>
                 </button>
               )}
               {nearElevatorLabel && (

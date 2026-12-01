@@ -9,6 +9,24 @@
       "createdAt": "2026-12-01T08:02:59.526Z",
       "lastActiveAt": "2026-12-01T08:04:19.498Z",
       "saves": {}
+    },
+    "SPQVGL": {
+      "code": "SPQVGL",
+      "name": "San Palma Free Roam",
+      "hostName": "AlphaTester",
+      "hostClientId": "host_1796113490641",
+      "createdAt": "2026-12-01T08:24:50.642Z",
+      "lastActiveAt": "2026-12-01T08:24:50.642Z",
+      "saves": {}
+    },
+    "SPV9WZ": {
+      "code": "SPV9WZ",
+      "name": "San Palma Free Roam",
+      "hostName": "AlphaTester",
+      "hostClientId": "host_1796113508911",
+      "createdAt": "2026-12-01T08:25:08.911Z",
+      "lastActiveAt": "2026-12-01T08:25:08.911Z",
+      "saves": {}
     }
   }
 }
