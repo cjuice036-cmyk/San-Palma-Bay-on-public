@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "rooms": {
+    "SPPY5V": {
+      "code": "SPPY5V",
+      "name": "San Palma Free Roam",
+      "hostName": "Player",
+      "hostClientId": "spb_mx45wh68_v191vj",
+      "createdAt": "2026-12-01T08:02:59.526Z",
+      "lastActiveAt": "2026-12-01T08:04:19.498Z",
+      "saves": {}
+    }
+  }
+}

@@ -54,6 +54,7 @@ import {
   WeaponId,
 } from './types';
 import { MultiplayerSocketClient } from './multiplayerClient';
+import { VoiceChatManager } from './voiceChat';
 import { Vehicle, VehicleControlInput } from './vehicles';
 import {
   TracerPool,
@@ -581,6 +582,7 @@ export class SanPalmaEngine {
   private mpLastSavedRespect = 0;
   private mpBigMoneyAnnounced = false;
   private mpChatMessages: MultiplayerChatMessage[] = [];
+  private mpVoice: VoiceChatManager | null = null;
   private remotePlayers = new Map<
     string,
     {
@@ -1823,6 +1825,12 @@ export class SanPalmaEngine {
           this.toggleRadioPower();
         } else if (e.code === 'KeyJ' && !this.phoneOpen) {
           this.fireEquippedWeapon();
+        } else if (e.code === 'KeyM' && this.multiplayerMode && !this.phoneOpen) {
+          if (this.mpVoice?.isJoined()) {
+            this.toggleMultiplayerVoiceMute();
+          } else {
+            this.toggleMultiplayerVoice();
+          }
         } else if (
           e.code === 'Escape' &&
           (this.weaponWheelOpen ||
@@ -3664,6 +3672,7 @@ export class SanPalmaEngine {
 
   public setVolume(volume: number): void {
     this.audio.setMasterVolume(volume);
+    this.mpVoice?.setOutputAudio(volume, this.audio.isMuted());
   }
 
   public getVolume(): number {
@@ -12200,6 +12209,9 @@ export class SanPalmaEngine {
               screenY: sy,
               visible: true,
               inVehicle: rp.snapshot.inVehicle,
+              voiceEnabled: rp.snapshot.voiceEnabled,
+              voiceMuted: rp.snapshot.voiceMuted,
+              voiceSpeaking: rp.snapshot.voiceSpeaking,
             });
           }
         }
@@ -12298,6 +12310,11 @@ export class SanPalmaEngine {
       multiplayerOnlineCount: this.multiplayerMode ? 1 + this.remotePlayers.size : 0,
       multiplayerConnected: this.mpConnected,
       multiplayerLastAutosaveAt: this.mpLastAutosaveAt,
+      multiplayerVoiceJoined: this.mpVoice?.isJoined() ?? false,
+      multiplayerVoiceMuted: this.mpVoice?.isMuted() ?? false,
+      multiplayerVoiceSpeaking: this.mpVoice?.isSpeaking() ?? false,
+      multiplayerVoicePeersCount: this.mpVoice?.getConnectedPeersCount() ?? 0,
+      multiplayerVoiceError: this.mpVoice?.getError() ?? null,
       remotePlayerTags: this.remotePlayerTagsCache,
       multiplayerChat: this.mpChatMessages,
     });
@@ -18671,6 +18688,22 @@ export class SanPalmaEngine {
     this.health = this.maxHealth;
     this.stamina = 100;
 
+    this.mpVoice = new VoiceChatManager({
+      sendSignal: (to, signal) => {
+        this.mpClient?.sendVoiceSignal(to, signal);
+      },
+      sendState: (enabled, muted) => {
+        this.mpClient?.sendVoiceState(enabled, muted);
+      },
+      sendSpeaking: (speaking) => {
+        this.mpClient?.sendVoiceSpeaking(speaking);
+      },
+      onStatusChange: () => {
+        this.emitHud();
+      },
+    });
+    this.mpVoice.setOutputAudio(this.audio.getMasterVolume(), this.audio.isMuted());
+
     this.mpClient = new MultiplayerSocketClient(
       config.serverCode,
       this.mpPlayerName,
@@ -18708,6 +18741,9 @@ export class SanPalmaEngine {
           for (const p of players) {
             if (p.id !== playerId) {
               this.upsertRemotePlayer(p);
+              if (p.voiceEnabled) {
+                this.mpVoice?.syncPeer(p.id, true);
+              }
             }
           }
           this.emitHud();
@@ -18715,6 +18751,9 @@ export class SanPalmaEngine {
         onPlayerJoin: (player) => {
           if (player.id === this.mpPlayerId) return;
           this.upsertRemotePlayer(player);
+          if (player.voiceEnabled) {
+            this.mpVoice?.syncPeer(player.id, true);
+          }
           this.pushMultiplayerChat({
             id: `sys-pjoin-${Date.now()}-${player.id}`,
             senderName: 'Server',
@@ -18739,6 +18778,7 @@ export class SanPalmaEngine {
               isSystem: true,
             });
           }
+          this.mpVoice?.removePeer(id);
           this.removeRemotePlayer(id);
           this.emitHud();
         },
@@ -18772,6 +18812,28 @@ export class SanPalmaEngine {
             );
           }
           this.emitHud();
+        },
+        onVoiceState: ({ id, enabled, muted }) => {
+          const rp = this.remotePlayers.get(id);
+          if (rp) {
+            rp.snapshot.voiceEnabled = enabled;
+            rp.snapshot.voiceMuted = muted;
+            if (!enabled || muted) {
+              rp.snapshot.voiceSpeaking = false;
+            }
+          }
+          this.mpVoice?.syncPeer(id, enabled);
+          this.emitHud();
+        },
+        onVoiceSpeaking: ({ id, speaking }) => {
+          const rp = this.remotePlayers.get(id);
+          if (rp) {
+            rp.snapshot.voiceSpeaking = speaking;
+          }
+          this.emitHud();
+        },
+        onVoiceSignal: ({ from, signal }) => {
+          void this.mpVoice?.handleSignal(from, signal);
         },
         onStatusChange: (connected, errorMessage) => {
           this.mpConnected = connected;
@@ -18840,6 +18902,48 @@ export class SanPalmaEngine {
   public sendMultiplayerChat(text: string): void {
     if (!this.multiplayerMode || !this.mpClient) return;
     this.mpClient.sendChat(text);
+  }
+
+  public toggleMultiplayerVoice(): void {
+    if (!this.multiplayerMode || !this.mpVoice || !this.mpPlayerId) return;
+    if (this.mpVoice.isJoined()) {
+      this.mpVoice.leave();
+      this.showToast('Left voice chat');
+      this.emitHud();
+      return;
+    }
+    const voicePeerIds: string[] = [];
+    for (const [id, rp] of this.remotePlayers.entries()) {
+      if (rp.snapshot.voiceEnabled) {
+        voicePeerIds.push(id);
+      }
+    }
+    void this.mpVoice.join(this.mpPlayerId, voicePeerIds).then(() => {
+      const err = this.mpVoice?.getError();
+      if (err) {
+        this.showToast(err);
+      } else {
+        this.showToast('Voice chat joined · Press [M] to mute/unmute mic');
+      }
+      this.emitHud();
+    });
+  }
+
+  public toggleMultiplayerVoiceMute(): void {
+    if (!this.multiplayerMode || !this.mpVoice) return;
+    if (!this.mpVoice.isJoined()) {
+      this.toggleMultiplayerVoice();
+      return;
+    }
+    void this.mpVoice.toggleMute().then(() => {
+      const err = this.mpVoice?.getError();
+      if (err) {
+        this.showToast(err);
+      } else {
+        this.showToast(this.mpVoice?.isMuted() ? 'Mic muted [M]' : 'Mic unmuted [M]');
+      }
+      this.emitHud();
+    });
   }
 
   public leaveMultiplayerToMenu(): void {
@@ -18923,6 +19027,7 @@ export class SanPalmaEngine {
 
   private updateMultiplayer(dt: number): void {
     if (!this.mpClient) return;
+    this.mpVoice?.setOutputAudio(this.audio.getMasterVolume(), this.audio.isMuted());
     this.mpClient.sendState({
       character: this.activeCharacter,
       x: Number(this.playerPos.x.toFixed(2)),
@@ -18942,7 +19047,9 @@ export class SanPalmaEngine {
       vehicleColor: this.playerVehicle ? this.playerVehicle.paintColor : 0x38bdf8,
       vehicleYaw: Number((this.playerVehicle ? this.playerVehicle.yaw : this.playerYaw).toFixed(3)),
       health: Math.round(this.health),
-      talking: this.elapsed < (this.protagonistTalkUntil[this.activeCharacter] ?? 0),
+      talking:
+        this.elapsed < (this.protagonistTalkUntil[this.activeCharacter] ?? 0) ||
+        Boolean(this.mpVoice?.isSpeaking()),
     });
 
     this.mpAutosaveTimer += dt;
@@ -18960,6 +19067,7 @@ export class SanPalmaEngine {
       rp.smoothPos.y = THREE.MathUtils.lerp(rp.smoothPos.y, s.y, lerpAlpha);
       rp.smoothPos.z = THREE.MathUtils.lerp(rp.smoothPos.z, s.z, lerpAlpha);
       rp.smoothYaw = dampAngle(rp.smoothYaw, s.yaw, 12, dt);
+      const isTalking = Boolean(s.talking || s.voiceSpeaking);
 
       if (s.inVehicle) {
         if (!rp.car) {
@@ -18981,7 +19089,7 @@ export class SanPalmaEngine {
         rp.car.pos.copy(rp.smoothPos);
         rp.car.yaw = dampAngle(rp.car.yaw, s.vehicleYaw, 12, dt);
         rp.car.syncCutsceneDrive(s.speed * dt, dt);
-        rp.rig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, s.talking);
+        rp.rig.updateAnimation('drive', dt, 0, this.elapsed, 0, 0, isTalking);
       } else {
         if (rp.car) {
           rp.rig.root.parent?.remove(rp.rig.root);
@@ -18993,7 +19101,7 @@ export class SanPalmaEngine {
         rp.rig.root.position.copy(rp.smoothPos);
         rp.rig.root.rotation.set(0, rp.smoothYaw, 0);
         const loco = (s.locomotion || 'idle') as LocomotionState;
-        rp.rig.updateAnimation(loco, dt, s.speed, this.elapsed, 0, rp.smoothPos.y, s.talking);
+        rp.rig.updateAnimation(loco, dt, s.speed, this.elapsed, 0, rp.smoothPos.y, isTalking);
       }
       rp.weaponRig.update(dt);
     }
@@ -19253,6 +19361,10 @@ export class SanPalmaEngine {
   }
 
   private cleanupMultiplayer(): void {
+    if (this.mpVoice) {
+      this.mpVoice.dispose();
+      this.mpVoice = null;
+    }
     if (this.mpClient) {
       this.mpClient.disconnect();
       this.mpClient = null;

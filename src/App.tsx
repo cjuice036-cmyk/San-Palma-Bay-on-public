@@ -122,6 +122,11 @@ const INITIAL_HUD: HudSnapshot = {
   multiplayerOnlineCount: 0,
   multiplayerConnected: false,
   multiplayerLastAutosaveAt: null,
+  multiplayerVoiceJoined: false,
+  multiplayerVoiceMuted: false,
+  multiplayerVoiceSpeaking: false,
+  multiplayerVoicePeersCount: 0,
+  multiplayerVoiceError: null,
   remotePlayerTags: [],
   multiplayerChat: [],
 };
@@ -917,6 +922,14 @@ export default function App() {
     engineRef.current?.sendMultiplayerChat(text);
   }, []);
 
+  const handleToggleVoice = useCallback(() => {
+    engineRef.current?.toggleMultiplayerVoice();
+  }, []);
+
+  const handleToggleVoiceMute = useCallback(() => {
+    engineRef.current?.toggleMultiplayerVoiceMute();
+  }, []);
+
   const handleLeaveMultiplayer = useCallback(() => {
     engineRef.current?.leaveMultiplayerToMenu();
     setSavedGame(readSavedGame());
@@ -1015,6 +1028,8 @@ export default function App() {
                 onHospitalHeal={handleHospitalHeal}
                 onUseElevator={handleUseElevator}
                 onSendMultiplayerChat={handleSendMultiplayerChat}
+                onToggleVoice={handleToggleVoice}
+                onToggleVoiceMute={handleToggleVoiceMute}
                 onLeaveMultiplayer={handleLeaveMultiplayer}
               />
 

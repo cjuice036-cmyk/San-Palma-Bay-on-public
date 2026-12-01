@@ -113,6 +113,11 @@ export async function lookupMultiplayerServer(code: string): Promise<Multiplayer
   return data.server;
 }
 
+export type VoiceSignalPayload =
+  | { kind: 'offer'; sdp: RTCSessionDescriptionInit }
+  | { kind: 'answer'; sdp: RTCSessionDescriptionInit }
+  | { kind: 'ice'; candidate: RTCIceCandidateInit };
+
 export interface MultiplayerCallbacks {
   onWelcome: (payload: {
     playerId: string;
@@ -131,6 +136,9 @@ export interface MultiplayerCallbacks {
   }) => void;
   onChat: (msg: MultiplayerChatMessage) => void;
   onAutosaveAck: (payload: { code: string; cash: number; updatedAt: string }) => void;
+  onVoiceState?: (payload: { id: string; enabled: boolean; muted: boolean }) => void;
+  onVoiceSpeaking?: (payload: { id: string; speaking: boolean }) => void;
+  onVoiceSignal?: (payload: { from: string; signal: VoiceSignalPayload }) => void;
   onStatusChange: (connected: boolean, errorMessage?: string) => void;
 }
 
@@ -218,6 +226,22 @@ export class MultiplayerSocketClient {
           cash: Number(msg.cash ?? 0),
           updatedAt: String(msg.updatedAt ?? ''),
         });
+      } else if (type === 'voice:state') {
+        this.callbacks.onVoiceState?.({
+          id: String(msg.id ?? ''),
+          enabled: Boolean(msg.enabled),
+          muted: Boolean(msg.muted),
+        });
+      } else if (type === 'voice:speaking') {
+        this.callbacks.onVoiceSpeaking?.({
+          id: String(msg.id ?? ''),
+          speaking: Boolean(msg.speaking),
+        });
+      } else if (type === 'voice:signal' && msg.signal) {
+        this.callbacks.onVoiceSignal?.({
+          from: String(msg.from ?? ''),
+          signal: msg.signal as VoiceSignalPayload,
+        });
       } else if (type === 'error') {
         this.callbacks.onStatusChange(false, String(msg.message ?? 'Connection error'));
       }
@@ -288,6 +312,21 @@ export class MultiplayerSocketClient {
   }): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: 'autosave', ...payload }));
+  }
+
+  public sendVoiceState(enabled: boolean, muted: boolean): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'voice:state', enabled, muted }));
+  }
+
+  public sendVoiceSpeaking(speaking: boolean): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'voice:speaking', speaking }));
+  }
+
+  public sendVoiceSignal(to: string, signal: VoiceSignalPayload): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'voice:signal', to, signal }));
   }
 
   public disconnect(): void {

@@ -13,6 +13,8 @@ import {
   Gamepad2,
   LogOut,
   MessageSquare,
+  Mic,
+  MicOff,
   Moon,
   RotateCcw,
   Send,
@@ -83,6 +85,8 @@ interface GameHUDProps {
   onHospitalHeal: () => void;
   onUseElevator: () => void;
   onSendMultiplayerChat: (text: string) => void;
+  onToggleVoice: () => void;
+  onToggleVoiceMute: () => void;
   onLeaveMultiplayer: () => void;
 }
 
@@ -156,6 +160,8 @@ export function GameHUD({
   onHospitalHeal,
   onUseElevator,
   onSendMultiplayerChat,
+  onToggleVoice,
+  onToggleVoiceMute,
   onLeaveMultiplayer,
 }: GameHUDProps) {
   const [controlsOpen, setControlsOpen] = useState(true);
@@ -631,6 +637,61 @@ export function GameHUD({
                   <MessageSquare className="h-3 w-3" />
                   <span>Chat</span>
                 </button>
+                {!hud.multiplayerVoiceJoined ? (
+                  <button
+                    type="button"
+                    onClick={onToggleVoice}
+                    title="Join Voice Chat (M)"
+                    className="flex items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                  >
+                    <Mic className="h-3 w-3" />
+                    <span>Voice</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={onToggleVoiceMute}
+                      title={hud.multiplayerVoiceMuted ? 'Unmute Mic (M)' : 'Mute Mic (M)'}
+                      className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                        hud.multiplayerVoiceMuted
+                          ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
+                          : hud.multiplayerVoiceSpeaking
+                            ? 'border-emerald-300 bg-emerald-500/35 text-emerald-100'
+                            : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
+                      }`}
+                    >
+                      {hud.multiplayerVoiceMuted ? (
+                        <MicOff className="h-3 w-3 text-amber-300" />
+                      ) : (
+                        <Mic
+                          className={`h-3 w-3 ${
+                            hud.multiplayerVoiceSpeaking ? 'text-emerald-200 animate-pulse' : 'text-emerald-300'
+                          }`}
+                        />
+                      )}
+                      <span>
+                        {hud.multiplayerVoiceMuted
+                          ? isPhone
+                            ? 'Muted'
+                            : 'Muted [M]'
+                          : hud.multiplayerVoiceSpeaking
+                            ? 'Talking'
+                            : isPhone
+                              ? 'Mic On'
+                              : 'Mic On [M]'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleVoice}
+                      title="Disconnect Voice Chat"
+                      className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-white/15 hover:text-white"
+                    >
+                      {isPhone ? 'Off' : 'Leave Mic'}
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={onLeaveMultiplayer}
@@ -1222,11 +1283,26 @@ export function GameHUD({
               }}
             >
               <div
-                className="flex items-center gap-1 rounded-md border border-cyan-400/60 px-2 py-0.5 text-[10px] font-bold text-cyan-100 shadow-lg whitespace-nowrap"
+                className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold shadow-lg whitespace-nowrap ${
+                  tag.voiceSpeaking
+                    ? 'border-emerald-400 text-emerald-100'
+                    : 'border-cyan-400/60 text-cyan-100'
+                }`}
                 style={{ backgroundColor: 'rgba(9, 13, 22, 0.88)' }}
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    tag.voiceSpeaking ? 'bg-emerald-300 animate-ping' : 'bg-emerald-400'
+                  }`}
+                />
                 <span>{tag.name}</span>
+                {tag.voiceSpeaking ? (
+                  <Mic className="h-2.5 w-2.5 text-emerald-300" />
+                ) : tag.voiceEnabled && tag.voiceMuted ? (
+                  <MicOff className="h-2.5 w-2.5 text-slate-400" />
+                ) : tag.voiceEnabled ? (
+                  <Mic className="h-2.5 w-2.5 text-cyan-300/75" />
+                ) : null}
               </div>
             </div>
           );

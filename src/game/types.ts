@@ -395,6 +395,11 @@ export interface HudSnapshot {
   multiplayerOnlineCount: number;
   multiplayerConnected: boolean;
   multiplayerLastAutosaveAt: string | null;
+  multiplayerVoiceJoined: boolean;
+  multiplayerVoiceMuted: boolean;
+  multiplayerVoiceSpeaking: boolean;
+  multiplayerVoicePeersCount: number;
+  multiplayerVoiceError: string | null;
   remotePlayerTags: RemotePlayerTag[];
   multiplayerChat: MultiplayerChatMessage[];
 }
@@ -424,6 +429,9 @@ export interface RemotePlayerTag {
   screenY: number;
   visible: boolean;
   inVehicle: boolean;
+  voiceEnabled?: boolean;
+  voiceMuted?: boolean;
+  voiceSpeaking?: boolean;
 }
 
 export interface MultiplayerServerSave {
@@ -461,6 +469,9 @@ export interface RemotePlayerSnapshot {
   vehicleYaw: number;
   health: number;
   talking: boolean;
+  voiceEnabled?: boolean;
+  voiceMuted?: boolean;
+  voiceSpeaking?: boolean;
 }
 
 export interface SanPalmaSaveData {

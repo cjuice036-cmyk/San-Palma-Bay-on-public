@@ -65,6 +65,9 @@ interface LivePlayerState {
   vehicleYaw: number;
   health: number;
   talking: boolean;
+  voiceEnabled: boolean;
+  voiceMuted: boolean;
+  voiceSpeaking: boolean;
 }
 
 interface ConnectedClient {
@@ -368,6 +371,9 @@ async function startServer(): Promise<void> {
           vehicleYaw: spawnYaw,
           health: 100,
           talking: false,
+          voiceEnabled: false,
+          voiceMuted: false,
+          voiceSpeaking: false,
         };
 
         let peers = liveRooms.get(code);
@@ -378,7 +384,9 @@ async function startServer(): Promise<void> {
 
         const existingPlayers: LivePlayerState[] = [];
         for (const peer of peers.values()) {
-          if (peer.state) existingPlayers.push(peer.state);
+          if (peer.state && peer.playerId !== playerId) {
+            existingPlayers.push(peer.state);
+          }
         }
         peers.set(playerId, client);
 
@@ -470,6 +478,57 @@ async function startServer(): Promise<void> {
           text,
           time,
         });
+        return;
+      }
+
+      if (type === 'voice:state') {
+        client.state.voiceEnabled = Boolean(msg.enabled);
+        client.state.voiceMuted = Boolean(msg.muted);
+        if (!client.state.voiceEnabled || client.state.voiceMuted) {
+          client.state.voiceSpeaking = false;
+        }
+        broadcastToRoom(
+          client.roomCode,
+          {
+            type: 'voice:state',
+            id: client.playerId,
+            enabled: client.state.voiceEnabled,
+            muted: client.state.voiceMuted,
+          },
+          client.playerId,
+        );
+        return;
+      }
+
+      if (type === 'voice:speaking') {
+        client.state.voiceSpeaking =
+          client.state.voiceEnabled && !client.state.voiceMuted && Boolean(msg.speaking);
+        broadcastToRoom(
+          client.roomCode,
+          {
+            type: 'voice:speaking',
+            id: client.playerId,
+            speaking: client.state.voiceSpeaking,
+          },
+          client.playerId,
+        );
+        return;
+      }
+
+      if (type === 'voice:signal') {
+        const targetId = sanitizeLabel(msg.to, '', 48);
+        if (!targetId || !msg.signal) return;
+        const peers = liveRooms.get(client.roomCode);
+        const target = peers?.get(targetId);
+        if (target && target.ws.readyState === WebSocket.OPEN) {
+          target.ws.send(
+            JSON.stringify({
+              type: 'voice:signal',
+              from: client.playerId,
+              signal: msg.signal,
+            }),
+          );
+        }
         return;
       }
 
